@@ -289,9 +289,12 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let sp = speaker(room)?;
             print!("{}", library_table(&favourites::playlists(&sp)?, false));
         }
-        Cmd::More(MoreCmd::Play { favourite: Some(q), yes, .. }) => play_library(room, true, &q, yes)?,
-        Cmd::More(MoreCmd::Play { playlist: Some(q), yes, .. }) => play_library(room, false, &q, yes)?,
-        Cmd::More(MoreCmd::Play { file, timing, shuffle, queue, add, yes, .. }) => {
+        Cmd::More(MoreCmd::Play { favourite: Some(q), yes, add, next, .. }) => play_library(room, true, &q, yes, queue_place(add, next))?,
+        Cmd::More(MoreCmd::Play { playlist: Some(q), yes, add, next, .. }) => play_library(room, false, &q, yes, queue_place(add, next))?,
+        Cmd::More(MoreCmd::Play { file, timing, shuffle, queue, add, yes, next, .. }) => {
+            if next {
+                return Err(msg!("cli-next-needs", flag = "--next", example = "sonostune play --favourite 2 --next", add = "--add").into());
+            }
             let file = file.ok_or_else(|| msg!("cli-say-what-to-play"))?;
             if link::looks_like_link(&file.to_string_lossy()) {
                 let used: Vec<String> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n.to_string()).collect();

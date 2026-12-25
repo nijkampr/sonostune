@@ -15,7 +15,7 @@ use eframe::egui;
 
 use super::panel::direct;
 use super::theme::{prose, prose_sized, mono, PAPER};
-use crate::app::favourites::{self, Started};
+use crate::app::favourites::{self, Place, Started};
 use crate::app::queue::Replacing;
 use crate::domain::library::{Entry, Kind};
 use crate::domain::now::clean_text;
@@ -25,13 +25,19 @@ enum Job {
     Reload,
     /// The favourite, and whether the person already agreed to replace the queue.
     Play(Box<Entry>, bool),
+    /// Put it in the queue, at the end or after the track that plays now. What plays carries on, so nobody is asked.
+    Add(Box<Entry>, Place),
 }
 
 enum Said {
     Note(Result<String, String>),
+    /// What an add said, whichever way it went: the page can add again.
+    Added(Result<String, String>),
     /// Playing this replaces the songs in the queue: ask first.
     Ask(Box<Entry>, Replacing),
 }
+
+type LeadOf = Arc<dyn Fn(&Arc<dyn Device>) -> crate::R<(Arc<dyn Device>, crate::app::leader::Lead)> + Send + Sync>;
 
 pub struct Favourites {
     list: Option<Vec<Entry>>,
@@ -46,16 +52,20 @@ pub struct Favourites {
     asking: super::profile_remove::Remove,
     /// The worker crashed and this was said.
     ended: bool,
+    /// The favourite whose Queue actions are open (its id and address), one at a time. Kept by id, so it stays on the same favourite when the list is read again.
+    open: Option<(String, String)>,
+    /// The name of what is being added now. While it is, the two actions are dimmed and a tap on them does nothing, so a double tap adds once.
+    adding: Option<String>,
 }
 
 impl Favourites {
-    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `favs` gives the page three favourites (the demo has none), and with `replace`
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `favs` gives the page three favourites (the demo has none), with `queue` the Queue word of the second one open, and with `replace`
     /// the question about replacing the queue before the second one plays.
     pub fn for_a_picture(&mut self, looks: &[String]) {
         if !looks.iter().any(|l| l == "favs") {
             return;
         }
-        let entry = |n: usize, title: &str, kind: Kind| Entry { id: format!("FV:2/{n}"), title: title.into(), uri: format!("x-rincon-cpcontainer:{n}"), kind, ..Default::default() };
+        let entry = |n: usize, title: &str, kind: Kind| Entry { id: format!("FV:2/{n}"), title: title.into(), uri: if kind == Kind::Radio { format!("x-sonosapi-stream:s{n}") } else { format!("x-rincon-cpcontainer:{n}") }, kind, ..Default::default() };
         self.list = Some(vec![entry(1, "Radio 2", Kind::Radio), entry(2, "Sunday morning, the long mix of slow songs for a rainy day", Kind::Playlist), entry(3, "Night Shift", Kind::Album)]);
         // `many`: twenty, most with long names (for the computer's tab)
         if looks.iter().any(|l| l == "many") {
@@ -64,6 +74,10 @@ impl Favourites {
             self.list = Some(list);
         }
         self.problem = None;
+        // `queue`: the Queue word of the second favourite is open
+        if looks.iter().any(|l| l == "queue") {
+            self.open = Some(("FV:2/2".into(), "x-rincon-cpcontainer:2".into()));
+        }
         if looks.iter().any(|l| l == "replace") && self.ask.is_none() && !self.asking.is_open() {
             let entry = entry(2, "Sunday morning, the long mix of slow songs for a rainy day", Kind::Playlist);
             self.ask = Some((Box::new(entry), Replacing { room: "Demo room".into(), tracks: 12 }));
@@ -76,6 +90,11 @@ impl Favourites {
     }
 
     pub fn start(ctx: &egui::Context, sp: Arc<dyn Device>) -> Favourites {
+        Self::start_with(ctx, sp, Arc::new(direct))
+    }
+
+    /// `lead_of` finds the room that holds the queue: the room itself, or the room that leads its group.
+    fn start_with(ctx: &egui::Context, sp: Arc<dyn Device>, lead_of: LeadOf) -> Favourites {
         let (list_tx, list_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let (said_tx, said_rx) = channel();
@@ -93,10 +112,17 @@ impl Favourites {
                             break;
                         }
                     }
+                    Job::Add(entry, place) => {
+                        let said = match lead_of(&sp).and_then(|(lead, _)| favourites::add(&*lead, &entry, place)) {
+                            Ok(added) => Ok(added.words()),
+                            Err(e) => Err(e.to_string()),
+                        };
+                        let _ = said_tx.send(Said::Added(said));
+                    }
                     Job::Play(entry, agreed) => {
                         let entry = *entry;
                         let name = clean_text(&entry.title);
-                        let said = match direct(&sp).and_then(|(lead, who)| Ok((favourites::start(&*lead, &entry, agreed)?, who))) {
+                        let said = match lead_of(&sp).and_then(|(lead, who)| Ok((favourites::start(&*lead, &entry, agreed)?, who))) {
                             // the question names the leader's room; say whose queue that is
                             Ok((Started::Replaces(r), who)) => {
                                 if let Some(note) = who.queue() {
@@ -113,7 +139,7 @@ impl Favourites {
                 ctx.request_repaint();
             }
         });
-        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false }
+        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, adding: None }
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
@@ -131,12 +157,21 @@ impl Favourites {
         }
         let mut notes = Vec::new();
         if gone && !std::mem::replace(&mut self.ended, true) {
+            self.adding = None;
             notes.push(Err(super::worker_gone()));
         }
         let said: Vec<Said> = self.said_rx.try_iter().collect();
         for s in said {
             match s {
                 Said::Note(n) => notes.push(n),
+                Said::Added(n) => {
+                    // the actions work again whichever way it went; the row closes only when it worked, so a retry is one tap
+                    self.adding = None;
+                    if n.is_ok() {
+                        self.open = None;
+                    }
+                    notes.push(n);
+                }
                 Said::Ask(e, n) => self.take_ask(e, n),
             }
         }
@@ -173,13 +208,55 @@ impl Favourites {
             ui.label(prose(msg!("window-phone-favourites-none")));
             ui.add_space(8.0);
         }
-        let mut play = None;
+        let (mut play, mut add) = (None, None);
+        let idle = self.adding.is_none();
+        let mut toggled = None;
         for e in list {
             let title = clean_text(&e.title);
             let about = msg!("window-phone-favourite-play-about", title = title.as_str());
-            if w::name_detail_action(ui, &title, e.kind.label(), &msg!("window-play"), &about).on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
+            // a tap on Play does what it always did. What can wait in the queue has a quiet Queue word beside it that opens two actions under the
+            // name; a radio station or a line-in has none, because it can't wait
+            if !e.can_queue() {
+                if w::name_detail_action(ui, &title, e.kind.label(), &msg!("window-play"), &about).on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
+                    play = Some(e.clone());
+                }
+                continue;
+            }
+            let key = (e.id.clone(), e.uri.clone());
+            let open = self.open.as_ref() == Some(&key);
+            let queue_about = msg!("window-phone-favourite-queue-about", title = title.as_str());
+            let (r1, r2, _) = w::name_detail_two_actions(ui, &title, e.kind.label(), (&msg!("window-play"), &about), (&msg!("window-favourite-queue"), &queue_about), open, idle);
+            if r1.on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
                 play = Some(e.clone());
             }
+            if r2.on_hover_text(msg!("window-favourite-queue-tip", title = title.as_str())).clicked() && idle {
+                toggled = Some(key.clone());
+            }
+            if open {
+                ui.add_space(4.0);
+                ui.add_enabled_ui(idle, |ui| {
+                    ui.horizontal_wrapped(|ui| {
+                        ui.spacing_mut().item_spacing.x = 16.0;
+                        let about = msg!("window-phone-favourite-next-about", title = title.as_str());
+                        if w::text_action_about(ui, &msg!("window-play-next"), &about).on_hover_text(msg!("window-play-next-tip", title = title.as_str())).clicked() {
+                            add = Some((e.clone(), Place::Next));
+                        }
+                        let about = msg!("window-phone-favourite-add-about", title = title.as_str());
+                        if w::text_action_about(ui, &msg!("window-add-to-queue"), &about).on_hover_text(msg!("window-add-to-queue-tip", title = title.as_str())).clicked() {
+                            add = Some((e.clone(), Place::End));
+                        }
+                    });
+                });
+                // work in progress shows in the open row itself, so nothing above it moves
+                if let Some(title) = &self.adding {
+                    ui.add(egui::Label::new(prose_sized(msg!("window-favourite-adding", title = title.as_str()), 12.0).color(super::theme::MUTED)).wrap());
+                    ui.add_space(4.0);
+                }
+                w::end_row(ui);
+            }
+        }
+        if let Some(key) = toggled {
+            self.open = if self.open.as_ref() == Some(&key) { None } else { Some(key) };
         }
         // the question over the page, opened once when the speaker says a favourite would replace the queue
         let mut agreed = None;
@@ -201,6 +278,11 @@ impl Favourites {
             let _ = self.job_tx.send(Job::Reload);
         }
         self.answer(agreed, play);
+        if let (Some((e, place)), true) = (add, self.adding.is_none()) {
+            // adding replaces nothing, so it neither asks nor clears a question that is waiting. One at a time: until it answers, a second tap does nothing
+            self.adding = Some(clean_text(&e.title));
+            let _ = self.job_tx.send(Job::Add(Box::new(e), place));
+        }
     }
 
     /// Is the question about replacing the queue up? Back closes it (the answer is keep the queue).
@@ -238,7 +320,7 @@ mod tests {
     use super::*;
     use crate::app::fakes::FakeSpeaker;
     use crate::app::favourites::FAVOURITES;
-    use crate::app::ports::Speaker;
+    use crate::app::ports::{QueueSpeaker, Speaker};
     use crate::domain::library::Kind;
     use crate::ui::gui::phone::narrow;
     use std::time::{Duration, Instant};
@@ -411,7 +493,8 @@ mod tests {
         let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
         // both are tapped before anyone answers
         window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui, "Den"));
-        window.tap(frame.pressable[1].center(), &mut |ui| f.phone_ui(ui, "Den"));
+        // each playlist is two words: play and queue
+        window.tap(frame.pressable[2].center(), &mut |ui| f.phone_ui(ui, "Den"));
         let until = Instant::now() + Duration::from_secs(5);
         while f.ask.is_none() && Instant::now() < until {
             f.drain();
@@ -452,5 +535,259 @@ mod tests {
         let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
         assert_eq!(frame.pressable.len(), 1, "try again");
         assert_eq!(narrow::problem(&frame), None);
+    }
+
+    fn playlist(n: usize) -> Entry {
+        Entry { kind: Kind::Playlist, uri: format!("x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a{n}?sid=9"), title: format!("List {n}"), ..radio(n) }
+    }
+
+    fn wait_for_note(f: &mut Favourites) -> Vec<Result<String, String>> {
+        let until = Instant::now() + Duration::from_secs(5);
+        let mut said = Vec::new();
+        while said.is_empty() && Instant::now() < until {
+            said = f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        said
+    }
+
+    /// The centre of the word with these letters on a settled phone page.
+    fn word_at(window: &narrow::Window, f: &mut Favourites, text: &str) -> egui::Pos2 {
+        let frame = narrow::settled(window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(text)).unwrap_or_else(|| panic!("{text}: {:?}", frame.words)).0.center()
+    }
+
+    fn tap(window: &narrow::Window, f: &mut Favourites, at: egui::Pos2) {
+        window.tap(at, &mut |ui| f.phone_ui(ui, "Den"));
+        // a second frame, as a real screen draws
+        window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+    }
+
+    fn tap_word(window: &narrow::Window, f: &mut Favourites, text: &str) {
+        let at = word_at(window, f, text);
+        tap(window, f, at);
+    }
+
+    #[test]
+    fn a_row_stays_as_short_as_it_was_and_a_playlist_has_a_quiet_queue_word_that_a_radio_station_lacks() {
+        let (_sp, mut f) = read(vec![radio(0), playlist(1)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        // the station: play. the playlist: play and queue. and reload
+        assert_eq!(frame.pressable.len(), 1 + 2 + 1, "{:?}", frame.words);
+        let words: Vec<String> = frame.words.iter().map(|(_, t)| t.to_lowercase()).collect();
+        assert_eq!(words.iter().filter(|t| *t == "queue").count(), 1, "{words:?}");
+        assert!(!words.iter().any(|t| t == "play next" || t == "add to the queue"), "closed until Queue is tapped: {words:?}");
+        assert_eq!(narrow::problem(&frame), None);
+        // the playlist's row is no taller than the station's
+        let heights: Vec<f32> = frame.pressable.iter().map(|r| r.height()).collect();
+        assert!((heights[0] - heights[1]).abs() < 8.0, "{heights:?}");
+    }
+
+    #[test]
+    fn queue_opens_the_two_actions_a_second_tap_closes_them_and_only_one_row_is_open() {
+        let (_sp, mut f) = read(vec![playlist(1), playlist(2)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        // the first row's Queue is the second pressable thing
+        tap(&window, &mut f, frame.pressable[1].center());
+        let open = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let words: Vec<String> = open.words.iter().map(|(_, t)| t.to_lowercase()).collect();
+        assert_eq!((words.iter().filter(|t| *t == "play next").count(), words.iter().filter(|t| *t == "add to the queue").count()), (1, 1), "{words:?}");
+        assert_eq!(narrow::problem(&open), None);
+        // the two actions line up with the name's left edge
+        let name = open.words.iter().find(|(_, t)| t == "List 1").unwrap().0.left();
+        let next = open.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("play next")).unwrap().0.left();
+        assert!((name - next).abs() < 1.5, "name at {name}, action at {next}");
+        // another row's Queue closes the first and opens the second
+        let second = open.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case("queue")).nth(1).unwrap().0.center();
+        tap(&window, &mut f, second);
+        let now = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert_eq!(now.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case("play next")).count(), 1, "one row is open at a time");
+        assert_eq!(f.open.as_ref().map(|k| k.0.as_str()), Some("FV:2/2"));
+        // and its own Queue closes it
+        let again = now.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case("queue")).nth(1).unwrap().0.center();
+        tap(&window, &mut f, again);
+        assert!(f.open.is_none());
+    }
+
+    #[test]
+    fn the_open_row_stays_on_the_same_favourite_when_the_list_is_read_again() {
+        let (sp, mut f) = read(vec![playlist(1), playlist(2)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        tap(&window, &mut f, frame.pressable[3].center());
+        assert_eq!(f.open.as_ref().map(|k| k.0.as_str()), Some("FV:2/2"));
+        // the list comes back with a new one in front
+        sp.put_library(FAVOURITES, vec![playlist(9), playlist(1), playlist(2)]);
+        f.job_tx.send(Job::Reload).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.list.as_ref().map(|l| l.len()) != Some(3) && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let open_at = frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("play next")).expect("still open").0;
+        let list2 = frame.words.iter().find(|(_, t)| t == "List 2").unwrap().0;
+        assert!(open_at.top() > list2.bottom(), "the actions are under List 2");
+    }
+
+    #[test]
+    fn the_queue_word_and_the_two_actions_fit_at_every_width_and_the_largest_text() {
+        let long = "A playlist with a title that goes on and on, much longer than any phone screen is wide";
+        let (_sp, mut f) = read(vec![Entry { title: long.into(), ..playlist(1) }, playlist(2)]);
+        f.open = Some((playlist(1).id, playlist(1).uri));
+        let problems = narrow::everywhere("favourites with an open row", &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn play_next_and_add_put_it_in_the_queue_without_asking_clearing_or_playing() {
+        let (sp, mut f) = read(vec![playlist(1)]);
+        sp.fill_queue(5);
+        sp.queue_to_track(2).unwrap();
+        sp.play().unwrap();
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        tap(&window, &mut f, frame.pressable[1].center());
+        tap_word(&window, &mut f, "play next");
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Ok(note)] if note.contains("List 1") && note.contains("right after the track that plays now")), "{said:?}");
+        assert!(f.open.is_none(), "the row closes once it was chosen and answered");
+        assert!(f.ask.is_none() && !f.question_open(), "nothing is replaced, so nothing is asked");
+        assert_eq!(sp.queue_log().last().unwrap(), &format!("insert {} at 3", playlist(1).uri));
+        tap(&window, &mut f, frame.pressable[1].center());
+        tap_word(&window, &mut f, "add to the queue");
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Ok(note)] if note.contains("end of the queue")), "{said:?}");
+        assert!(sp.queue_log().last().unwrap().ends_with(" at 0"));
+        assert!(!sp.queue_log().iter().any(|l| l == "clear" || l == "play queue"));
+        assert_eq!(sp.current_track().unwrap(), Some(2));
+        assert_eq!(sp.queue().len(), 7);
+    }
+
+    #[test]
+    fn a_plain_tap_on_a_playlist_still_plays_it() {
+        let (sp, mut f) = read(vec![playlist(1)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui, "Den"));
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Ok(note)] if note.contains("List 1")), "{said:?}");
+        assert_eq!(sp.queue_log(), ["clear".to_string(), format!("add item {}", playlist(1).uri), "play queue".to_string()]);
+    }
+
+    #[test]
+    fn a_room_that_follows_another_says_so_when_a_playlist_is_added() {
+        let (sp, mut f) = read(vec![playlist(1)]);
+        sp.set_coordinator("RINCON_FAKE01400", "RINCON_OTHER");
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        tap(&window, &mut f, frame.pressable[1].center());
+        tap_word(&window, &mut f, "add to the queue");
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Err(e)] if !e.is_empty()), "{said:?}");
+        assert!(sp.queue().is_empty());
+    }
+
+    #[test]
+    fn two_quick_taps_add_once_and_a_failed_or_finished_add_frees_the_actions() {
+        let (sp, mut f) = read(vec![playlist(1)]);
+        sp.fill_queue(2);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        tap(&window, &mut f, frame.pressable[1].center());
+        let add = word_at(&window, &mut f, "add to the queue");
+        // two taps before the speaker has answered (nothing is drained in between)
+        window.tap(add, &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(f.adding.is_some(), "busy from the first tap");
+        window.tap(add, &mut |ui| f.phone_ui(ui, "Den"));
+        let busy = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(busy.text.contains("Adding List 1"), "the row says it is busy: {}", busy.text);
+        window.tap(word_at(&window, &mut f, "queue"), &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(f.open.is_some(), "the Queue word does nothing while it works");
+        let said = wait_for_note(&mut f);
+        assert_eq!(said.len(), 1, "{said:?}");
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(sp.queue_log().iter().filter(|l| l.starts_with("insert")).count(), 1, "{:?}", sp.queue_log());
+        assert!(f.adding.is_none() && f.open.is_none(), "answered: free and closed");
+        // free again: a new add goes through
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        tap(&window, &mut f, frame.pressable[1].center());
+        tap_word(&window, &mut f, "play next");
+        wait_for_note(&mut f);
+        assert_eq!(sp.queue_log().iter().filter(|l| l.starts_with("insert")).count(), 2);
+        // a failed add frees it too
+        sp.refuse_queue(true);
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        tap(&window, &mut f, frame.pressable[1].center());
+        tap_word(&window, &mut f, "add to the queue");
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Err(_)]), "{said:?}");
+        assert!(f.adding.is_none(), "free again");
+        assert_eq!(f.open.as_ref().map(|k| k.0.as_str()), Some("FV:2/1"), "a failed add keeps the row open, so a retry is one tap");
+        sp.refuse_queue(false);
+        tap_word(&window, &mut f, "add to the queue");
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Ok(_)]), "{said:?}");
+        assert_eq!(sp.queue_log().iter().filter(|l| l.starts_with("insert")).count(), 3);
+        assert!(f.open.is_none(), "an add that worked closes the row");
+    }
+
+    #[test]
+    fn play_and_queue_are_at_least_16_points_apart_where_they_share_a_line() {
+        let (_sp, mut f) = read(vec![playlist(1)]);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        let (play, queue) = (frame.pressable[0], frame.pressable[1]);
+        assert!((play.center().y - queue.center().y).abs() < 4.0, "on one line at 360 wide: {play:?} {queue:?}");
+        assert!(queue.left() - play.right() >= 16.0 - 0.5, "{play:?} {queue:?}");
+    }
+
+    /// A window for a room that follows another: the queue is the leader's. Returns the follower, the leader and the page.
+    fn follower_and_leader() -> (Arc<FakeSpeaker>, Arc<FakeSpeaker>, Favourites) {
+        use crate::app::ports::Speaker;
+        let follower = Arc::new(FakeSpeaker::new());
+        follower.put_library(FAVOURITES, vec![playlist(1)]);
+        let leader = Arc::new(FakeSpeaker::new());
+        let leader_player = crate::domain::player::Player { address: "192.0.2.77".into(), uuid: "RINCON_LEADER".into(), room: "Kitchen".into() };
+        follower.set_coordinator("RINCON_FAKE01400", "RINCON_LEADER");
+        follower.set_layout_rooms(vec![leader_player]);
+        follower.fill_queue(2);
+        leader.fill_queue(5);
+        let (leader_dev, follower_dev): (Arc<dyn Device>, Arc<dyn Device>) = (leader.clone(), follower.clone());
+        struct Nothing;
+        impl crate::app::ports::Network for Nothing {
+            fn find(&self) -> crate::R<Vec<crate::domain::player::Player>> {
+                Err("not searched".into())
+            }
+            fn resolve(&self, _: &str) -> crate::R<crate::domain::player::Player> {
+                Err("not used".into())
+            }
+        }
+        let lead_of: LeadOf = Arc::new(move |sp| Ok((leader_dev.clone(), crate::app::leader::lead(&Nothing, &**sp)?)));
+        let mut f = Favourites::start_with(&egui::Context::default(), follower_dev, lead_of);
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.list.is_none() && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(f.list.is_some());
+        let _ = follower.player();
+        (follower, leader, f)
+    }
+
+    #[test]
+    fn an_add_from_a_room_that_follows_another_goes_to_the_leaders_queue_and_leaves_its_own_alone() {
+        let (follower, leader, mut f) = follower_and_leader();
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        tap(&window, &mut f, frame.pressable[1].center());
+        tap_word(&window, &mut f, "add to the queue");
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Ok(_)]), "{said:?}");
+        assert!(leader.queue_log().iter().any(|l| l.starts_with("insert")), "{:?}", leader.queue_log());
+        assert!(follower.queue_log().iter().all(|l| !l.starts_with("insert")), "{:?}", follower.queue_log());
+        assert_eq!(follower.queue().len(), 2, "the follower's own queue is untouched");
     }
 }

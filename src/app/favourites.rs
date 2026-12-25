@@ -123,6 +123,118 @@ pub fn start_if(sp: &dyn QueueSpeaker, entry: &Entry, agreed: Agreed) -> R<Resul
     Ok(Ok(Started::Playing))
 }
 
+/// Where an added favourite goes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    /// At the end of the queue.
+    End,
+    /// Right after the track that plays now, when the speaker plays from its queue. When it doesn't (radio, TV), no track is
+    /// next: it goes to the end and the answer says it won't play until the queue plays.
+    Next,
+}
+
+impl Place {
+    /// The flag a person typed, for the messages.
+    pub fn flag(self) -> &'static str {
+        match self {
+            Place::End => "--add",
+            Place::Next => "--next",
+        }
+    }
+}
+
+/// What `add` did.
+#[derive(Debug, PartialEq, Eq)]
+pub struct Added {
+    pub room: String,
+    pub title: String,
+    /// The track numbers it got in the queue, first and last. None when the queue could not be counted again afterwards.
+    pub numbers: Option<(usize, usize)>,
+    /// How it was placed: right after what plays, at the end, or at the end because nothing from the queue plays.
+    pub placed: Placed,
+    /// Shuffle is on, so the queue isn't played in order.
+    pub shuffled: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Placed {
+    AfterCurrent,
+    End,
+    /// Asked for next, but the speaker doesn't play from its queue.
+    EndNotPlaying,
+}
+
+impl Added {
+    /// What was done, for a person.
+    pub fn words(&self) -> String {
+        let (title, room) = (clean_text(&self.title), self.room.as_str());
+        let place = match self.placed {
+            Placed::AfterCurrent => "next",
+            Placed::End | Placed::EndNotPlaying => "end",
+        };
+        let mut s = match self.numbers {
+            Some((first, last)) => msg!("favourite-added", title = title, room = room, place = place, count = ((last - first + 1) as i64), first = (first as i64), last = (last as i64)),
+            None => msg!("favourite-added-uncounted", title = title, room = room, place = place),
+        };
+        if self.placed == Placed::EndNotPlaying {
+            s += &format!(" {}", msg!("favourite-added-not-playing", room = room));
+        }
+        if self.shuffled && self.placed == Placed::AfterCurrent {
+            s += &format!(" {}", msg!("favourite-added-shuffled"));
+        }
+        s
+    }
+}
+
+/// Put `entry` in the queue without touching what plays: at the end, or right after the track that plays now. The queue is never
+/// emptied or replaced, and the play mode and the volume are left alone. Nothing is asked of the speaker when the favourite
+/// can't wait in the queue (a radio station, a line-in) or the room follows another one. The caller picked the room that
+/// leads its group (see `leader::lead`).
+///
+/// The queue is counted before and after, so the answer says how many tracks went in and where. When the speaker fails
+/// or the answer is lost, the queue is counted again to say what is known, and nothing is added a second time.
+pub fn add(sp: &dyn QueueSpeaker, entry: &Entry, place: Place) -> R<Added> {
+    let (room, title) = (sp.player().room.clone(), clean_text(&entry.title));
+    if !entry.can_queue() {
+        return Err(msg!("favourite-cant-queue", title = title, flag = place.flag()).into());
+    }
+    // a room that follows another has no queue of its own
+    queue::prepare(sp, Mode::Add, true)?;
+    let before = sp.queue_size().map_err(|e| msg!("load-cant-see", room = room.as_str(), why = e.to_string()))?;
+    let (at, placed) = match place {
+        Place::End => (0, Placed::End),
+        Place::Next => match sp.current_track().map_err(|e| msg!("favourite-cant-see-playing", room = room.as_str(), why = e.to_string()))? {
+            // the last track has nothing after it: that is the end
+            Some(n) if n >= before => (0, Placed::AfterCurrent),
+            Some(n) => (n + 1, Placed::AfterCurrent),
+            None => (0, Placed::EndNotPlaying),
+        },
+    };
+    // shuffle only matters for "next"; a speaker that can't say is taken as not shuffling
+    let shuffled = place == Place::Next && sp.play_modes().ok().and_then(|m| m.mode.shuffle()).unwrap_or(false);
+    let first = if at == 0 { before + 1 } else { at };
+    let item = Media { uri: entry.uri.clone(), meta: entry.meta.clone() };
+    if let Err(e) = sp.insert_item_in_queue(&item, at) {
+        // the demo refuses and changes nothing: its own words
+        if e.downcast_ref::<NoSound>().is_some() {
+            return Err(e);
+        }
+        let why = sentence(&*e);
+        return Err(match sp.queue_size() {
+            Ok(now) if now == before => msg!("favourite-add-nothing", title = title, room = room.as_str(), why = why),
+            Ok(now) if now > before => msg!("favourite-add-some", title = title, room = room.as_str(), count = ((now - before) as i64), why = why),
+            _ => msg!("favourite-add-unsure", title = title, room = room.as_str(), why = why),
+        }
+        .into());
+    }
+    let numbers = match sp.queue_size() {
+        Ok(now) if now > before => Some((first, first + (now - before) - 1)),
+        Ok(now) => return Err(msg!("favourite-add-unseen", title = title, room = room.as_str(), count = (now as i64)).into()),
+        Err(_) => None,
+    };
+    Ok(Added { room, title: entry.title.clone(), numbers, placed, shuffled })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -336,5 +448,161 @@ mod tests {
         sp.refuse_queue(true);
         assert!(start(&sp, &playlist(), true).is_err());
         assert!(start(&sp, &radio(1), false).is_err());
+    }
+
+    /// A fake speaker that plays track `at` of a queue of `held`, with playlists that open into `tracks` tracks.
+    fn playing_queue(held: usize, at: usize, tracks: usize) -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(held);
+        sp.containers_hold(tracks);
+        sp.queue_to_track(at).unwrap();
+        sp.play().unwrap();
+        sp
+    }
+
+    fn numbers(a: &Added) -> Option<(usize, usize)> {
+        a.numbers
+    }
+
+    #[test]
+    fn at_the_end_goes_after_the_last_track_and_what_plays_carries_on() {
+        let sp = playing_queue(5, 2, 12);
+        let log_before = sp.actions();
+        let a = add(&sp, &playlist(), Place::End).unwrap();
+        assert_eq!((numbers(&a), a.placed), (Some((6, 17)), Placed::End));
+        assert_eq!(sp.queue().len(), 17);
+        assert_eq!(sp.queue_log().last().unwrap(), &format!("insert {} at 0", playlist().uri));
+        assert_eq!(sp.current_track().unwrap(), Some(2), "the same track plays");
+        assert_eq!(sp.transport().unwrap(), "PLAYING");
+        assert_eq!(sp.actions(), log_before, "nothing was pressed, set or changed");
+        assert!(!sp.queue_log().iter().any(|l| l == "clear"), "the queue is never emptied");
+        let words = a.words();
+        assert!(words.contains("end of the queue in Fake Room") && words.contains("12 tracks, numbers 6 to 17") && words.contains("Nothing was started or stopped"), "{words}");
+    }
+
+    #[test]
+    fn next_goes_right_after_the_track_that_plays_now() {
+        let sp = playing_queue(5, 2, 3);
+        let a = add(&sp, &playlist(), Place::Next).unwrap();
+        assert_eq!((numbers(&a), a.placed), (Some((3, 5)), Placed::AfterCurrent));
+        assert_eq!(sp.queue_log().last().unwrap(), &format!("insert {} at 3", playlist().uri));
+        assert_eq!(sp.queue().len(), 8);
+        assert_eq!(sp.current_track().unwrap(), Some(2));
+        assert!(a.words().contains("right after the track that plays now") && a.words().contains("3 tracks, numbers 3 to 5"), "{}", a.words());
+    }
+
+    #[test]
+    fn next_after_the_last_track_is_the_end_and_one_track_is_said_as_one() {
+        let sp = playing_queue(4, 4, 1);
+        let a = add(&sp, &playlist(), Place::Next).unwrap();
+        assert_eq!(numbers(&a), Some((5, 5)));
+        assert!(sp.queue_log().last().unwrap().ends_with(" at 0"));
+        assert!(a.words().contains("track number 5"), "{}", a.words());
+    }
+
+    #[test]
+    fn next_when_the_queue_is_not_what_plays_goes_to_the_end_and_says_it_waits() {
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(3);
+        sp.containers_hold(2);
+        // the fake starts on the TV
+        let a = add(&sp, &playlist(), Place::Next).unwrap();
+        assert_eq!((numbers(&a), a.placed), (Some((4, 5)), Placed::EndNotPlaying));
+        assert!(sp.queue_log().last().unwrap().ends_with(" at 0"));
+        assert!(sp.media().unwrap().uri.starts_with("x-sonos-htastream:"), "the TV plays on");
+        assert!(a.words().contains("won't play until you play the queue") && a.words().contains("isn't playing from its queue"), "{}", a.words());
+    }
+
+    #[test]
+    fn with_shuffle_on_next_goes_after_the_track_in_queue_order_and_says_it_may_not_come_next() {
+        use crate::domain::playmode::{Mode, Repeat};
+        let sp = playing_queue(5, 2, 2);
+        sp.set_play_mode(&Mode::Known { shuffle: true, repeat: Repeat::Off }).unwrap();
+        let before = sp.actions();
+        let a = add(&sp, &playlist(), Place::Next).unwrap();
+        assert!(a.shuffled && a.words().contains("Shuffle is on"), "{}", a.words());
+        assert_eq!(sp.queue_log().last().unwrap(), &format!("insert {} at 3", playlist().uri));
+        assert_eq!(sp.actions(), before, "shuffle is left on");
+        assert_eq!(sp.play_modes().unwrap().mode.shuffle(), Some(true));
+        // the end has no such note: it is the end whatever the order
+        let b = add(&sp, &playlist(), Place::End).unwrap();
+        assert!(!b.words().contains("Shuffle"), "{}", b.words());
+    }
+
+    #[test]
+    fn a_radio_station_and_a_stream_never_reach_the_speaker_and_say_what_to_do() {
+        let sp = playing_queue(3, 1, 1);
+        for place in [Place::End, Place::Next] {
+            let e = add(&sp, &radio(1), place).unwrap_err().to_string();
+            assert!(e.contains("Station 1") && e.contains("can't wait in the queue") && e.contains(&format!("leave out {}", place.flag())), "{e}");
+        }
+        assert_eq!(sp.queue().len(), 3);
+        assert!(sp.queue_log().is_empty(), "{:?}", sp.queue_log());
+        assert!(sp.browses().is_empty());
+    }
+
+    #[test]
+    fn a_room_in_a_group_is_refused_before_anything_is_added() {
+        let sp = playing_queue(3, 1, 1);
+        sp.set_coordinator("RINCON_FAKE01400", "RINCON_OTHER");
+        let e = add(&sp, &playlist(), Place::End).unwrap_err().to_string();
+        assert!(e.contains("plays together with another room"), "{e}");
+        assert_eq!(sp.queue().len(), 3);
+    }
+
+    #[test]
+    fn a_speaker_that_says_no_leaves_the_queue_alone_and_says_so() {
+        let sp = playing_queue(3, 1, 1);
+        sp.refuse_queue(true);
+        let e = add(&sp, &playlist(), Place::End).unwrap_err().to_string();
+        assert!(e.contains("didn't go into the queue in Fake Room") && e.contains("The queue is as it was"), "{e}");
+        assert_eq!(sp.queue().len(), 3);
+    }
+
+    #[test]
+    fn a_lost_answer_after_the_tracks_went_in_says_so_and_does_not_invite_a_second_add_blindly() {
+        let sp = playing_queue(3, 1, 4);
+        sp.lose_answer(true);
+        let e = add(&sp, &playlist(), Place::End).unwrap_err().to_string();
+        assert!(e.contains("may have gone into the queue") && e.contains("4 tracks came in") && e.contains("so it isn't added twice"), "{e}");
+        assert_eq!(sp.queue().len(), 7, "added once");
+    }
+
+    #[test]
+    fn when_the_queue_can_not_be_read_again_nothing_is_claimed() {
+        let sp = playing_queue(3, 1, 4);
+        sp.lose_answer(true);
+        sp.blind_after_insert(true);
+        let e = add(&sp, &playlist(), Place::End).unwrap_err().to_string();
+        assert!(e.contains("Can't tell if") && e.contains("so it isn't added twice"), "{e}");
+        // and when the answer came but the count after it did not, it went in and is said without numbers
+        let sp = playing_queue(3, 1, 4);
+        sp.blind_after_insert(true);
+        let a = add(&sp, &playlist(), Place::End).unwrap();
+        assert_eq!(a.numbers, None);
+        assert!(a.words().contains("didn't say how many"), "{}", a.words());
+    }
+
+    #[test]
+    fn a_yes_that_changed_nothing_is_not_called_a_success() {
+        let sp = playing_queue(3, 1, 0);
+        let e = add(&sp, &playlist(), Place::End).unwrap_err().to_string();
+        assert!(e.contains("still holds 3 tracks") && e.contains("so it isn't added twice"), "{e}");
+    }
+
+    #[test]
+    fn a_queue_that_can_not_be_read_before_stops_before_anything_is_added() {
+        let sp = playing_queue(3, 1, 1);
+        sp.fail_queue_size(true);
+        let e = add(&sp, &playlist(), Place::End).unwrap_err().to_string();
+        assert!(e.contains("Couldn't see what is in the queue"), "{e}");
+        assert!(!sp.queue_log().iter().any(|l| l.starts_with("insert")));
+    }
+
+    #[test]
+    fn a_single_song_can_be_queued() {
+        let sp = playing_queue(2, 1, 1);
+        let song = Entry { kind: Kind::Song, uri: "x-sonos-spotify:spotify%3atrack%3a1?sid=9".into(), ..playlist() };
+        assert_eq!(numbers(&add(&sp, &song, Place::Next).unwrap()), Some((2, 2)));
     }
 }

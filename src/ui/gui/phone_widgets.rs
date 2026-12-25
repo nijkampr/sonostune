@@ -918,8 +918,13 @@ pub fn text_action_about(ui: &mut egui::Ui, label: &str, about: &str) -> Respons
 /// A text action in a row of them: the same padding at both sides of the word (about half the control height less 6), so the gaps between the
 /// words in the row are all the same, and none is narrower than the control height. The row must have no space of its own between them.
 pub fn text_action_even(ui: &mut egui::Ui, label: &str) -> Response {
+    text_action_even_about(ui, label, label)
+}
+
+/// The same, and a screen reader hears `about`.
+pub fn text_action_even_about(ui: &mut egui::Ui, label: &str, about: &str) -> Response {
     let pad = Size::here(ui).touch / 2.0 - 6.0;
-    text_action_in(ui, label, label, Some(pad))
+    text_action_in(ui, label, about, Some(pad))
 }
 
 fn text_action_in(ui: &mut egui::Ui, label: &str, about: &str, pad: Option<f32>) -> Response {
@@ -1026,6 +1031,61 @@ pub fn name_detail_action_open(ui: &mut egui::Ui, name: &str, detail: &str, acti
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, about));
     (r, rect)
+}
+
+/// A row like `name_detail_action_open` with two words for it: the first the main one (Play), the second quiet and opening more under the row
+/// (Queue), as a row of the queue opens its buttons. An open row has the lighter ground, the second word turns white, and a screen reader hears
+/// it as open or closed. Too little room beside the name (the largest text): both words go under it, at its left edge, as the one word does.
+/// Returns the two words' responses and where the row is. `enabled` false dims the second word and lets no tap through it.
+#[allow(clippy::too_many_arguments)]
+pub fn name_detail_two_actions(ui: &mut egui::Ui, name: &str, detail: &str, first: (&str, &str), second: (&str, &str), open: bool, enabled: bool) -> (Response, Response, Rect) {
+    let width = ui.available_width();
+    let touch = Size::here(ui).touch;
+    // wide enough that a slip of the thumb on Queue does not land on Play, which can replace what plays
+    let gap = 16.0;
+    let dim = |c: Color32, quiet: bool| if enabled || !quiet { c } else { DIM };
+    let g1 = galley(ui, prose_sized(first.0, 16.0).color(PAPER), Some(width.max(24.0)));
+    let g2 = galley(ui, prose_sized(second.0, 16.0).color(PAPER), Some(width.max(24.0)));
+    let (room1, room2) = (g1.size().x.max(touch), g2.size().x.max(touch));
+    let stacked = width - room1 - room2 - gap - 8.0 < width * NAME_SHARE;
+    let text_width = if stacked { width.max(24.0) } else { (width - room1 - room2 - gap - 8.0).max(24.0) };
+    let ng = galley(ui, prose_sized(name, 16.0).color(PAPER), Some(text_width));
+    let dg = (!detail.is_empty()).then(|| galley(ui, mono_sized(detail, 11.0).color(MUTED), Some(text_width)));
+    let text_height = ng.size().y + dg.as_ref().map_or(0.0, |d| d.size().y + 2.0);
+    let row_touch = touch.max(g1.size().y).max(g2.size().y);
+    let height = if stacked { text_height + 8.0 + row_touch } else { (text_height + 16.0).max(touch) };
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(width, height), Sense::hover());
+    let (hit1, hit2) = if stacked {
+        let top = rect.bottom() - row_touch;
+        (Rect::from_min_size(egui::pos2(rect.left(), top), egui::vec2(room1, row_touch)), Rect::from_min_size(egui::pos2(rect.left() + room1 + gap, top), egui::vec2(room2, row_touch)))
+    } else {
+        (Rect::from_min_size(egui::pos2(rect.right() - room2 - gap - room1, rect.top()), egui::vec2(room1, height)), Rect::from_min_size(egui::pos2(rect.right() - room2, rect.top()), egui::vec2(room2, height)))
+    };
+    let r1 = ui.interact(hit1, ui.make_persistent_id(("name-actions-1", name, first.1)), Sense::click());
+    let r2 = ui.interact(hit2, ui.make_persistent_id(("name-actions-2", name, second.1)), if enabled { Sense::click() } else { Sense::hover() });
+    let painter = ui.painter();
+    if open {
+        painter.rect_filled(rect, 0, INK_2);
+    }
+    let top = if stacked { rect.top() + 8.0 } else { rect.center().y - text_height / 2.0 };
+    let name_bottom = top + ng.size().y;
+    painter.galley(egui::pos2(rect.left(), top), ng, PAPER);
+    if let Some(d) = dg {
+        painter.galley(egui::pos2(rect.left(), name_bottom + 2.0), d, MUTED);
+    }
+    for (g, hit, r, quiet) in [(&g1, hit1, &r1, false), (&g2, hit2, &r2, true)] {
+        let at = if stacked { egui::pos2(hit.left(), hit.center().y - g.size().y / 2.0) } else { egui::pos2(hit.right() - g.size().x, rect.center().y - g.size().y / 2.0) };
+        let line = if r.is_pointer_button_down_on() || (quiet && open) { PAPER } else { EDGE };
+        painter.hline(at.x..=at.x + g.size().x, at.y + g.size().y + 3.0, Stroke::new(1.0, dim(line, quiet)));
+        painter.galley(at, g.clone(), dim(if quiet && !open { MUTED } else { PAPER }, quiet));
+    }
+    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, if open { PAPER } else { LINE }));
+    focus_ring(ui, &r1, hit1);
+    focus_ring(ui, &r2, hit2);
+    r1.widget_info(|| WidgetInfo::labeled(Role::Button, true, first.1));
+    r2.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, second.1));
+    ui.ctx().accesskit_node_builder(r2.id, |b| b.set_expanded(open));
+    (r1, r2, rect)
 }
 
 /// The line that ends a row begun with `name_detail_action_open`, as wide as the page.
