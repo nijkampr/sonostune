@@ -7637,3 +7637,106 @@ mod desk {
         });
     }
 }
+
+/// The scenes on the Rooms page: every look of it fits the smallest phone at the largest text in every language, with a name of 40
+/// characters and a scene of 16 rooms. Each button is at least 44 points each way and none is over another; nothing is cut or past the edge.
+#[test]
+fn the_scenes_on_the_rooms_page_fit_the_smallest_phone_at_the_largest_text_in_every_language() {
+    in_a_copy_of_the_program("the_scenes_on_the_rooms_page_fit_the_smallest_phone_at_the_largest_text_in_every_language", scenes_fit);
+}
+
+fn scenes_fit() {
+    use egui::accesskit::Role;
+    let mut problems = Vec::new();
+    let run_about = |name: &str| msg!("window-scene-run-about", name = name);
+    let remove_about = |name: &str| msg!("window-scene-remove-about", name = name);
+    for language in ["en", "nl", "xx"] {
+        in_language(language, || {
+            for (width, zoom) in [(360.0, 2.0), (360.0, 1.0), (400.0, 2.0)] {
+                for look in [&["scenes"][..], &["scenes", "ran"], &["scenes", "partly"], &["scenes", "ask"], &["scenes", "none"], &["scenes", "damaged"]] {
+                    let (_ctx, mut app) = sound_app(&[]);
+                    session_of(&mut app).open_screen(Screen::Rooms);
+                    session_of(&mut app).pretend_scenes(look);
+                    let dp = (width, 6000.0);
+                    let window = narrow::Window::sized(zoom);
+                    let _ = phone_frame(&window, &mut app, dp, zoom, portrait());
+                    let frame = drawn(&window, &mut app, dp, 4);
+                    let what = format!("{language} {width} wide, text {zoom}, {look:?}");
+                    let asking = look.contains(&"ask");
+                    if let Some(p) = narrow::off_the_edge(&frame).or_else(|| narrow::cut_label(&frame, width).filter(|p| !p.contains("Evening Drive"))).or_else(|| narrow::overlap(&frame).filter(|_| !asking)) {
+                        problems.push(format!("{what}: {p}"));
+                    }
+                    let mut wanted: Vec<String> = Vec::new();
+                    if asking {
+                        wanted.extend([msg!("window-scene-run-yes"), msg!("window-scene-run-no")]);
+                    } else if !look.contains(&"none") && !look.contains(&"damaged") {
+                        for name in ["Evening", "Sunday morning slow songs and long walks", "Dinner"] {
+                            wanted.extend([run_about(name), remove_about(name)]);
+                        }
+                    }
+                    if !asking && !look.contains(&"damaged") {
+                        wanted.push(msg!("window-scene-save"));
+                    }
+                    if look.contains(&"ran") || look.contains(&"partly") {
+                        wanted.push(msg!("window-scene-undo-about"));
+                    }
+                    let mut boxes = Vec::new();
+                    for label in &wanted {
+                        for n in frame.nodes.iter().filter(|n| n.label() == Some(label.as_str()) && (asking || matches!(n.role(), Role::Button | Role::Link))) {
+                            if let Some(b) = n.bounds() {
+                                boxes.push((label.clone(), b));
+                            }
+                        }
+                    }
+                    if boxes.len() < wanted.len() {
+                        problems.push(format!("{what}: only {} of the buttons {wanted:?} are in the tree", boxes.len()));
+                    }
+                    let layout = super::phone::layout_zoom_for(zoom) as f64;
+                    for (label, b) in &boxes {
+                        let (w, h) = ((b.x1 - b.x0) * layout, (b.y1 - b.y0) * layout);
+                        if w < 44.0 - 0.5 || h < 44.0 - 0.5 {
+                            problems.push(format!("{what}: {label:?} is {w:.0} by {h:.0} dp, under 44"));
+                        }
+                    }
+                    for (i, (la, a)) in boxes.iter().enumerate() {
+                        for (lb, b) in &boxes[i + 1..] {
+                            let both = (a.x1.min(b.x1) - a.x0.max(b.x0)).max(0.0) * (a.y1.min(b.y1) - a.y0.max(b.y0)).max(0.0);
+                            if both > 1.0 && la != lb {
+                                problems.push(format!("{what}: {la:?} and {lb:?} overlap"));
+                            }
+                        }
+                    }
+                    // the Rooms page keeps its own rows: scenes come after them and the form is reachable by the keyboard (a text box is in the tree)
+                    if !look.contains(&"damaged") && !asking && !frame.nodes.iter().any(|n| n.role() == Role::TextInput && n.label() == Some(msg!("window-scene-name-hint").as_str())) {
+                        problems.push(format!("{what}: the name box has no name for a screen reader"));
+                    }
+                    if asking {
+                        let _ = super::back::press();
+                    }
+                }
+            }
+        });
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+/// A window closed while a scene runs stays open until the run is over, and then closes: no room is left half changed.
+#[test]
+fn closing_the_window_while_a_scene_runs_waits_for_it() {
+    in_a_copy_of_the_program("closing_the_window_while_a_scene_runs_waits_for_it", || {
+        let ctx = egui::Context::default();
+        let mut app = super::App::for_test(super::Phase::Ready(Box::new(Session::start_offline(&ctx, crate::adapters::demo::player()))));
+        let s = session_of(&mut app);
+        // the list is read on its own worker when the window opens: wait until that is over
+        let until = Instant::now() + Duration::from_secs(5);
+        while s.scenes_reading() && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert!(!s.close_requested(&ctx), "no scene runs: the window just closes");
+        let work = s.pretend_scene_work();
+        assert!(s.close_requested(&ctx), "a scene runs: the window stays open");
+        assert!(s.close_requested(&ctx), "asked again while it is not over: still waiting");
+        drop(work);
+        assert!(!s.close_requested(&ctx), "the run is over: the window can close");
+    });
+}

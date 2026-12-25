@@ -987,6 +987,13 @@ pub fn name_with_action(ui: &mut egui::Ui, name: &str, action: &str, about: &str
 
 /// The same row with a line of `detail` under the name, in the small muted words (what kind of thing it is). Empty: no line.
 pub fn name_detail_action(ui: &mut egui::Ui, name: &str, detail: &str, action: &str, about: &str) -> Response {
+    let r = name_detail_action_open(ui, name, detail, action, about);
+    ui.painter().hline(r.1.x_range(), r.1.bottom() - 0.5, Stroke::new(1.0, LINE));
+    r.0
+}
+
+/// The same row without the line under it, for a row that has more under its words (`end_row` draws the line after that). Also where the row is.
+pub fn name_detail_action_open(ui: &mut egui::Ui, name: &str, detail: &str, action: &str, about: &str) -> (Response, Rect) {
     let width = ui.available_width();
     let touch = Size::here(ui).touch;
     let ag = galley(ui, prose_sized(action, 16.0).color(PAPER), Some(width.max(24.0)));
@@ -1015,11 +1022,16 @@ pub fn name_detail_action(ui: &mut egui::Ui, name: &str, detail: &str, action: &
     let at = if stacked { egui::pos2(rect.left(), hit.center().y - ag.size().y / 2.0) } else { egui::pos2(rect.right() - ag.size().x, rect.center().y - ag.size().y / 2.0) };
     painter.hline(at.x..=at.x + ag.size().x, at.y + ag.size().y + 3.0, Stroke::new(1.0, if r.is_pointer_button_down_on() { PAPER } else { EDGE }));
     painter.galley(at, ag, PAPER);
-    painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
     focus_ring(ui, &r, hit);
     let enabled = ui.is_enabled();
     r.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, about));
-    r
+    (r, rect)
+}
+
+/// The line that ends a row begun with `name_detail_action_open`, as wide as the page.
+pub fn end_row(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), Sense::hover());
+    ui.painter().hline(rect.x_range(), rect.center().y, Stroke::new(1.0, LINE));
 }
 
 /// The share of a row's width a name keeps beside its action (see `name_detail_action`).

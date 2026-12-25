@@ -60,6 +60,7 @@ pub mod ruleplay;
 pub mod screen;
 pub mod rooms;
 pub mod scene;
+pub mod scene_window;
 pub mod room_list;
 pub mod share;
 pub mod sleep;
