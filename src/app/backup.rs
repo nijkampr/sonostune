@@ -159,8 +159,11 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
     match store.load_auto() {
         Ok(file) => {
             let rules = RulesEntry::of(&file);
-            // a rule is never cut to fit: one that is too long to keep whole is left out with the rest
-            if rules.lines.iter().all(|l| backup::rule_fits(l)) {
+            // a rule is never cut to fit: one that is too long to keep whole is left out with the rest, and so are more rules than a
+            // backup file reads back
+            if rules.lines.len() > backup::MAX_RULES {
+                problems.push(msg!("backup-rules-too-many", max = (backup::MAX_RULES as i64)));
+            } else if rules.lines.iter().all(|l| backup::rule_fits(l)) {
                 b.rules = Some(rules);
             } else {
                 problems.push(msg!("backup-rules-unread"));
@@ -523,7 +526,17 @@ fn plan_alarms(plan: &mut Plan, b: &Backup, rooms: &[&dyn Speaker], here: &[(usi
 }
 
 fn plan_local(plan: &mut Plan, b: &Backup, store: &dyn Store) {
+    plan_local_on(plan, b, store, cfg!(windows));
+}
+
+/// `windows`: whether a file named like a device can't be made. Apart so a test can say it on any system.
+fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) {
     for (name, sound) in &b.profiles {
+        // a backup from a Mac or Linux may hold a name Windows keeps for devices: that one is left out and said, the rest comes back
+        if windows && crate::domain::profile::is_device_name(name) {
+            plan.warnings.push(msg!("backup-profile-windows", name = name.as_str()));
+            continue;
+        }
         match store.load_profile(name) {
             Ok(Some(have)) if have == *sound => {}
             Ok(old) => plan.steps.push(Step::Profile { name: name.clone(), sound: sound.clone(), old }),
@@ -1316,6 +1329,47 @@ mod tests {
     }
 
     #[test]
+    fn more_rules_than_a_backup_holds_are_left_out_and_said_not_refused_as_damaged() {
+        let (l, store) = (living(), MemStore::default());
+        let many = (0..=backup::MAX_RULES).map(|i| format!("any {:02}:{:02}-23:59 late", i / 60, i % 60)).collect::<Vec<_>>().join("\n");
+        store.save_auto(&AutoFile::from_text(&many)).unwrap();
+        assert_eq!(store.load_auto().unwrap().rules.len(), backup::MAX_RULES + 1, "the rules are all kept");
+        let taken = take(&[&l], &l, &store, 9).unwrap();
+        assert!(taken.backup.rules.is_none());
+        assert!(taken.problems.iter().any(|p| p.contains("more than 500 automatic rules")), "{:?}", taken.problems);
+        let files = MemFiles::default();
+        save(&files, Path::new("b.txt"), &taken.backup).expect("a backup without the rules is written");
+        // the most that fit still go in
+        store.save_auto(&AutoFile::from_text(&many.lines().take(backup::MAX_RULES).collect::<Vec<_>>().join("\n"))).unwrap();
+        let taken = take(&[&l], &l, &store, 9).unwrap();
+        assert_eq!(taken.backup.rules.as_ref().unwrap().lines.len(), backup::MAX_RULES);
+        save(&files, Path::new("c.txt"), &taken.backup).unwrap();
+    }
+
+    #[test]
+    fn a_profile_named_like_a_windows_device_comes_back_on_a_mac_and_is_left_out_and_said_on_windows() {
+        let (mut b, store) = made();
+        b.profiles.push(("aux".into(), vec![(Setting::Bass, Value::Level(1))]));
+        let steps = |windows: bool| {
+            let mut plan = Plan::default();
+            plan_local_on(&mut plan, &b, &store, windows);
+            plan
+        };
+        let mac = steps(false);
+        assert!(mac.steps.iter().any(|s| matches!(s, Step::Profile { name, .. } if name == "aux")) && mac.warnings.is_empty(), "{:?}", mac.warnings);
+        let win = steps(true);
+        assert!(!win.steps.iter().any(|s| matches!(s, Step::Profile { name, .. } if name == "aux")));
+        assert_eq!(win.warnings.len(), 1);
+        assert!(win.warnings[0].contains("'aux'") && win.warnings[0].contains("Windows keeps that name") && win.warnings[0].contains("Everything else"), "{:?}", win.warnings);
+        assert_eq!(win.steps.len(), mac.steps.len() - 1, "the other profile, the pins and the rules are still planned");
+        // taking a backup on a Mac keeps such a profile (it was made before the name was refused)
+        store.save_profile("nul", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        let (l, k) = (living(), kitchen());
+        let taken = take(&[&l, &k], &l, &store, 1).unwrap();
+        assert_eq!(taken.backup.profiles.iter().any(|(n, _)| n == "nul"), !cfg!(windows), "{:?}", taken.problems);
+    }
+
+    #[test]
     fn a_profile_with_a_name_the_file_cannot_hold_is_left_out_and_said() {
         let (l, k, store) = (living(), kitchen(), MemStore::default());
         store.save_profile("film", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
@@ -1391,6 +1445,8 @@ mod tests {
         let before = Stopper::default();
         assert_eq!(before.press(), Press::Stopping);
         assert_eq!(before.press(), Press::Leave, "nothing was written: leaving loses nothing");
+        // so the first press must not promise a wait that only comes once something is written
+        assert!(crate::i18n::msg!("cli-restore-stopping").contains("while things are being put back"));
         let writing = Stopper::default();
         assert!(!writing.has_written());
         writing.note_write();

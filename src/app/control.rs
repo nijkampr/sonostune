@@ -80,10 +80,19 @@ pub fn undo(sp: &dyn Speaker, store: &dyn Store) -> R<String> {
         let Some(step) = store.load_group_undo(&sp.player().uuid)? else {
             return Err(Coded::boxed(Code::NothingToUndo, msg!("control-nothing-to-undo", room = sp.player().room.as_str())));
         };
-        return super::volume::undo_group(sp, &step);
+        return super::volume::undo_group(sp, store, &step);
     };
+    let sound = held_under_ceiling(sp, store, sound)?;
     let failed = write_all(sp, &sound);
     finish(msg!("control-undone"), msg!("control-undo-partly"), msg!("control-undo-then"), &failed)
+}
+
+/// A saved sound that is about to be written, with its volume held under the room's ceiling. A ceiling file that can't be
+/// read is an error before anything is written (the same as everywhere else a saved volume is written).
+fn held_under_ceiling(sp: &dyn Speaker, store: &dyn Store, mut sound: Sound) -> R<Sound> {
+    let limit = super::ceiling::standing(store, &sp.player().uuid)?;
+    super::ceiling::cap_sound(&mut sound, limit);
+    Ok(sound)
 }
 
 /// Put back the sound from before the change that made the step `step`, and only that step: when the room's saved step is
@@ -99,6 +108,7 @@ pub fn undo_step(sp: &dyn Speaker, store: &dyn Store, step: Option<&str>) -> R<S
     let room = &sp.player().uuid;
     match store.load_undo_step(room)? {
         Some((sound, now)) if step.is_some() && now.as_deref() == step => {
+            let sound = held_under_ceiling(sp, store, sound)?;
             let failed = write_all(sp, &sound);
             finish(msg!("control-undone"), msg!("control-undo-partly"), msg!("control-undo-then"), &failed)
         }
@@ -117,7 +127,7 @@ pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Strin
 
 /// The same, and the identity of the undo step it made (None when it made none: the speaker could not be read).
 pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<(String, Option<String>)> {
-    let sound = profile_sound(store, name)?;
+    let sound = held_under_ceiling(sp, store, profile_sound(store, name)?)?;
     let room = &sp.player().uuid;
     let (sound, step): (Sound, Option<String>) = match sp.read() {
         Ok(st) => {
@@ -153,6 +163,10 @@ pub fn profile_sound(store: &dyn Store, name: &str) -> R<Sound> {
 /// Save the speaker's current sound under a name.
 pub fn save_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
     profile::check_name(name)?;
+    // a name Windows keeps for devices is fine for a profile that is already here, and refused for a new one
+    if store.load_profile(name)?.is_none() {
+        profile::check_new_name(name)?;
+    }
     let st = sp.read()?;
     // a profile says "speech off", not the level somebody left in the speaker
     store.save_profile(name, &st.sound().into_iter().map(|(s, v)| (s, v.plain())).collect())?;
@@ -415,6 +429,45 @@ mod tests {
         assert_eq!(sp.state().crossover, None);
     }
 
+    fn keep_ceiling(store: &MemStore, sp: &FakeSpeaker, level: i64) {
+        let p = sp.player();
+        store.save_ceilings(&crate::domain::ceiling::with(&[], &p.uuid, &p.room, Some(level))).unwrap();
+    }
+
+    #[test]
+    fn a_saved_profile_is_held_under_the_rooms_ceiling() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        keep_ceiling(&store, &sp, 25);
+        store.save_profile("bed", &vec![(Setting::Volume, Value::Level(60).plain())]).unwrap();
+        apply_profile_step(&sp, &store, "bed").unwrap();
+        assert_eq!(sp.state().volume, 25);
+        // below the ceiling it is written as saved
+        store.save_profile("low", &vec![(Setting::Volume, Value::Level(10).plain())]).unwrap();
+        apply_profile_step(&sp, &store, "low").unwrap();
+        assert_eq!(sp.state().volume, 10);
+    }
+
+    #[test]
+    fn a_profile_changes_nothing_when_the_ceilings_cannot_be_read() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_profile("bed", &vec![(Setting::Volume, Value::Level(60).plain())]).unwrap();
+        let before = sp.state().volume;
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(apply_profile_step(&sp, &store, "bed").is_err());
+        assert_eq!(sp.state().volume, before);
+        assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn an_undo_is_held_under_the_rooms_ceiling() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 20);
+        keep_ceiling(&store, &sp, 25);
+        store.save_undo(&sp.player().uuid, &vec![(Setting::Volume, Value::Level(60))]).unwrap();
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().volume, 25);
+    }
+
     #[test]
     fn a_saved_profile_carries_the_extras_and_skips_them_on_a_speaker_without() {
         let (sp, store) = (FakeSpeaker::new().amp(), MemStore::default());
@@ -645,6 +698,46 @@ mod tests {
         assert!(profiles(&store).contains(&("movie night".to_string(), true)));
         assert!(save_profile(&sp, &store, "../escape").is_err());
         assert!(apply_profile(&sp, &store, "does-not-exist").unwrap_err().to_string().contains("no profile"));
+    }
+
+    #[test]
+    fn the_windows_undo_step_is_held_under_the_ceiling_and_refuses_when_the_ceilings_cannot_be_read() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 20);
+        let room = sp.player().uuid.clone();
+        let step = store.save_undo_marked(&room, &vec![(Setting::Volume, Value::Level(60))]).unwrap();
+        // the ceilings can't be read: nothing is written and the step is still there
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(undo_step(&sp, &store, Some(&step)).is_err());
+        assert!(sp.writes().is_empty() && sp.state().volume == 20);
+        assert!(store.load_undo_step(&room).unwrap().is_some());
+        store.fail_ceiling_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+        // a ceiling set since caps what is put back
+        keep_ceiling(&store, &sp, 25);
+        undo_step(&sp, &store, Some(&step)).unwrap();
+        assert_eq!(sp.state().volume, 25);
+    }
+
+    #[test]
+    fn a_profile_already_named_like_a_windows_device_keeps_working_where_it_can_exist() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        // a new one is refused on every system
+        for name in ["aux", "nul", "COM1"] {
+            let e = save_profile(&sp, &store, name).unwrap_err().to_string();
+            assert!(e.contains("Windows keeps"), "{e}");
+        }
+        assert!(store.saved_profiles().is_empty());
+        // one that is already there (made before this check) is loaded, saved over and removed
+        store.save_profile("aux", &vec![(Setting::Bass, Value::Level(3))]).unwrap();
+        if cfg!(windows) {
+            return;
+        }
+        apply_profile(&sp, &store, "aux").unwrap();
+        assert_eq!(sp.state().bass, 3);
+        save_profile(&sp, &store, "aux").unwrap();
+        assert!(remove_profile(&store, "aux").unwrap().contains("aux"));
+        assert!(store.saved_profiles().is_empty());
+        assert!(save_profile(&sp, &store, "../aux").is_err(), "the path checks stay");
     }
 
     #[test]

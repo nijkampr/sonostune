@@ -210,8 +210,10 @@ pub fn set_room(sp: &dyn Speaker, store: &dyn Store, room: &Player, volume: i64,
 /// anything is written: if the layout can't say, nothing is changed. Only rooms that the lead of that step still leads are
 /// touched, and none when this room is not one of them. A room someone moved to another group, or took out, is left alone
 /// and said so. If a write fails partway, the message says which rooms were put back and which were not.
-pub fn undo_group(sp: &dyn Speaker, step: &GroupStep) -> R<String> {
+pub fn undo_group(sp: &dyn Speaker, store: &dyn Store, step: &GroupStep) -> R<String> {
     let me = sp.player();
+    // each room is held under its own ceiling, and a ceiling that can't be read stops it before anything is written
+    let ceilings = super::ceiling::all(store)?;
     let cant_tell = || Coded::boxed(Code::Failed, msg!("volume-undo-cant-see-group"));
     let rooms = sp.layout_rooms().map_err(|_| Coded::boxed(Code::Failed, msg!("volume-undo-cant-see-rooms")))?;
     let led_by_then = |p: &Player| -> R<bool> { Ok(sp.coordinator_of(&p.uuid).map_err(|_| cant_tell())? == step.lead) };
@@ -228,7 +230,7 @@ pub fn undo_group(sp: &dyn Speaker, step: &GroupStep) -> R<String> {
     for (uuid, volume) in &step.volumes {
         plan.push(match rooms.iter().find(|p| p.uuid == *uuid).or(Some(me).filter(|m| m.uuid == *uuid)) {
             Some(p) if !led_by_then(p)? => Plan::Left(p),
-            Some(p) => Plan::Set(p, *volume),
+            Some(p) => Plan::Set(p, crate::domain::ceiling::capped(*volume, crate::domain::ceiling::of(&ceilings, &p.uuid))),
             None => Plan::Gone,
         });
     }
@@ -360,6 +362,32 @@ mod tests {
         set(&sp, &store, 25, Way::LevelAll, true).unwrap();
         control::undo(&sp, &store).unwrap();
         assert_eq!(levels_of(&sp, &rooms), [10, 20, 30], "level all undoes too");
+    }
+
+    #[test]
+    fn undo_of_a_group_holds_each_room_under_its_own_ceiling() {
+        use crate::domain::ceiling::with;
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        // ceilings set since: Kitchen (saved 10) 5, Living (saved 30) 25, Den (saved 20) none
+        let list = with(&with(&[], &rooms[0].uuid, &rooms[0].room, Some(5)), &rooms[2].uuid, &rooms[2].room, Some(25));
+        store.save_ceilings(&list).unwrap();
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(levels_of(&sp, &rooms), [5, 20, 25]);
+    }
+
+    #[test]
+    fn undo_of_a_group_writes_nothing_when_the_ceilings_cannot_be_read_and_keeps_the_step() {
+        let (sp, store, rooms) = trio();
+        set(&sp, &store, 40, Way::Group, true).unwrap();
+        let (writes, levels) = (sp.writes().len(), levels_of(&sp, &rooms));
+        store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(control::undo(&sp, &store).is_err());
+        assert_eq!((sp.writes().len(), levels_of(&sp, &rooms)), (writes, levels), "nothing was written");
+        assert!(store.load_group_undo(&sp.player().uuid).unwrap().is_some(), "the step is still there");
+        store.fail_ceiling_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+        control::undo(&sp, &store).unwrap();
+        assert_eq!(levels_of(&sp, &rooms), [10, 20, 30]);
     }
 
     #[test]

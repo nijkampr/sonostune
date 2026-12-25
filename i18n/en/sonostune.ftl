@@ -943,6 +943,8 @@ profile-about = { $profile ->
 # { $name } is the name that was typed.
 profile-name-bad = '{ $name }' won't work as a profile name: use up to 40 characters, which can be the letters A to Z (no accents), digits, spaces, - or _. Pick another name.
 profile-name-built-in = '{ $name }' is a built-in profile. Pick another name.
+# { $name } is the name that was typed. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
+profile-name-device = '{ $name }' is a name Windows keeps for itself, so a new profile can't have it, and one made here could not be moved to a Windows computer. Pick another name.
 # Sleep timer (src/domain/sleep.rs). 30m, 1h, 1h30m, 90 and off are what to type: keep them.
 # { $text } is what was typed.
 sleep-unreadable = Couldn't read "{ $text }" as a sleep time. Use something like 30m, 1h, 1h30m or 90 (minutes), or off to cancel it.
@@ -4226,6 +4228,8 @@ backup-alarms-odd = Alarms that could not be read, or that have a schedule sonos
 backup-alarms-unread = The alarms could not be read, so they are not in the backup.
 backup-pins-unread = The pinned rooms could not be read, so they are not in the backup.
 backup-rules-unread = The automatic rules could not be read, so they are not in the backup.
+# { $max } is a number, the most rules a backup can hold.
+backup-rules-too-many = There are more than { $max } automatic rules, and a backup can't hold that many, so none of them are in it. Remove rules you don't need and make the backup again.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-saved = Saved { $file }: { $rooms ->
     [one] { $rooms } room
@@ -4276,6 +4280,8 @@ backup-no-tuning = Trueplay tuning is not part of a backup, because it can't be 
 backup-plays-unknown = other music
 backup-alarms-unchecked = The alarms could not be checked, so none are put back. Try again in a moment.
 backup-profile-unchecked = The profile '{ $name }' could not be checked, so it is left alone.
+# { $name } is the name of a profile in the backup. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
+backup-profile-windows = The profile '{ $name }' is left out. Windows keeps that name for itself, so this computer can't make a profile with it. Everything else in the backup is put back.
 backup-pins-unchecked = The pinned rooms could not be checked, so they are left alone.
 backup-rules-unchecked = The automatic rules could not be checked, so they are left alone.
 backup-groups-unchecked = { $room }: its group could not be checked, so it is left alone.
@@ -4337,7 +4343,7 @@ cli-remove-ask = Remove the profile '{ $name }'? You can't get it back. Type yes
 cli-remove-cancelled = Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
-cli-restore-stopping = Stopping. What was written is being put back. If you press Ctrl-C again now, it waits until everything is put back, so the rooms are not left half changed.
+cli-restore-stopping = Stopping. Anything already written is put back. If you press Ctrl-C again while things are being put back, it waits until they are all back, so the rooms are not left half changed.
 cli-restore-still-putting-back = Still putting things back. Please wait: leaving now would leave the rooms half changed.
 cli-backup-and-room = A backup covers every room, so --room can't be used with it. Leave it out.
 

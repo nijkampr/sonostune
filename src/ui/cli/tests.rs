@@ -914,6 +914,15 @@ fn play_takes_queue_add_and_yes() {
 }
 
 #[test]
+fn the_commands_page_does_not_call_add_another_name_for_queue() {
+    // `--queue` replaces the queue and `--add` puts the songs at the end: they conflict (see above), so they are no aliases
+    let page = include_str!("../../../docs/commands.md");
+    let line = page.lines().find(|l| l.contains("play Music/Jazz --queue")).expect("the page names `--queue`");
+    assert!(!line.contains("also --add"), "{line}");
+    assert!(line.contains("--add"), "the page says what --add does: {line}");
+}
+
+#[test]
 fn the_command_line_parses() {
     use clap::CommandFactory;
     Cli::command().debug_assert();
