@@ -379,6 +379,18 @@ mod tests {
     }
 
     #[test]
+    fn a_run_without_the_yes_asks_about_the_queue_and_does_nothing_else_first() {
+        let h = House::new();
+        h.dinner(Some("Playlist"));
+        h.sp.put_library(crate::app::favourites::FAVOURITES, vec![playlist()]);
+        h.sp.add_item_to_queue(&crate::domain::Media { uri: "x-file-cifs://a".into(), meta: String::new() }).unwrap();
+        assert!(matches!(h.run(None), Went::Ask(_)));
+        assert_eq!(h.volumes(), (10, 15), "the rooms are not set before the person said yes");
+        assert!(h.sp.changes().is_empty());
+        assert_eq!(h.sp.queue_size().unwrap(), 1);
+    }
+
+    #[test]
     fn an_empty_queue_is_not_asked_about() {
         let h = House::new();
         h.dinner(Some("Playlist"));
