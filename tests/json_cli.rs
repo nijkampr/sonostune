@@ -577,6 +577,12 @@ fn playing_one_song_in_the_demo_says_what_playing_an_album_says() {
     let song = stderr(&demo(&home, &["library", "1", "Songs/2", "--play"]));
     assert!(album.contains("The demo plays no sound"), "{album}");
     assert!(song.contains("The demo plays no sound") && !song.contains("wouldn't play"), "{song}");
+    // the demo must not claim it did something to a queue: nothing was emptied and nothing was added
+    let added = stderr(&demo(&home, &["library", "1", "Albums/1", "--add"]));
+    for said in [&album, &added] {
+        assert!(said.contains("The demo plays no sound"), "{said}");
+        assert!(!said.contains("emptied") && !said.contains("didn't all go") && !said.contains("may have been added") && !said.contains("Play it again"), "{said}");
+    }
 }
 
 #[test]

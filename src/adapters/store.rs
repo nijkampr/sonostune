@@ -1224,20 +1224,22 @@ impl Store for FileStore {
     }
 
     fn load_scenes(&self) -> R<Vec<crate::domain::scene::Scene>> {
+        use crate::app::ports::{ScenesDamaged, ScenesTrouble};
         use crate::domain::scene::{self, Damaged};
         let Ok(path) = self.file("scenes.txt") else { return Ok(Vec::new()) };
         let file = path.display().to_string();
+        let damaged = |trouble: ScenesTrouble, text: String| -> Box<dyn std::error::Error + Send + Sync> { Box::new(ScenesDamaged { trouble, text }) };
         // the size first, so a huge file is never read into memory
         if fs::metadata(&path).is_ok_and(|m| m.len() > scene::MAX_BYTES) {
-            return Err(msg!("store-scenes-cant-read", file = file, why = msg!("store-reason-too-big")).into());
+            return Err(damaged(ScenesTrouble::Unreadable, msg!("store-scenes-cant-read", file = file, why = msg!("store-reason-too-big"))));
         }
         match fs::read_to_string(&path) {
             Ok(t) => scene::from_text(&t).map_err(|d| match d {
-                Damaged::Line(number) => msg!("store-scenes-bad-line", file = file, number = (number as i64)).into(),
-                Damaged::Newer(_) => msg!("store-scenes-newer", file = file).into(),
+                Damaged::Line(number) => damaged(ScenesTrouble::Unreadable, msg!("store-scenes-bad-line", file = file, number = (number as i64))),
+                Damaged::Newer(_) => damaged(ScenesTrouble::Newer, msg!("store-scenes-newer", file = file)),
             }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
-            Err(e) => Err(msg!("store-scenes-cant-read", file = file, why = e.to_string()).into()),
+            Err(e) => Err(damaged(ScenesTrouble::Unreadable, msg!("store-scenes-cant-read", file = file, why = e.to_string()))),
         }
     }
 

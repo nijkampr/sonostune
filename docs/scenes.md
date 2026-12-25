@@ -47,7 +47,7 @@ Then it changes, in this order:
 1. **The volumes.** If one volume cannot be set, or the speaker says yes and stays where it was, everything after it is skipped: no sound change, no grouping, no music. The answer says what was done and what was not.
 2. **The sound profile.** A room that fails is named, and the others carry on.
 3. **The group.** The first room leads. A room that fails to join is named, and the others carry on.
-4. **The favourite.** Only when the volumes were set and every room joined. A favourite that would replace the speaker's queue waits for `--yes`, and the answer says so.
+4. **The favourite.** It is found by its whole title. When it is no longer in your Sonos favourites, or two of them have that title, the scene says so and changes nothing. It starts only when the volumes were set and every room joined. A favourite that would replace the speaker's queue waits for `--yes`, and the answer says so.
 
 A run that stops early says how to put back what changed only when it changed something. When it changed nothing, it says that, and `undoable` in `--json` is false: `undo` would take back an earlier scene.
 
@@ -79,7 +79,18 @@ Volume limits (`ceiling`) hold in `undo` too, the same way as the undo of a volu
 
 **What undo cannot put back:** what played before the scene, and the music the scene started. The favourite keeps playing, and the answer says so. Pause it yourself. If a room has a newer change of its own (you changed its bass after the scene), `undo` takes that change back first, as it always did, and the scene's step stays for the other rooms. The next scene replaces the step. One scene keeps one undo step. Run the same scene again (or run it with `--yes` after it asked) and the step still goes back to before the first run: a room, a setting or a group that is still as the earlier run left it keeps the earlier value, and what you changed in between counts from where it is now. A scene saved again under the same name with fewer rooms keeps what the earlier run changed in the rooms it lost, so undo still puts their volume and sound back. Their group goes back only when the same room leads; when it cannot, the answer of the run names the rooms. A different scene replaces the step. A run that changes nothing leaves the step as it was. A run that stops halfway keeps only what it really changed, so undo says nothing about a room it never touched.
 
-The window and the phone do not have scenes yet. For now they are a command line feature. `sonostune --demo scene run Evening` tries the whole flow on the made-up room: nothing is saved and nothing is sent. Every run of the demo starts again, so `--demo undo` has nothing to take back later, and the answer of the run says so instead of offering undo (`undoable` is false there).
+## In the window and on the phone
+
+Scenes are at the bottom of the **Rooms** page, on the phone and in the computer's window (the same page). Each scene is a name with a short line of what it holds (its rooms at their volumes, a profile, a favourite) and **Run** at the right, with **Remove** under it. With no scene the page says so in one sentence and the form below it saves the first.
+
+- **Run** is one tap. When a run needs a yes, a question comes first that says what would happen: a room that shows the TV and would lose its sound by joining the group, the first room's TV that a favourite would replace, or a favourite that would replace the songs in the queue (with how many). **Don't run it** is the first answer and leaves everything as it is. While it runs the page says so, and nothing else on the scenes can be started. Afterwards it says what was done, room by room when something failed, and the same sentences that the command line has, without commands in them: where the command line says to type something, the page says which button to use.
+- **Undo** is a text action under the answer, only when the run changed something (and again after an undo that could not finish, which tries only what is left). It puts back the volumes, the sound and the groups, as `undo` does.
+- **Save these rooms as a scene** keeps the group this room plays in and how loud each room is now: a name, what to do with the sound (leave it, keep this room's sound as a profile with the scene's name, or use a profile), and a favourite to start. A name that is taken asks before the old scene is replaced. **Remove** asks first too, and changes nothing on a speaker.
+- A list that can't be read (damaged, or from a newer sonostune) is said in words that tell what to do, nothing is shown to run, and nothing is ever written over it. The page has no file names in it: the damaged file is fixed or removed as the "Your files" section says.
+- **Closing the window** while a scene runs (or is taken back) waits for it to finish, so no room is left half changed. The window closes when the work is over. Undo is there afterwards.
+- **The demo** shows one made-up scene, Evening, and runs it on the made-up room. It saves nothing and removes nothing: **Save scene** and **Remove** say so. Run and Undo work for as long as the demo window is open.
+
+`sonostune --demo scene run Evening` tries the same on the command line: nothing is saved and nothing is sent. Every run of the command line demo starts again, so `--demo undo` has nothing to take back later, and the answer of the run says so instead of offering undo (`undoable` is false there).
 
 ## Scripts
 

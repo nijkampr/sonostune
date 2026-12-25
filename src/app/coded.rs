@@ -117,6 +117,29 @@ impl std::fmt::Display for Coded {
 
 impl std::error::Error for Coded {}
 
+/// A refusal that has its own words for the window and the phone, which name no command, option or file where the command line does.
+/// Found by type: `control::window_text` gives `window`, `Display` (the command line) gives `command_line`.
+#[derive(Debug)]
+pub struct Worded {
+    pub code: Code,
+    pub command_line: String,
+    pub window: String,
+}
+
+impl Worded {
+    pub fn boxed(code: Code, command_line: String, window: String) -> Box<dyn std::error::Error + Send + Sync> {
+        Box::new(Worded { code, command_line, window })
+    }
+}
+
+impl std::fmt::Display for Worded {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.command_line)
+    }
+}
+
+impl std::error::Error for Worded {}
+
 /// Nothing answered when we searched the network. Typed on its own, apart from a typed address that nobody answered
 /// at (a `Coded` with the same code), so the command line can give the "use an address" tip only for a search.
 #[derive(Debug)]
@@ -141,6 +164,8 @@ impl std::error::Error for Searched {}
 pub fn code_of(e: &(dyn std::error::Error + 'static)) -> Code {
     if let Some(c) = e.downcast_ref::<Coded>() {
         c.0
+    } else if let Some(w) = e.downcast_ref::<Worded>() {
+        w.code
     } else if e.downcast_ref::<Searched>().is_some() {
         Code::NoSpeaker
     } else if e.downcast_ref::<super::session::CantPutBack>().is_some() || e.downcast_ref::<super::session::CantPutBackMany>().is_some() {

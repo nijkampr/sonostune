@@ -157,7 +157,7 @@ impl MediaServer for DemoLibrary {
         if let Some(Node::Track(t)) = found.map(|n| self.song_node(n - 1, &SONGS[n - 1], id.to_string())) {
             return Ok(Some(t));
         }
-        Err(Box::new(SaidNo(msg!("speakerlib-not-a-song", server = self.server.name.as_str(), command = format!("sonostune library {}", crate::app::regroup::shell_word(&self.server.name))))))
+        Err(Box::new(SaidNo(msg!("speakerlib-not-a-song", server = self.server.name.as_str(), command = crate::app::library::library_line(&self.server.name, None, None, "")))))
     }
 
     fn is_speakers_library(&self) -> bool {
@@ -171,6 +171,14 @@ mod tests {
 
     fn lib() -> DemoLibrary {
         DemoLibrary::new(crate::adapters::demo::player())
+    }
+
+    #[test]
+    fn what_is_no_song_says_a_command_that_is_quoted_for_the_shell() {
+        let name = r#"Sonos library on The "$Den""#;
+        let lib = DemoLibrary::new(Player { room: r#"The "$Den""#.into(), ..crate::adapters::demo::player() });
+        let e = lib.song("S://nothing").unwrap_err().to_string();
+        assert!(e.contains(&crate::app::library::library_line(name, None, None, "")), "{e}");
     }
 
     fn titles(l: &Listing) -> Vec<&str> {

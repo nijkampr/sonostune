@@ -156,6 +156,18 @@ pub fn window_text(e: &(dyn std::error::Error + 'static)) -> String {
     if let Some(d) = e.downcast_ref::<super::ports::OwnDamaged>() {
         return msg!("store-own-damaged-window", name = d.name.as_str(), button = msg!("window-builtin-original-back"));
     }
+    if let Some(d) = e.downcast_ref::<super::ports::ScenesDamaged>() {
+        return match d.trouble {
+            super::ports::ScenesTrouble::Newer => msg!("window-scenes-newer"),
+            super::ports::ScenesTrouble::Unreadable => msg!("window-scenes-damaged"),
+        };
+    }
+    if let Some(w) = e.downcast_ref::<super::coded::Worded>() {
+        return w.window.clone();
+    }
+    if let Some(s) = e.downcast_ref::<super::scene::Stopped>() {
+        return s.window_text();
+    }
     // a rule that can't switch: the reason is said the window's way too
     if let Some(c) = e.downcast_ref::<super::auto::CantSwitch>() {
         return c.said_with(&window_text(&*c.why));

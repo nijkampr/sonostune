@@ -1,13 +1,9 @@
 //! Music servers, the library and favourites on the command line.
 
 use super::*;
+use crate::app::library::library_line;
 use crate::app::ports::MediaServer;
-
-/// A word for a command line a person pastes: as it is when a shell reads it as one plain word, else quoted the way
-/// `shell_word` does for this system (names and ids can hold quotes, `$`, `&` and spaces).
-pub(super) fn quoted(s: &str) -> String {
-    if !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "-_./:%+=@,".contains(c)) { s.to_string() } else { crate::app::regroup::shell_word(s) }
-}
+use crate::app::regroup::quoted;
 
 /// The servers, numbered, with how to look inside one.
 pub(super) fn servers_table(list: &[Server]) -> String {
@@ -17,21 +13,21 @@ pub(super) fn servers_table(list: &[Server]) -> String {
     for (i, s) in list.iter().enumerate() {
         out += &format!("  {:>n_w$}  {:name_w$}  {}\n", i + 1, clean_text(&s.name), s.address);
     }
-    out += &format!("\n  {}\n", msg!("cli-servers-hint", one = "sonostune library 1", two = format!("sonostune library {}", quoted(&clean_text(&list[0].name)))));
+    out += &format!("\n  {}\n", msg!("cli-servers-hint", one = "sonostune library 1", two = library_line(&clean_text(&list[0].name), None, None, "")));
     out
 }
 
 /// What is in a folder, numbered, with how to open one and how to play it.
 pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> String {
     let mut out = String::new();
-    let name = quoted(&clean_text(&server.name));
+    let name = clean_text(&server.name);
     let (title, children) = match view {
         music::View::Song(t) => {
             let len = t.duration.map(|d| format!("  {}", musicserver::length(d))).unwrap_or_default();
             let by = if t.artist.is_empty() { String::new() } else { format!("  {}", t.artist) };
             // a song opened by its id has no path: it is played by the id again
-            let which = if path.trim_matches('/').is_empty() { format!("--id {}", quoted(&t.id)) } else { quoted(path) };
-            out += &format!("  {}\n\n  {}\n  {}\n", msg!("cli-music-song", details = format!("{}{by}{len}", t.title)), msg!("cli-music-play-it", command = format!("sonostune library {name} {which} --play")), msg!("cli-music-or-add"));
+            let play = if path.trim_matches('/').is_empty() { library_line(&name, None, Some(&t.id), "--play") } else { library_line(&name, Some(path), None, "--play") };
+            out += &format!("  {}\n\n  {}\n  {}\n", msg!("cli-music-song", details = format!("{}{by}{len}", t.title)), msg!("cli-music-play-it", command = play), msg!("cli-music-or-add"));
             return out;
         }
         music::View::Folder { title, children, .. } => (title, children),
@@ -58,7 +54,7 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
     if children.truncated {
         out += &format!("\n  {}\n", msg!("cli-music-truncated", shown = (children.nodes.len() as i64), total = (children.total as i64)));
         if speakers {
-            out += &format!("  {}\n", msg!("cli-music-try-search", command = format!("sonostune library {name} Albums --search abbey")));
+            out += &format!("  {}\n", msg!("cli-music-try-search", command = library_line(&name, Some("Albums"), None, "--search abbey")));
         }
     }
     if children.elsewhere > 0 {
@@ -71,16 +67,16 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
         // a list made from a search has no path to it: results are opened and played by their id
         let search = matches!(view, music::View::Folder { id, .. } if speakers && crate::domain::speakerlib::is_search(id));
         if search {
-            let first = quoted(children.nodes[0].id());
-            out += &format!("\n  {}\n", msg!("cli-music-search-open", command = format!("sonostune library {name} --id {first}")));
-            out += &format!("  {}\n", msg!("cli-music-search-play", command = format!("sonostune library {name} --id {first} --play")));
+            let first = children.nodes[0].id();
+            out += &format!("\n  {}\n", msg!("cli-music-search-open", command = library_line(&name, None, Some(first), "")));
+            out += &format!("  {}\n", msg!("cli-music-search-play", command = library_line(&name, None, Some(first), "--play")));
         } else {
             let at = |n: usize| if path.is_empty() { n.to_string() } else { format!("{}/{n}", path.trim_matches('/')) };
-            out += &format!("\n  {}\n", msg!("cli-music-open", command = format!("sonostune library {name} {}", quoted(&at(1)))));
+            out += &format!("\n  {}\n", msg!("cli-music-open", command = library_line(&name, Some(&at(1)), None, "")));
             // a whole group of the speaker's own library is far too much to play: no hint that would be refused
             let refused = matches!(view, music::View::Folder { id, .. } if crate::app::speakerlib::refuses_whole(server, id));
             if !path.trim_matches('/').is_empty() && !refused {
-                out += &format!("  {}\n", msg!("cli-music-play-all", command = format!("sonostune library {name} {} --play", quoted(path.trim_matches('/')))));
+                out += &format!("  {}\n", msg!("cli-music-play-all", command = library_line(&name, Some(path.trim_matches('/')), None, "--play")));
             }
         }
     }
@@ -213,8 +209,9 @@ pub(super) fn library_table(list: &[Entry], favourites: bool) -> String {
         out += &format!("  {:>n_w$}  {:kind_w$}  {:title_w$}{from}\n", i + 1, e.kind.shown(), clean_text(&e.title));
     }
     let first = &list[0];
-    let name = if first.title.contains(' ') { format!("\"{}\"", first.title) } else { first.title.clone() };
-    out += &format!("\n  {}\n", msg!("cli-entries-hint", one = format!("sonostune play --{noun} 1"), two = format!("sonostune play --{noun} {name}")));
+    // a name that starts with a dash is joined to its option, or it would be read as another option
+    let named = if first.title.starts_with('-') { format!("--{noun}={}", quoted(&first.title)) } else { format!("--{noun} {}", quoted(&first.title)) };
+    out += &format!("\n  {}\n", msg!("cli-entries-hint", one = format!("sonostune play --{noun} 1"), two = format!("sonostune play {named}")));
     out
 }
 

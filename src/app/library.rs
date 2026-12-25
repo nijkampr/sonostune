@@ -5,8 +5,9 @@
 //! sonostune can be closed once the songs are in the speaker's queue. Nothing here signs in
 //! anywhere: a server that asks for a password isn't one we can read.
 
-use super::ports::{MediaServer, QueueSpeaker, SaidNo, Servers};
+use super::ports::{MediaServer, NoSound, QueueSpeaker, SaidNo, Servers};
 use super::queue::{self, Mode, Replacing};
+use super::regroup::quoted;
 use crate::domain::library::pick_by;
 use crate::domain::musicserver::{self, elsewhere_note, Node, Server, Track, Whole};
 use crate::domain::now::clean_text;
@@ -18,6 +19,25 @@ use std::time::{Duration, Instant};
 /// What to say when no server answers.
 pub fn no_server() -> String {
     msg!("library-no-server")
+}
+
+/// A printed `sonostune library` command. `name` and `path` are the plain words (quoted here), `id` an id from a list, and
+/// `flags` such as `--play`. A word that starts with a dash would be read as an option when pasted, and quotes don't help
+/// (the shell takes them away): such a name or path goes after `--`, so the flags come before it, and such an id is
+/// joined to its option (`--id=-5`).
+pub fn library_line(name: &str, path: Option<&str>, id: Option<&str>, flags: &str) -> String {
+    let raw: Vec<&str> = std::iter::once(name).chain(path.filter(|p| !p.is_empty())).collect();
+    let dashed = raw.iter().any(|w| w.starts_with('-'));
+    let words = raw.iter().map(|w| quoted(w));
+    let id = id.map(|id| if id.starts_with('-') { format!("--id={}", quoted(id)) } else { format!("--id {}", quoted(id)) });
+    let flags = Some(flags.to_string()).filter(|f| !f.is_empty());
+    let mut parts = vec!["sonostune library".to_string()];
+    if dashed {
+        parts.extend(id.into_iter().chain(flags).chain(std::iter::once("--".to_string())).chain(words));
+    } else {
+        parts.extend(words.chain(id).chain(flags));
+    }
+    parts.join(" ")
 }
 
 /// How many things to ask for at a time.
@@ -72,15 +92,16 @@ pub struct Children {
 /// library that is too big or too slow to read in `LIST_LIMIT` is cut there and said to be (`truncated`), with what was read
 /// so far. A music server on the network has no time limit here, as before: its list is only cut at `MOST`.
 pub fn children(ms: &dyn MediaServer, id: &str) -> R<Children> {
-    match list_limit(ms) {
-        Some(limit) => children_within(ms, id, limit),
-        None => children_page(ms, id, None, true),
-    }
+    children_limited(ms, id, LIST_LIMIT)
 }
 
-/// The time reading one list of `ms` may take: only the speaker's own library has a limit.
-fn list_limit(ms: &dyn MediaServer) -> Option<Duration> {
-    ms.is_speakers_library().then_some(LIST_LIMIT)
+/// `children` with the time `limit` for the speaker's own library (a music server on the network has none).
+fn children_limited(ms: &dyn MediaServer, id: &str, limit: Duration) -> R<Children> {
+    if ms.is_speakers_library() {
+        children_within(ms, id, limit)
+    } else {
+        children_page(ms, id, None, true)
+    }
 }
 
 /// The most time reading one list of a speaker's library may take before it is cut.
@@ -218,7 +239,7 @@ pub fn look(ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>) -> R<Vie
 /// server that can search (a speaker's own library). The answer is a folder of its own: the results, in the server's order.
 pub fn look_for(ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>, words: &str) -> R<View> {
     let name = clean_text(&ms.server().name);
-    let example = |what: &str| format!("sonostune library {} Albums --search {what}", if name.contains(' ') { format!("\"{name}\"") } else { name.clone() });
+    let example = |what: &str| library_line(&name, Some("Albums"), None, &format!("--search {what}"));
     let (folder, title) = match id {
         Some(id) => (id.to_string(), title_of_id(id)),
         None => match resolve(ms, path.unwrap_or(""))? {
@@ -419,9 +440,16 @@ pub fn start(sp: &dyn QueueSpeaker, what: &Playable, mode: Mode, agreed: bool) -
         Some(w) => sp.add_item_to_queue(&w.media),
         None => sp.add_media_to_queue(&items),
     }
-    .map_err(|e| match mode {
+    .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
+        // the demo refuses without touching anything: its own words, not "the queue was emptied" or "part of it was added"
+        if e.downcast_ref::<NoSound>().is_some() {
+            return e;
+        }
+        match mode {
         Mode::Replace => msg!("library-queue-emptied", title = name.as_str(), room = room.as_str(), why = sentence(&*e)),
         Mode::Add => msg!("library-add-partial", title = name.as_str(), room = room.as_str(), why = sentence(&*e)),
+        }
+        .into()
     })?;
     if mode == Mode::Replace {
         sp.play_queue().map_err(|e| msg!("favourite-wont-start", title = name.as_str(), room = room.as_str(), why = sentence(&*e)))?;
@@ -934,9 +962,27 @@ mod tests {
 
     #[test]
     fn a_nas_is_read_by_children_without_a_time_limit_and_the_speakers_library_with_one() {
+        let long = |s: &FakeMediaServer| {
+            s.put("0", album(250));
+            s.list_at_most(100);
+        };
         let nas = FakeMediaServer::new("NAS");
-        assert_eq!(list_limit(&nas), None, "a music server on the network has no time limit");
-        assert_eq!(list_limit(&shelf()), Some(LIST_LIMIT));
+        long(&nas);
+        let c = children_limited(&nas, "0", Duration::ZERO).unwrap();
+        assert_eq!((c.nodes.len(), c.truncated), (250, false), "a music server on the network has no time limit");
+        let own = shelf();
+        long(&own.0);
+        let c = children_limited(&own, "0", Duration::ZERO).unwrap();
+        assert_eq!((c.nodes.len(), c.truncated), (100, true), "the speaker's own library is cut at the limit");
+    }
+
+    #[test]
+    fn children_gives_the_speakers_library_the_limit_of_thirty_seconds() {
+        assert_eq!(LIST_LIMIT, Duration::from_secs(30));
+        let own = shelf();
+        own.0.put("0", album(250));
+        own.0.list_at_most(100);
+        assert_eq!(children(&own, "0").unwrap().nodes.len(), 250, "inside the limit, the whole list is read");
     }
 
     #[test]

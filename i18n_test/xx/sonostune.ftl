@@ -6510,6 +6510,12 @@ scene-sound-exists = xx: There is already a profile called '{ $name }', and { $s
 # { $why } is the reason from the speaker.
 scene-cant-read-favourites = xx: Couldn't read the favourites ({ $why }). Check that the room is on and on the same Wi-Fi, then try again.
 
+# A scene's favourite was removed from the speaker's list. { $title } is its title. { $name } is the scene's name.
+scene-favourite-gone = xx: The favourite '{ $title }' is not in your Sonos favourites any more, so the scene '{ $name }' can't start it. Nothing was changed. Add it again in the Sonos app, or save the scene again with other music.
+
+# Two favourites have the title a scene keeps. { $title } is that title. { $name } is the scene's name.
+scene-favourite-twice = xx: More than one of your Sonos favourites is called '{ $title }', so the scene '{ $name }' can't tell which one to start. Nothing was changed. Rename one of them in the Sonos app, then try again.
+
 # { $description } is what the scene holds, as one or two sentences. { $command } is a command to type: keep it exactly as it is.
 scene-saved = xx: Saved. { $description } To run it, type { $command }.
 
@@ -6764,3 +6770,204 @@ cli-backup-scenes = { $count ->
     [one] xx: Your scene is not in the backup. It stays in the sonostune settings folder. To see where that is, type { $command }.
    *[other] xx: Your scenes are not in the backup. They stay in the sonostune settings folder. To see where that is, type { $command }.
   }
+
+# What a scene holds, without its name. { $count } is how many rooms it has. { $rooms } is a list of rooms with their volumes.
+scene-holds = { $count ->
+    [one] xx: { $rooms }.
+   *[other] xx: { $rooms } play together.
+  }
+
+# Window: a scene that was picked is not in the list any more. { $name } is its name.
+window-scene-gone = xx: The scene '{ $name }' is not there any more. Look at the list of scenes again.
+
+# Window: the favourite picked for a scene was removed from the speaker's list before Save.
+window-scene-save-favourite-gone = xx: The music you picked is not in your Sonos favourites any more. The scene was not saved. Pick something else, then save again.
+
+# Window: saving this room's sound for a scene can't use the name of the scene. { $name } is the scene's name.
+window-scene-sound-name = xx: This room's sound can't be saved under the name '{ $name }', because that name can't be used for a profile. Pick another name for the scene, or choose a profile you have.
+
+# Window: a profile with the scene's name is already there. { $name } is the scene's name.
+window-scene-sound-exists = xx: There is already a profile called '{ $name }', and saving this room's sound would replace it. Pick another name for the scene, or choose that profile.
+
+# Window: the list of scenes is full. { $most } is how many scenes can be kept.
+window-scene-too-many = xx: There are already { $most } scenes. Remove one you don't use first.
+
+# Window: said when a scene would take rooms that show the TV into a group and nothing was asked first. { $count } is how many rooms. { $rooms } is a list of room names. Nothing was changed.
+window-scene-stop-tv = { $count ->
+    [one] xx: { $rooms } shows the TV. Joining a group switches the TV sound off in that room. Nothing was changed. Run the scene again and say yes to go ahead.
+   *[other] xx: { $rooms } show the TV. Joining a group switches the TV sound off in those rooms. Nothing was changed. Run the scene again and say yes to go ahead.
+  }
+
+# Window: the first room shows the TV and the scene's favourite would replace it. { $room } is a room name. { $title } is the title of a favourite. Nothing was changed.
+window-scene-stop-tv-lead = xx: { $room } shows the TV, and { $title } would replace that. Nothing was changed. Run the scene again and say yes to go ahead.
+
+# Window: a room of the scene leads other rooms that are not in it. { $room } is a room name. { $others } is a list of room names. Nothing was changed.
+window-scene-stop-room-leads = xx: { $room } leads a group with { $others }, and the scene would take that group apart. Nothing was changed. To take { $room } out of that group first, take it out of the group on the Rooms page, then run the scene again.
+
+# Window: the first room of the scene leads other rooms that are not in it. { $room } is a room name. { $others } is a list of room names. Nothing was changed.
+window-scene-stop-lead-has-others = xx: { $room } leads { $others }, which are not in the scene, and the scene's music would play there too. Nothing was changed. To take them out of the group first, take each of them out of the group on the Rooms page, then run the scene again.
+
+# Window: the last line after a scene ran, when Undo is offered.
+window-scene-undo-hint = xx: Undo puts back the volumes, the sound and the groups. It can't stop music that started or bring back what played before.
+
+# Window: said when a scene stopped halfway and changed something. Whole sentence.
+window-scene-why-undo = xx: Use Undo to put back what changed.
+
+# Window: nothing was changed. Another program holds the lock on the way back of a scene.
+window-scene-no-undo-busy = xx: Nothing was changed. Another program is busy with a scene right now. Try again in a moment.
+
+# Window: the scene or its way back changed while the app got ready. Nothing was changed.
+window-scene-changed = xx: The scene changed while it was getting ready. Nothing was changed. Try again.
+
+# Window: the favourite was not started because it would replace the queue. { $title } is the title of a favourite. { $room } is a room name.
+window-scene-queue-asks = xx: { $title } was not started. It would replace the songs in the queue of { $room }. Run the scene again and say yes to allow that.
+
+# Window: taking a scene back, a volume could not be put back. { $room } is a room name. { $level } is the volume it should have. { $why } is the reason.
+window-scene-undo-failed-volume = xx: Couldn't put the volume of { $room } back ({ $why }). Use Undo to try this room again, or set the volume to { $level } yourself.
+
+# Window: taking a scene back, the sound could not be put back. { $room } is a room name. { $why } is the reason.
+window-scene-undo-failed-sound = xx: Couldn't put the sound of { $room } back ({ $why }). Use Undo to try this room again, or change the sound yourself.
+
+# Window: taking a scene back, a room could not be put back in its group. { $room } is a room name. { $why } is the reason.
+window-scene-undo-failed-group = xx: Couldn't put { $room } back in its group ({ $why }). Use Undo to try this room again, or put it back in its group yourself.
+
+# Window: the list of scenes was written by a newer version of the app.
+window-scenes-newer = xx: Your scenes were saved by a newer version of this app, so they are left as they are. Update the app to use them.
+
+# Window: the list of scenes can't be read.
+window-scenes-damaged = xx: Your scenes can't be read, so none are shown and nothing is saved over them. The Scenes page of the manual says how to fix or remove the list.
+
+# Window: part of the question before a scene runs. { $count } is how many rooms. { $rooms } is a list of room names.
+window-scene-ask-tv = { $count ->
+    [one] xx: { $rooms } shows the TV. Joining a group switches the TV sound off in that room.
+   *[other] xx: { $rooms } show the TV. Joining a group switches the TV sound off in those rooms.
+  }
+
+# Window: part of the question before a scene runs. { $room } is a room name. { $title } is the title of a favourite.
+window-scene-ask-tv-lead = xx: { $room } shows the TV, and { $title } would replace that.
+
+# Window: part of the question before a scene runs. { $title } is the title of a favourite. { $room } is a room name. { $count } is how many songs are in its queue.
+window-scene-ask-queue = { $count ->
+    [one] xx: { $title } would replace the song in the queue of { $room }. It can't be brought back.
+   *[other] xx: { $title } would replace the { $count } songs in the queue of { $room }. They can't be brought back.
+  }
+
+# Window: the demo does not keep scenes.
+window-scene-demo-no-save = xx: The demo doesn't save or remove scenes. On your own speakers you can.
+
+# Window: said after a scene was saved. { $description } is what the scene holds, as one or two sentences.
+window-scene-saved = xx: Saved. { $description } Use Run to start it.
+
+# Window: the heading over the scenes on the Rooms page.
+window-scenes-title = xx: Scenes
+
+# Window: under the heading of the scenes.
+window-scenes-intro = xx: A scene puts rooms together at the volumes you choose, with a sound and some music if you like. One tap runs it.
+
+# Window: there are no scenes yet.
+window-scenes-none = xx: You have no scenes yet. Save the rooms as they play now with the form below.
+
+# Window: while the list of scenes is read.
+window-scenes-reading = xx: reading your scenes
+
+# Window: the button that runs a scene.
+window-scene-run = xx: Run
+
+# Window: what a screen reader says for the Run button of a scene. { $name } is the scene's name.
+window-scene-run-about = xx: Run the scene { $name }
+
+# Window: what a screen reader says for the Remove button of a scene. { $name } is the scene's name.
+window-scene-remove-about = xx: Remove the scene { $name }
+
+# Window: said while a scene runs. { $name } is the scene's name.
+window-scene-running = xx: Running { $name }
+
+# Window: said while the last scene is taken back.
+window-scene-undoing = xx: Putting back what the last scene changed
+
+# Window: said while a scene is saved. { $name } is the scene's name.
+window-scene-saving = xx: Saving { $name }
+
+# Window: said while a scene is removed. { $name } is the scene's name.
+window-scene-removing = xx: Removing { $name }
+
+# Window: what a screen reader says for the Undo button after a scene.
+window-scene-undo-about = xx: Undo the last scene
+
+# Window: the hover text of Undo after a scene.
+window-scene-undo-tip = xx: Put back the volumes, the sound and the groups from before the scene.
+
+# Window: the title of the question before a scene runs.
+window-scene-run-title = xx: Run this scene?
+
+# Window: the question before a scene runs. { $said } is one or two sentences about what would happen. { $name } is the scene's name.
+window-scene-run-question = xx: { $said } Run '{ $name }' anyway?
+
+# Window: the answer that runs the scene.
+window-scene-run-yes = xx: Run it
+
+# Window: the answer that leaves everything as it is.
+window-scene-run-no = xx: Don't run it
+
+# Window: the title of the question before a scene is removed.
+window-scene-remove-title = xx: Remove this scene?
+
+# Window: the question before a scene is removed. { $name } is the scene's name.
+window-scene-remove-question = xx: Remove the scene '{ $name }'? You can't get it back. Nothing changes on your speakers.
+
+# Window: the title of the question before a scene is replaced.
+window-scene-replace-title = xx: Replace this scene?
+
+# Window: the question before a scene is replaced by the rooms as they are now. { $name } is the scene's name.
+window-scene-replace-question = xx: There is already a scene called '{ $name }'. Replace it with these rooms? The old one can't be brought back.
+
+# Window: the answer that replaces the scene.
+window-scene-replace-yes = xx: Replace it
+
+# Window: the answer that keeps the old scene.
+window-scene-replace-no = xx: Keep the old one
+
+# Window: the heading of the form that saves a scene.
+window-scene-save-heading = xx: Save these rooms as a scene
+
+# Window: under the heading of the form that saves a scene.
+window-scene-save-note = xx: This keeps the group this room plays in and how loud each room is now. A room that plays alone makes a scene with one room.
+
+# Window: the hint in the box for the name of a scene.
+window-scene-name-hint = xx: Name
+
+# Window: the name of the choice of what a scene does with the sound.
+window-scene-sound-label = xx: Sound
+
+# Window: a choice: the scene leaves the sound as it is.
+window-scene-sound-as-is = xx: As it is
+
+# Window: a choice: the scene keeps the sound of this room.
+window-scene-sound-this-room = xx: This room's sound
+
+# Window: a choice: the scene uses a sound profile.
+window-scene-sound-profile = xx: A profile
+
+# Window: the name of the choice of a sound profile for a scene.
+window-scene-profile-label = xx: Profile
+
+# Window: the name of the choice of a favourite that a scene starts.
+window-scene-favourite-label = xx: Music to start
+
+# Window: the choice of no music.
+window-scene-favourite-none = xx: None
+
+# Window: the favourites could not be read.
+window-scene-favourites-unread = xx: The favourites could not be read, so a scene can't start one now.
+
+# Window: the button that saves a scene.
+window-scene-save = xx: Save scene
+
+# Window: said when Save scene is pressed with no name.
+window-scene-save-no-name = xx: Give the scene a name first.
+
+# Window: the action that removes a scene from the list.
+window-scene-remove = xx: Remove
+
+# Window: while the favourites for the form are read.
+window-scene-reading-options = xx: reading the favourites

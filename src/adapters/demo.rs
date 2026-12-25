@@ -13,7 +13,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::app::ports::{AlarmClock, EventService, Events, GroupStep, LockOutcome, Network, QueuePage, QueueSpeaker, Refused, SaidNo, Speaker, Store, Subscription};
+use crate::app::ports::{AlarmClock, EventService, Events, GroupStep, LockOutcome, Network, QueuePage, NoSound, QueueSpeaker, Refused, SaidNo, Speaker, Store, Subscription};
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::auto::AutoFile;
 use crate::domain::clock::ClockFile;
@@ -777,7 +777,7 @@ impl QueueSpeaker for DemoSpeaker {
         Err(no(msg!("demo-no-sound")))
     }
     fn add_item_to_queue(&self, _item: &Media) -> R<()> {
-        Err(no(msg!("demo-no-sound")))
+        Err(Box::new(NoSound(msg!("demo-no-sound"))))
     }
     fn play_queue(&self) -> R<()> {
         let mut p = self.playing();
@@ -852,7 +852,7 @@ impl QueueSpeaker for DemoSpeaker {
         Err(no(msg!("demo-no-sound")))
     }
     fn add_media_to_queue(&self, _items: &[Media]) -> R<()> {
-        Err(no(msg!("demo-no-sound")))
+        Err(Box::new(NoSound(msg!("demo-no-sound"))))
     }
 }
 
@@ -926,6 +926,12 @@ impl Events for DemoEvents {
 pub fn shared_speaker() -> Arc<DemoSpeaker> {
     static SPEAKER: OnceLock<Arc<DemoSpeaker>> = OnceLock::new();
     SPEAKER.get_or_init(|| Arc::new(DemoSpeaker::new())).clone()
+}
+
+/// The one scene the demo has to try: the made-up room at a volume of 20 with the Music sound.
+pub fn evening() -> crate::domain::scene::Scene {
+    let me = player();
+    crate::domain::scene::Scene { name: "Evening".into(), rooms: vec![crate::domain::scene::SceneRoom { uuid: me.uuid, room: me.room, volume: Some(20) }], profile: Some("Music".into()), favourite: None }
 }
 
 /// The demo's memory for undo steps and profiles, shared the same way.

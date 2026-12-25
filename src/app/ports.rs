@@ -404,6 +404,19 @@ impl std::fmt::Display for SaidNo {
 
 impl std::error::Error for SaidNo {}
 
+/// The demo has no sound and no speaker to fill: it says so and nothing was changed. Not an answer of a speaker, so a
+/// use case that adds to a queue passes it on as it is, and does not tell the person a queue was emptied or added to.
+#[derive(Debug)]
+pub struct NoSound(pub String);
+
+impl std::fmt::Display for NoSound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NoSound {}
+
 /// The person's own version of one of the four built-in profiles is there but can't be read. Found by type: the command line says
 /// it with commands (`Display`), the window and the phone with their button (`control::window_text`), and neither shows more
 /// than the file's name where a path would mean nothing.
@@ -423,6 +436,32 @@ impl std::fmt::Display for OwnDamaged {
 }
 
 impl std::error::Error for OwnDamaged {}
+
+/// Why the list of scenes can't be used.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ScenesTrouble {
+    /// Written by a newer sonostune: update to use it.
+    Newer,
+    /// Damaged, too big or not readable.
+    Unreadable,
+}
+
+/// The list of scenes is there but can't be used, so it is left as it is and never written over. Found by type: the command line says
+/// it with the file and what to do (`Display`), the window and the phone with words that name no file (`control::window_text`).
+#[derive(Debug)]
+pub struct ScenesDamaged {
+    pub trouble: ScenesTrouble,
+    /// The whole sentence for the command line, with the file's name.
+    pub text: String,
+}
+
+impl std::fmt::Display for ScenesDamaged {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.text)
+    }
+}
+
+impl std::error::Error for ScenesDamaged {}
 
 /// Nothing answered at the address: the connection was refused or timed out. Found by type, never by its text,
 /// so a translation can't change what the program does with it.
