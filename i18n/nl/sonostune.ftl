@@ -390,6 +390,8 @@ window-builtin-save-title = { $name } veranderen?
 window-builtin-save-question = { $name } veranderen in het geluid dat je nu hebt? Wat { $name } nu geeft, wordt vervangen. Het origineel kun je later terugzetten.
 # { $name } is one of the four built-in profiles. Asked before a shared sound replaces the one it has now.
 window-builtin-import-question = { $name } veranderen in het geluid dat je kreeg? Wat { $name } nu geeft, wordt vervangen. Het origineel kun je later terugzetten.
+# Shown when a profile was shared (a link or a scan) while the Import box held text the person typed. The typed text stays.
+window-import-shared-not-kept = In het vak Importeren staat al tekst die je zelf typte, dus het profiel dat je kreeg is niet bewaard. Maak dat vak leeg en open de link of scan de code opnieuw.
 # The answer that goes ahead with the change.
 window-builtin-change-it = Veranderen
 # { $name } is one of the four built-in profiles.
@@ -1094,6 +1096,7 @@ auto-no-rule-fits = Geen enkele regel past nog.
 auto-off-now = De automatische profielen staan uit.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = Kan niet wisselen naar '{ $profile }': { $why } Verwijder die regel of bewaar een profiel met die naam.
+auto-cant-hold = Kan niet wisselen naar '{ $profile }': { $why }
 auto-switch-failed = Kon niet wisselen naar '{ $profile }': de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 auto-set-failed = Kon het statuslampje of het aanraakslot niet veranderen: de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
@@ -1215,12 +1218,12 @@ control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profile
 control-saved = het huidige geluid is bewaard als '{ $name }'
 # { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
 control-saved-built-in = { $was ->
-    [replaced] '{ $name }' heeft nu jouw eigen geluid en dat heeft je eerdere geluid vervangen.
+    [replaced] '{ $name }' heeft nu jouw eigen geluid. Je eerdere geluid is vervangen.
    *[first] '{ $name }' heeft nu jouw eigen geluid.
 } Wil je het origineel terug, voer dan { $command } uit.
 # { $name } is one of the four built-in profiles. { $button } is the name of a button in the window. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
 control-saved-built-in-window = { $was ->
-    [replaced] '{ $name }' heeft nu jouw eigen geluid en dat heeft je eerdere geluid vervangen.
+    [replaced] '{ $name }' heeft nu jouw eigen geluid. Je eerdere geluid is vervangen.
    *[first] '{ $name }' heeft nu jouw eigen geluid.
 } Wil je het origineel terug, druk dan op { $button } op de pagina Geluid.
 # { $name } is one of the four built-in profiles. Said when your own version was removed. The speaker was not touched.
@@ -6253,16 +6256,16 @@ tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster n
 tray-keys = Mediatoetsen
 
 # The small remote's menu, under the media keys line when the system would not give them to us. { $why } is the system's reason.
-media-keys-refused = De mediatoetsen kunnen niet worden gebruikt. Het icoon werkt zoals eerder, zonder de toetsen. Zet de mediatoetsen uit en weer aan om het opnieuw te proberen. Het systeem zegt: { $why }
+media-keys-refused = De mediatoetsen kunnen niet worden gebruikt. Het icoon werkt verder gewoon, alleen zonder de toetsen. Zet de mediatoetsen uit en weer aan om het opnieuw te proberen. Het systeem zegt: { $why }
 
 # The reason shown when the system gave no reason of its own.
 media-keys-no-reason = Je systeem zei niet waarom.
 
 # The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
-media-keys-gone = De plek voor de mediatoetsen is dicht gegaan, of een ander programma heeft de naam. Linux is nog niet uitgeprobeerd.
+media-keys-gone = Je computer heeft de plek voor de mediatoetsen gesloten, of een ander programma heeft die overgenomen. De maker heeft dit nog niet op Linux getest.
 
 # The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
-media-keys-no-bus = Er is hier geen sessiebus, en Linux heeft die nodig voor de mediatoetsen. Een gewone SSH-login heeft er geen. Linux is nog niet uitgeprobeerd.
+media-keys-no-bus = De mediatoetsen werken alleen als je bent ingelogd op het bureaublad van deze computer zelf. Inloggen vanaf een andere computer werkt niet. Log in op het bureaublad en probeer het opnieuw. De maker heeft dit nog niet op Linux getest.
 
 # What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
 media-keys-room = Speelt in { $room }
@@ -6290,6 +6293,15 @@ media-keys-status-off = De mediatoetsen staan uit. Om ze aan te zetten, typ je: 
 
 # Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
 media-keys-icon-off = De kleine afstandsbediening draait niet, dus de toetsen doen nog niets. Om hem te starten, typ je: { $command }
+
+# Said in the window after the media keys switch is turned on. { $switch } is the name of that switch.
+media-keys-on-done-window = De mediatoetsen staan aan. Zolang de kleine afstandsbediening draait, bedienen de toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord je Sonos-kamer. sonostune houdt dan de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen misschien niet meer aan bij de muziekspeler die je eerder gebruikte (Spotify of Muziek, bijvoorbeeld) totdat je dit uitzet. Om het uit te zetten, gebruik je de schakelaar '{ $switch }'.
+
+# Said in the window after the media keys switch is turned off. { $switch } is the name of that switch.
+media-keys-off-done-window = De mediatoetsen staan uit. Een kleine afstandsbediening die draait geeft de plek zo meteen terug, zodat een andere speler de toetsen weer kan gebruiken. Om ze weer aan te zetten, gebruik je de schakelaar '{ $switch }'.
+
+# Said in the window after the media keys are switched on when the small remote does not run. { $button } is the name of the button that starts it.
+media-keys-icon-off-window = De kleine afstandsbediening draait niet, dus de toetsen doen nog niets. Om hem te starten, druk je op { $button }.
 
 # Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
 window-more-keys = Gebruik de mediatoetsen met de kleine afstandsbediening

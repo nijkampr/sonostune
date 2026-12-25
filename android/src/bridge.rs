@@ -20,6 +20,7 @@ use sonostune::adapters::store::FileStore;
 use sonostune::adapters::upnp::{UpnpNetwork, UpnpSpeaker};
 use sonostune::app::clock::{self, Outcome};
 use sonostune::app::coded::code_of;
+use sonostune::app::control;
 use sonostune::app::fast_volume;
 use sonostune::app::player_guard::Pins;
 use std::sync::LazyLock;
@@ -167,7 +168,8 @@ fn open_upnp(p: Player) -> Box<dyn Speaker> {
 fn answered(result: R<String>) -> String {
     match result {
         Ok(said) => json::ok(&said),
-        Err(e) => json::error_from(code_of(&*e), &e.to_string()),
+        // the phone has no command line: a damaged own sound is said with the button, not with a command and a path
+        Err(e) => json::error_from(code_of(&*e), &control::window_text(&*e)),
     }
 }
 

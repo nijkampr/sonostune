@@ -2221,6 +2221,24 @@ impl Session {
         self.import_pressed();
     }
 
+    /// A profile came in through a link or a scan and was said yes to (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_shared(&mut self, text: &str) {
+        self.import_text(text.to_string(), String::new());
+    }
+
+    /// Type a text in the Import box without pressing Import (tests).
+    #[cfg(test)]
+    pub(super) fn type_in_import_box(&mut self, text: &str) {
+        self.import_text = text.to_string();
+    }
+
+    /// The shared profile that waits behind the question about a built-in name (tests).
+    #[cfg(test)]
+    pub(super) fn shared_waiting(&self) -> &str {
+        &self.import_waiting
+    }
+
     /// What is in the Import boxes: the text and the name (tests).
     #[cfg(test)]
     pub(super) fn import_boxes(&self) -> (&str, &str) {
@@ -3363,19 +3381,9 @@ impl Session {
         // what another app shared waits for a yes that names this room (#41); the window being closed starts nothing
         let mut switch_room = false;
         if !self.closing {
-            match super::incoming::dialog(&ctx, &self.sp.player().room, busy) {
-                crate::app::incoming::Answer::Play(thing) => {
-                    self.last_sent = None;
-                    // the worker is gone: the share is not lost, and the window says it broke as for any other command
-                    if let Some(Cmd::PlayShared(thing)) = self.dispatch(Cmd::PlayShared(thing)) {
-                        crate::app::incoming::give_back(thing);
-                    }
-                }
-                // a scanned profile is saved like an import, under the name it came with
-                crate::app::incoming::Answer::Save(text) => self.send(Cmd::Import(text, String::new())),
-                crate::app::incoming::Answer::OtherRoom => switch_room = true,
-                crate::app::incoming::Answer::Wait => {}
-            }
+            // while a question about a built-in name is open, what was shared waits: its text must not take the place of the one the question holds
+            let answer = if self.builtin_asking.is_open() { crate::app::incoming::Answer::Wait } else { super::incoming::dialog(&ctx, &self.sp.player().room, busy) };
+            switch_room = self.incoming_answered(answer);
         }
         let dropped: Option<PathBuf> = ctx.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(path) = dropped {
@@ -4787,11 +4795,18 @@ impl Session {
     /// The question of [Self::ask_to_change] was closed with Keep or Back: the text and the names it took out of their boxes go back, unless
     /// the person has typed something new there since.
     fn give_back_typing(&mut self) {
+        let mut lost = false;
         for (waiting, shown) in [(&mut self.import_waiting, &mut self.import_text), (&mut self.import_name_waiting, &mut self.import_name), (&mut self.save_name_waiting, &mut self.new_name)] {
             let text = std::mem::take(waiting);
             if shown.is_empty() {
                 *shown = text;
+            } else if !text.is_empty() && *shown != text {
+                // a shared profile found text the person had typed: that stays, and the person is told the shared one is not kept
+                lost = true;
             }
+        }
+        if lost {
+            self.status = Some(Status::action(Err(msg!("window-import-shared-not-kept"))));
         }
     }
 
@@ -4799,6 +4814,29 @@ impl Session {
     /// with, is asked about first and the text waits; any other name goes on.
     fn import_pressed(&mut self) {
         let (text, name) = (std::mem::take(&mut self.import_text), std::mem::take(&mut self.import_name));
+        self.import_text(text, name);
+    }
+
+    /// The question about something shared (a link, a scan) was answered. True when the person wants another room.
+    fn incoming_answered(&mut self, answer: crate::app::incoming::Answer) -> bool {
+        match answer {
+            crate::app::incoming::Answer::Play(thing) => {
+                self.last_sent = None;
+                // the worker is gone: the share is not lost, and the window says it broke as for any other command
+                if let Some(Cmd::PlayShared(thing)) = self.dispatch(Cmd::PlayShared(thing)) {
+                    crate::app::incoming::give_back(thing);
+                }
+            }
+            // a scanned profile is saved like an import, under the name it came with
+            crate::app::incoming::Answer::Save(text) => self.import_text(text, String::new()),
+            crate::app::incoming::Answer::OtherRoom => return true,
+            crate::app::incoming::Answer::Wait => {}
+        }
+        false
+    }
+
+    /// A text to save as a profile, from the Import boxes or from a link or a scan that was said yes to (the same question for both).
+    fn import_text(&mut self, text: String, name: String) {
         match share::built_in_named(&text, &name) {
             Some(key) => {
                 self.import_waiting = text;

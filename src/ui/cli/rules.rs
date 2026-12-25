@@ -63,7 +63,7 @@ pub(super) fn auto_run(room: Option<&str>, store: &FileStore) -> R<()> {
     println!("{}\n", msg!("cli-auto-intro"));
     let wall = LocalWall::new();
     let mut watcher = Watcher::start_with(Arc::new(UpnpEvents::new(&sp.player().address)), SystemClock::new(), stop.clone());
-    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, switched: None, lease: Some(&lease) };
+    let env = auto::Env { sp: &sp, store, wall: &wall, clock: &SystemClock, stop: &stop, tick: Duration::from_millis(250), gated: false, window: false, switched: None, lease: Some(&lease) };
     let res = auto::run(&env, &mut watcher, &mut |m| {
         let now = auto::Wall::minute(&wall);
         // a closed pipe must not end the loop before the sound is put back

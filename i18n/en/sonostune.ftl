@@ -391,6 +391,8 @@ window-builtin-save-title = Change { $name }?
 window-builtin-save-question = Change { $name } to the sound you have now? What { $name } gives now is replaced. You can put the original back later.
 # { $name } is one of the four built-in profiles. Asked before a shared sound replaces the one it has now.
 window-builtin-import-question = Change { $name } to the sound you were sent? What { $name } gives now is replaced. You can put the original back later.
+# Shown when a profile was shared (a link or a scan) while the Import box held text the person typed. The typed text stays.
+window-import-shared-not-kept = The Import box already has text you typed, so the profile you were sent was not kept. Clear that box, then open the link or scan the code again.
 # The answer that goes ahead with the change.
 window-builtin-change-it = Change it
 # { $name } is one of the four built-in profiles.
@@ -1096,6 +1098,7 @@ auto-no-rule-fits = No rule fits any more.
 auto-off-now = Automatic profiles are off.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = Can't switch to '{ $profile }': { $why } Remove that rule, or save a profile with that name.
+auto-cant-hold = Can't switch to '{ $profile }': { $why }
 auto-switch-failed = Couldn't switch to '{ $profile }': the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 auto-set-failed = Couldn't change the status light or the buttons: the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
@@ -6185,10 +6188,10 @@ media-keys-refused = The media keys can't be used. The icon works as before, wit
 media-keys-no-reason = Your system did not say why.
 
 # The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
-media-keys-gone = The place for the media keys closed, or another program has the name. Linux is not tried yet.
+media-keys-gone = Your computer closed the place for the media keys, or another program took it. The maker has not tested this on Linux yet.
 
 # The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
-media-keys-no-bus = There is no session bus here, and Linux needs one for the media keys. A plain SSH login has none. Linux is not tried yet.
+media-keys-no-bus = The media keys only work when you are logged in on the desktop of this computer itself. A login from another computer does not work. Log in on the desktop and try again. The maker has not tested this on Linux yet.
 
 # What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
 media-keys-room = Playing in { $room }
@@ -6216,6 +6219,15 @@ media-keys-status-off = The media keys are off. To switch them on, type: { $comm
 
 # Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
 media-keys-icon-off = The small remote does not run, so the keys do nothing yet. To start it, type: { $command }
+
+# Said in the window after the media keys switch is turned on. { $switch } is the name of that switch.
+media-keys-on-done-window = The media keys are on. While the small remote runs, the play, pause, next and previous keys on your keyboard control your Sonos room. sonostune then holds the place where your computer shows what plays, so these keys may stop reaching the music player you used before (Spotify or Music, for example) until you switch this off. To switch it off, use the switch '{ $switch }'.
+
+# Said in the window after the media keys switch is turned off. { $switch } is the name of that switch.
+media-keys-off-done-window = The media keys are off. A small remote that runs gives the place back in a moment, so another player can use the keys again. To switch them on again, use the switch '{ $switch }'.
+
+# Said in the window after the media keys are switched on when the small remote does not run. { $button } is the name of the button that starts it.
+media-keys-icon-off-window = The small remote does not run, so the keys do nothing yet. To start it, press { $button }.
 
 # Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
 window-more-keys = Use the media keys with the small remote

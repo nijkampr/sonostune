@@ -532,7 +532,7 @@ mod tests {
         kitchen_group(&sp);
         store.save_auto(&AutoFile { on: true, rules: rules(&["any +join Kitchen"]), unread: vec![] }).unwrap();
         let (wall, clock, stop) = (FixedWall::at(NOON), FakeClock::default(), AtomicBool::new(false));
-        let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, switched: None, lease: None };
+        let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, window: false, switched: None, lease: None };
         let mut boom = true;
         let mut said = Vec::new();
         let res = run(&env, &mut FakeWake::default(), &mut |m| {
