@@ -237,7 +237,9 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
 pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
     let w = World::new();
     let result = match cmd {
-        None | Some(Cmd::More(MoreCmd::Window)) if json => Err(Box::new(crate::app::ports::SaidNo(msg!("cli-json-needs-command"))) as Box<dyn std::error::Error + Send + Sync>),
+        None if json => Err(Coded::boxed(Code::Usage, msg!("cli-json-needs-command"))),
+        // the same answer as outside the demo: a command with no JSON answer is refused on principle
+        Some(cmd) if json && not_for_json(&cmd).is_some() => Err(Coded::boxed(Code::NotForJson, msg!("demo-not-here", command = "sonostune --demo status"))),
         None | Some(Cmd::More(MoreCmd::Window)) => return open_window_demo(),
         // the icon of a made-up speaker: nothing is searched, sent or saved
         #[cfg(feature = "tray")]

@@ -182,6 +182,22 @@ fn a_command_that_streams_or_moves_is_refused_in_json_too() {
 }
 
 #[test]
+fn json_codes_in_the_demo_are_the_ones_of_the_real_program() {
+    let home = Home::new("json-codes");
+    let code = |args: &[&str]| {
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        let v: serde_json::Value = serde_json::from_str(out(&o).trim()).unwrap_or_else(|e| panic!("{args:?}: {e}: {}", out(&o)));
+        v["error"]["code"].as_str().unwrap_or_default().to_string()
+    };
+    // a command with no JSON answer is refused on principle, as outside the demo
+    assert_eq!(code(&["--json", "play", "x.mp3"]), "not_for_json");
+    // no command is a mistake in what was typed, not the speaker saying no
+    assert_eq!(code(&["--json"]), "usage");
+    assert!(home.untouched());
+}
+
+#[test]
 fn json_errors_say_demo_too() {
     let home = Home::new("json-error");
     let o = home.run(&["--json", "check"]);
