@@ -5764,7 +5764,10 @@ mod desk {
             assert_eq!(profile, "late");
             assert!(left > Duration::from_secs(59 * 60) && left <= Duration::from_secs(60 * 60), "the length that was picked, an hour, and not the 2 hours it began with: {left:?}");
             let running = msg!("window-hold-running", profile = "late", left = crate::domain::sleep::left(left));
-            assert!(frame.text.contains(&running[..running.find(" is on").unwrap()]) , "{}", frame.text);
+            // (the line is under the four profiles, below the edge of a window this high: a higher one shows it. The status line says something
+            // like it too, but that comes from another thread, a moment later)
+            let higher = draw(&window, &mut app, (points.0, points.1 + 400.0), vec![]);
+            assert!(higher.text.contains(&running) && has(&higher, &msg!("window-hold-end")), "{}", higher.text);
         });
     }
 
