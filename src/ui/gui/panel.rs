@@ -531,20 +531,35 @@ struct Busy {
     left: Arc<AtomicBool>,
     /// A restore that runs is told to the registry of `leave.rs`, so `Bridge.windowStopped` reaches it even while the loop is not turning.
     registered: Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>,
-    /// A move of the music is sent to the worker, or running: a window that closes (or an app that is left) must not end the program in the middle of it.
-    moving: Arc<AtomicBool>,
-    /// Raised to stop it: before the hand-over it puts both rooms back, after it the move is finished. Told to the registry of `leave.rs` too.
+    /// How many commands on other rooms (a move, a grouping, a line-in, pause or play everywhere) are sent to the worker or running: a window that closes
+    /// (or an app that is left) must not end the program in the middle of one. They run one after the other, so a second can be sent while the first runs.
+    moving: Arc<AtomicUsize>,
+    /// Raised to stop a move: before the hand-over it puts both rooms back, after it the move is finished. The other commands are short and let finish.
+    /// Told to the registry of `leave.rs` too.
     move_stop: Arc<AtomicBool>,
     move_registered: Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>,
 }
 
-/// Clears the moving flag when dropped (the move is over, or the worker panicked), and lets `leave` go.
-pub(super) struct MoveDone(Arc<AtomicBool>, Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>);
+/// The worker's end of the line. The fields end in this order: first nobody can hand in a command any more, then `_after` says
+/// that nothing is left to wait for. The other way round, a command handed in between the two would be waited for by nobody.
+struct Inbox<T, G> {
+    rx: Receiver<T>,
+    _after: G,
+}
+
+/// Takes one command off the count when dropped (it is over, or the worker panicked), and lets `leave` go when it was the last. The last field says it
+/// takes them all off: a worker that ends has nothing left to run.
+pub(super) struct MoveDone(Arc<AtomicUsize>, Arc<std::sync::Mutex<Option<crate::app::leave::Running>>>, bool);
 
 impl Drop for MoveDone {
     fn drop(&mut self) {
-        self.0.store(false, Ordering::SeqCst);
-        self.1.lock().unwrap_or_else(|e| e.into_inner()).take();
+        // the count and the registration change together, so a command sent right now does not lose its registration
+        let mut registered = self.1.lock().unwrap_or_else(|e| e.into_inner());
+        let left = if self.2 { 0 } else { self.0.load(Ordering::SeqCst).saturating_sub(1) };
+        self.0.store(left, Ordering::SeqCst);
+        if left == 0 {
+            registered.take();
+        }
     }
 }
 
@@ -581,21 +596,29 @@ impl Busy {
         Arc::new(crate::app::backup::Stopper::blocked_by(self.measuring.clone()).left_by(self.left.clone()))
     }
 
-    /// Is a move of the music sent or running?
+    /// Is a command on other rooms (a move, a grouping, a line-in, pause or play everywhere) sent or running?
     fn moving(&self) -> bool {
-        self.moving.load(Ordering::SeqCst)
+        self.moving.load(Ordering::SeqCst) > 0
     }
 
-    /// A move is sent to the worker. Before the worker starts: a close or a leave that comes straight after the press still finds it.
+    /// A command on other rooms is sent to the worker. Before the worker starts: a close or a leave that comes straight after the press still finds it.
+    /// Only the first of a row lowers the stop and registers: a second one sent while the first runs must not undo a stop that was asked for.
     fn begin_move(&self) {
-        self.moving.store(true, Ordering::SeqCst);
-        self.move_stop.store(false, Ordering::SeqCst);
-        *self.move_registered.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::app::leave::global().register(&self.move_stop));
+        let mut registered = self.move_registered.lock().unwrap_or_else(|e| e.into_inner());
+        if self.moving.fetch_add(1, Ordering::SeqCst) == 0 {
+            self.move_stop.store(false, Ordering::SeqCst);
+            *registered = Some(crate::app::leave::global().register(&self.move_stop));
+        }
     }
 
-    /// The worker has the move: this ends it for the window when it is dropped, whichever way the move ends.
+    /// The worker has the command: this takes it off the count when it is dropped, whichever way it ends.
     fn move_done(&self) -> MoveDone {
-        MoveDone(self.moving.clone(), self.move_registered.clone())
+        MoveDone(self.moving.clone(), self.move_registered.clone(), false)
+    }
+
+    /// The worker itself: when it ends, whatever is still in its queue is never run, so nothing is left to wait for.
+    fn worker_done(&self) -> MoveDone {
+        MoveDone(self.moving.clone(), self.move_registered.clone(), true)
     }
 
     /// Stop a move: before the hand-over it is put back, after it the move is finished.
@@ -819,6 +842,8 @@ pub enum Waiting {
     Measuring,
     Restoring,
     Sound,
+    /// A move, a grouping or another command on other rooms is running.
+    Rooms,
 }
 
 /// What to check by hand when the window closes before the speaker is back.
@@ -827,6 +852,7 @@ fn check_by_hand(waiting: Waiting) -> String {
         Waiting::Measuring => msg!("window-check-measuring"),
         Waiting::Restoring => msg!("window-check-restoring"),
         Waiting::Sound => msg!("window-check-sound"),
+        Waiting::Rooms => msg!("window-check-rooms"),
     }
 }
 
@@ -1190,6 +1216,49 @@ static LEFT_RUNS: std::sync::Mutex<Vec<Ending>> = std::sync::Mutex::new(Vec::new
 /// before it is over.
 static LEFT_MOVES: std::sync::Mutex<Vec<Busy>> = std::sync::Mutex::new(Vec::new());
 
+/// What a command on other rooms said when it failed after its window was gone (the person chose another room): the next room shows it in its
+/// status line. It is the failure's own text, never a notice from the speaker.
+static LEFT_SAID: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The failures nobody was there to hear, taken for the next room's status line.
+pub fn take_left_said() -> Vec<String> {
+    std::mem::take(&mut *LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// The same, to show without taking (the window that waits to close has no room to put them in).
+pub fn left_said() -> Vec<String> {
+    LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()).clone()
+}
+
+/// The answer of a command goes to the room's status line. When that room is gone, a failure of a command on other rooms is kept for the
+/// next one, with the name of the room it was for: a person who chose another room still has to hear that the rooms were not changed. A success
+/// says nothing to nobody. `rooms_work` is the room the command was given in, for a command on other rooms.
+fn say_to_window(tx: &Sender<Result<String, String>>, said: Result<String, String>, rooms_work: Option<&str>) {
+    if let Err(std::sync::mpsc::SendError(Err(failed))) = tx.send(said) {
+        if let Some(room) = rooms_work {
+            LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()).push(msg!("window-left-said", room = clean_text(room), said = failed));
+        }
+    }
+}
+
+/// What to check by hand while the window waits: the rooms when a command on other rooms runs, else the sound. A measurement or a restore says more.
+fn waiting_for(measuring: bool, restoring: bool, rooms: bool) -> Waiting {
+    if measuring {
+        Waiting::Measuring
+    } else if restoring {
+        Waiting::Restoring
+    } else if rooms {
+        Waiting::Rooms
+    } else {
+        Waiting::Sound
+    }
+}
+
+/// What to check by hand when a room we left still runs something.
+pub fn left_waiting() -> Waiting {
+    waiting_for(false, false, left_moves_pending())
+}
+
 /// Is a move of a room we left still running? Ended ones are forgotten.
 fn left_moves_pending() -> bool {
     LEFT_MOVES.lock().is_ok_and(|mut l| {
@@ -1542,8 +1611,8 @@ impl Session {
         {
             let (sp, ctx, listing, sharing, paused_any, busy) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone(), busy.clone());
             thread::spawn(move || {
-                // a worker that ends (or panics) with a move still in its queue leaves nothing to wait for
-                let _no_move_left = busy.move_done();
+                // a worker that ends (or panics) with a command still in its queue leaves nothing to wait for
+                let cmd_rx = Inbox { rx: cmd_rx, _after: busy.worker_done() };
                 let store = store();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
@@ -1557,13 +1626,13 @@ impl Session {
                 let mut asked = Instant::now();
                 loop {
                     let cmd = if list.is_some() || !queues.is_empty() {
-                        match cmd_rx.recv_timeout(Duration::from_millis(500)) {
+                        match cmd_rx.rx.recv_timeout(Duration::from_millis(500)) {
                             Ok(c) => Some(c),
                             Err(RecvTimeoutError::Timeout) => None,
                             Err(RecvTimeoutError::Disconnected) => break,
                         }
                     } else {
-                        match cmd_rx.recv() {
+                        match cmd_rx.rx.recv() {
                             Ok(c) => Some(c),
                             Err(_) => break,
                         }
@@ -1582,6 +1651,8 @@ impl Session {
                     };
                     let applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
                     let rooms_key = rooms_key_of(&cmd);
+                    // a command on other rooms counts as running until it is over, so the window waits for it instead of ending the program in the middle
+                    let _rooms_work = rooms_key.as_ref().map(|_| busy.move_done());
                     let unmuting = matches!(cmd, Cmd::Unmute);
                     let mute_asked = match cmd {
                         Cmd::Mute => Some(true),
@@ -1692,8 +1763,6 @@ impl Session {
                             settle.once_settled(VOLUME_WAIT, || control::undo_step(&*sp, &*store, step.as_deref()))
                         }
                         cmd @ (Cmd::Group(_) | Cmd::Move(..) | Cmd::MoveHere(..) | Cmd::LineIn(..)) => {
-                            // a move counts as running until it is over, so the window waits for it instead of ending the program in the middle
-                            let _moved = matches!(cmd, Cmd::Move(..) | Cmd::MoveHere(..)).then(|| busy.move_done());
                             answer_rooms(&rooms_done_tx, rooms_key.clone(), || rooms_command_for_real(&*sp, &*store, &session_tx, &busy.move_stop, cmd))
                         }
                         Cmd::Ungroup => answer_rooms(&rooms_done_tx, rooms_key.clone(), || grouping::ungroup(&*sp)),
@@ -1753,9 +1822,7 @@ impl Session {
                         (Ok(said), Some(name)) => {
                             let _ = profile_tx.send((name, said, made, step_made));
                         }
-                        (res, _) => {
-                            let _ = status_tx.send(res.map_err(|e| control::window_text(&*e)));
-                        }
+                        (res, _) => say_to_window(&status_tx, res.map_err(|e| control::window_text(&*e)), rooms_key.is_some().then(|| sp.player().room.as_str())),
                     }
                     ctx.request_repaint();
                 }
@@ -2675,7 +2742,7 @@ impl Session {
         self.busy.restoring()
     }
 
-    /// Is some loop still changing or putting back the sound, or is the music moving between rooms? A loop that crashed counts as finished.
+    /// Is some loop still changing or putting back the sound, or is a command on other rooms (a move, a grouping) still running? A loop that crashed counts as finished.
     fn sound_pending(&self) -> bool {
         self.autopilot.as_ref().is_some_and(|h| !h.is_done()) || self.retiring.as_ref().is_some_and(|r| !r.is_done()) || self.announcer.running() || self.scenes.busy() || self.busy.moving()
     }
@@ -2796,15 +2863,14 @@ impl Session {
         }
     }
 
+    /// What the window waits for, so that the question can say what to check by hand. A scene changes rooms, as a move or a grouping does.
+    fn waits_for(&self) -> Waiting {
+        waiting_for(self.measuring(), self.restoring(), self.busy.moving() || self.scenes.busy())
+    }
+
     /// The choice shown when closing is asked a second time: keep waiting, or close with the speaker not back.
     fn quit_dialog(&mut self, ui: &mut egui::Ui) {
-        let waiting = if self.measuring() {
-            Waiting::Measuring
-        } else if self.restoring() {
-            Waiting::Restoring
-        } else {
-            Waiting::Sound
-        };
+        let waiting = self.waits_for();
         match quit_dialog(ui, waiting) {
             Some(true) => close_anyway(ui.ctx(), waiting),
             Some(false) => self.quit_asked = false,
@@ -3226,14 +3292,14 @@ impl Session {
         #[cfg(test)]
         self.sent_keys.push(rooms_key_of(&cmd));
         let made = self.stamp();
-        if matches!(cmd, Cmd::Move(..) | Cmd::MoveHere(..)) {
+        if rooms_key_of(&cmd).is_some() {
             self.busy.begin_move();
         }
         match self.cmd_tx.send((made, cmd)) {
             Ok(()) => None,
             Err(std::sync::mpsc::SendError((_, cmd))) => {
                 self.broken = true;
-                // no worker any more, so no move either: nothing waits for it, here or in `leave`
+                // no worker any more, so no command either: nothing waits for it, here or in `leave`
                 drop(self.busy.move_done());
                 Some(cmd)
             }
@@ -6428,10 +6494,11 @@ mod tests {
         busy.stop_move();
         assert!(busy.move_stop.load(Ordering::SeqCst));
         // the next move starts with the stop down again
+        drop(busy.move_done());
+        assert!(!busy.moving(), "the move is over, however it ended");
         busy.begin_move();
         assert!(!busy.move_stop.load(Ordering::SeqCst));
         drop(busy.move_done());
-        assert!(!busy.moving(), "the move is over, however it ended");
         // closing stops it and waits until the worker has put things right
         let busy = Busy::default();
         busy.begin_move();
@@ -7288,6 +7355,18 @@ mod tests {
     }
 
     #[test]
+    fn closing_during_a_scene_says_to_check_the_rooms() {
+        let _turn = endings_turn();
+        let session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        assert_eq!(session.waits_for(), Waiting::Sound);
+        let running = session.scenes.pretend_work();
+        assert!(session.sound_pending());
+        assert_eq!(session.waits_for(), Waiting::Rooms);
+        drop(running);
+        assert_eq!(session.waits_for(), Waiting::Sound);
+    }
+
+    #[test]
     fn a_scene_of_a_room_we_left_is_waited_for_until_it_is_over() {
         let _turn = endings_turn();
         let session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
@@ -7298,21 +7377,222 @@ mod tests {
         assert!(all_back_within(Duration::from_secs(10)), "over: nothing to wait for");
     }
 
-    /// Choosing another room lets the move run on, and closing the window after that still waits for it.
+    /// Takes a command of a room we left out of the process-wide list again, also when the test that put it there panics halfway.
+    struct LeftCommand(Busy);
+
+    impl Drop for LeftCommand {
+        fn drop(&mut self) {
+            drop(self.0.worker_done());
+            LEFT_MOVES.lock().unwrap_or_else(|e| e.into_inner()).retain(|b| b.moving());
+        }
+    }
+
+    /// Choosing another room lets the move run on, and closing the window after that still waits for it. So does a grouping, a line-in, and a
+    /// pause or play everywhere: they have no stop of their own, and are short.
     #[test]
-    fn a_move_of_a_room_we_left_runs_on_and_the_window_still_waits_for_it() {
+    fn a_command_on_rooms_of_a_room_we_left_runs_on_and_the_window_still_waits_for_it() {
+        let _turn = endings_turn();
+        for cmd in [Cmd::Move("RINCON_K".into(), false), Cmd::Group("RINCON_K".into()), Cmd::Ungroup, Cmd::LineIn(None, false), Cmd::PauseAll, Cmd::ResumeAll] {
+            let (mut session, _rx, _idle) = session_without_a_worker();
+            assert!(session.dispatch(cmd).is_none());
+            let busy = LeftCommand(session.busy.clone());
+            let busy = &busy.0;
+            drop(session);
+            assert!(!busy.move_stop.load(Ordering::SeqCst), "the person asked for it: another room on the screen does not undo it");
+            assert!(told_to_leave(busy) && last_loop_pending(), "the window and the phone's way out still know of it");
+            assert_eq!(left_waiting(), Waiting::Rooms, "and the question about closing anyway names the rooms");
+            let t = Instant::now();
+            wait_last_loop(Duration::from_millis(100));
+            assert!(t.elapsed() >= Duration::from_millis(100), "the last way out waits for it");
+            assert!(busy.moving(), "and gives up at the limit");
+            drop(busy.move_done());
+            assert!(all_back_within(Duration::from_secs(5)), "over: nothing to wait for");
+            assert_eq!(left_waiting(), Waiting::Sound);
+        }
+    }
+
+    #[test]
+    fn a_move_of_a_room_we_left_is_told_to_stop_by_the_last_way_out() {
         let _turn = endings_turn();
         let (mut session, _rx, _idle) = session_without_a_worker();
         assert!(session.dispatch(Cmd::Move("RINCON_K".into(), false)).is_none());
-        let busy = session.busy.clone();
+        let busy = LeftCommand(session.busy.clone());
         drop(session);
-        assert!(!busy.move_stop.load(Ordering::SeqCst), "the person asked for the move: another room on the screen does not undo it");
-        assert!(told_to_leave(&busy) && last_loop_pending(), "the window and the phone's way out still know of it");
-        let t = Instant::now();
-        wait_last_loop(Duration::from_millis(100));
-        assert!(t.elapsed() >= Duration::from_millis(100) && busy.move_stop.load(Ordering::SeqCst), "the last way out stops it and waits");
+        wait_last_loop(Duration::from_millis(50));
+        assert!(busy.0.move_stop.load(Ordering::SeqCst), "the last way out stops a move");
+    }
+
+    #[test]
+    fn a_second_command_sent_while_the_first_runs_neither_lowers_the_stop_nor_ends_with_the_first() {
+        let busy = Busy::default();
+        busy.begin_move();
+        busy.begin_move();
+        busy.stop_move();
+        let (first, second) = (busy.move_done(), busy.move_done());
+        // the person closes while two are waiting: a third press must not take the stop back
+        busy.begin_move();
+        assert!(busy.move_stop.load(Ordering::SeqCst), "the stop that was asked for stays");
+        drop(first);
+        assert!(busy.moving(), "the end of the first is not the end of the second");
+        assert!(busy.move_registered.lock().unwrap().is_some(), "the phone's way out still knows of it");
+        drop(second);
+        assert!(busy.moving(), "nor of the third");
         drop(busy.move_done());
-        assert!(all_back_within(Duration::from_secs(5)), "over: nothing to wait for");
+        assert!(!busy.moving() && busy.move_registered.lock().unwrap().is_none(), "when all are over, nothing waits");
+        // one more end than there were presses (a worker that ends) does not wrap around
+        drop(busy.move_done());
+        assert!(!busy.moving());
+        // a worker that ends takes what is left of its queue with it
+        busy.begin_move();
+        busy.begin_move();
+        drop(busy.worker_done());
+        assert!(!busy.moving() && busy.move_registered.lock().unwrap().is_none());
+    }
+
+    #[test]
+    fn a_command_on_other_rooms_counts_when_it_is_sent_and_other_commands_do_not() {
+        let _turn = endings_turn();
+        let (mut session, rx, _idle) = session_without_a_worker();
+        for cmd in [Cmd::Undo, Cmd::Mute, Cmd::Ceiling(None)] {
+            assert!(session.dispatch(cmd).is_none() && !session.busy.moving(), "not on other rooms");
+        }
+        for cmd in [Cmd::Group("RINCON_K".into()), Cmd::Ungroup, Cmd::LineIn(Some("RINCON_K".into()), false), Cmd::PauseAll, Cmd::ResumeAll, Cmd::MoveHere("RINCON_K".into(), true)] {
+            assert!(session.dispatch(cmd).is_none());
+            assert!(session.busy.moving() && told_to_leave(&session.busy), "from the press on, before a worker has it");
+            drop(session.busy.move_done());
+        }
+        drop(rx);
+        assert!(session.dispatch(Cmd::Ungroup).is_some(), "nobody takes it");
+        assert!(!session.busy.moving() && !told_to_leave(&session.busy), "so nothing waits for it");
+    }
+
+    /// The real worker takes the command off the count when it is done with it, whatever the command: a grouping that answers (here with a
+    /// failure, as the rooms cannot be read) does not leave the window waiting for ever.
+    #[test]
+    fn the_worker_is_done_with_every_command_on_other_rooms() {
+        let _turn = endings_turn();
+        for cmd in [Cmd::Group("RINCON_K".into()), Cmd::Ungroup, Cmd::PauseAll, Cmd::ResumeAll, Cmd::LineIn(Some("RINCON_K".into()), false)] {
+            let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+            assert!(session.dispatch(cmd).is_none());
+            let until = Instant::now() + Duration::from_secs(20);
+            while session.busy.moving() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(5));
+            }
+            assert!(!session.busy.moving(), "the worker answered, so nothing is left to wait for");
+        }
+    }
+
+    #[test]
+    fn a_failure_with_nobody_to_hear_it_waits_for_the_next_room_and_a_success_does_not() {
+        let _turn = endings_turn();
+        take_left_said();
+        let (tx, rx) = channel();
+        say_to_window(&tx, Err("Look at these rooms".into()), Some("Kitchen"));
+        assert_eq!(rx.try_recv().unwrap(), Err("Look at these rooms".to_string()), "a room that is there is told, and only it");
+        assert!(left_said().is_empty());
+        drop(rx);
+        say_to_window(&tx, Ok("Grouped".into()), Some("Kitchen"));
+        say_to_window(&tx, Err("not ours".into()), None);
+        assert!(left_said().is_empty(), "a success says nothing to nobody, and a failure of something else is not kept");
+        say_to_window(&tx, Err("Look at these rooms".into()), Some("Kitchen"));
+        assert_eq!(left_said(), ["About Kitchen, the room you left: Look at these rooms"], "seen without being taken");
+        assert_eq!(take_left_said().len(), 1);
+        assert!(take_left_said().is_empty(), "said once");
+    }
+
+    /// A session with the real worker on a fake speaker that plays with the Kitchen. `at_leave` runs on the worker in the middle of leaving that
+    /// group, and after it the speaker no longer says who it plays with, so the command ends as a failure.
+    fn session_that_cannot_leave(at_leave: impl Fn() + Send + 'static) -> Session {
+        let sp = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        sp.edit(|s| s.grouped_with = vec!["Kitchen".into()]);
+        let speaker = Arc::downgrade(&sp);
+        sp.after_step(move |step| {
+            if step == "leave" {
+                at_leave();
+                speaker.upgrade().unwrap().fail_group_check(true);
+            }
+        });
+        let player = crate::app::ports::Speaker::player(&*sp).clone();
+        Session::start_with(&egui::Context::default(), player, sp, Arc::new(crate::adapters::demo::DemoEvents))
+    }
+
+    fn over_within(busy: &Busy, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        while busy.moving() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        !busy.moving()
+    }
+
+    /// The whole way: a command runs, the person chooses another room, the command fails, and the next room can say so.
+    #[test]
+    fn a_command_that_fails_after_its_room_was_left_is_kept_by_the_real_worker() {
+        let _turn = endings_turn();
+        take_left_said();
+        let (go, gate) = channel::<()>();
+        let (started_tx, started) = channel::<()>();
+        let mut session = session_that_cannot_leave(move || {
+            let _ = started_tx.send(());
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+        });
+        let room = session.sp.player().room.clone();
+        let busy = LeftCommand(session.busy.clone());
+        assert!(session.dispatch(Cmd::Ungroup).is_none());
+        started.recv_timeout(Duration::from_secs(20)).expect("the worker is in the middle of it");
+        drop(session);
+        assert!(busy.0.moving() && left_said().is_empty(), "still running, nothing to say yet");
+        go.send(()).unwrap();
+        assert!(over_within(&busy.0, Duration::from_secs(20)));
+        let said = take_left_said();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with(&format!("About {room}, the room you left: ")) && said[0].len() > 60, "{said:?}");
+    }
+
+    #[test]
+    fn a_command_is_refused_before_the_worker_says_that_nothing_is_left() {
+        struct Probe(std::sync::mpsc::Sender<u8>, Arc<AtomicBool>);
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.1.store(self.0.send(1).is_err(), Ordering::SeqCst);
+            }
+        }
+        let (tx, rx) = channel();
+        let refused = Arc::new(AtomicBool::new(false));
+        let inbox = Inbox { rx, _after: Probe(tx.clone(), refused.clone()) };
+        assert!(tx.send(1).is_ok(), "taken while the worker lives");
+        drop(inbox);
+        assert!(refused.load(Ordering::SeqCst), "a command could still be handed in after the count was cleared");
+    }
+
+    /// A worker that panics takes the commands behind it with it: the window does not wait for what will never run.
+    #[test]
+    fn a_worker_that_panics_with_commands_behind_it_leaves_nothing_to_wait_for() {
+        let _turn = endings_turn();
+        let (go, gate) = channel::<()>();
+        let mut session = session_that_cannot_leave(move || {
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+            panic!("a made-up fault in the middle of a command");
+        });
+        for _ in 0..3 {
+            assert!(session.dispatch(Cmd::Ungroup).is_none());
+        }
+        assert!(session.busy.moving());
+        go.send(()).unwrap();
+        assert!(over_within(&session.busy, Duration::from_secs(10)), "nothing is left to wait for");
+        assert!(!told_to_leave(&session.busy));
+        // it really ended: the next command finds nobody, and is not counted either
+        assert!(session.dispatch(Cmd::Ungroup).is_some() && !session.busy.moving());
+    }
+
+    #[test]
+    fn what_to_check_by_hand_names_the_rooms_for_a_command_on_rooms() {
+        assert_eq!(waiting_for(false, false, true), Waiting::Rooms);
+        assert_eq!(waiting_for(false, false, false), Waiting::Sound);
+        assert_eq!(waiting_for(true, false, true), Waiting::Measuring, "a measurement says more");
+        assert_eq!(waiting_for(false, true, true), Waiting::Restoring, "so does a backup");
+        let said = check_by_hand(Waiting::Rooms);
+        assert!(said.contains("rooms play together") && said.contains("volume"), "{said}");
+        assert_eq!(check_by_hand(Waiting::Rooms), msg!("window-check-rooms"));
     }
 
     #[test]
@@ -7420,6 +7700,7 @@ mod tests {
             }
             assert_eq!(check_by_hand(Waiting::Measuring), "xx: Check the volume, the sound settings and what was playing in the Sonos app.");
             assert_eq!(check_by_hand(Waiting::Sound), "xx: Check the volume, bass, treble and the other sound settings in the Sonos app.");
+            assert_eq!(check_by_hand(Waiting::Rooms), "xx: Check in the Sonos app which rooms play together and what each room plays. Check the volume too.");
             assert_eq!(closing(), "xx: Putting the sound back, then this window closes. It can take a few seconds.");
             assert_eq!(msg!("window-quit-question", check = check_by_hand(Waiting::Measuring)), "xx: Close anyway? xx: Check the volume, the sound settings and what was playing in the Sonos app.");
             for (s, word) in [(Setting::Sub, "sub"), (Setting::Bass, "bass"), (Setting::Treble, "treble"), (Setting::Surround, "surround"), (Setting::Height, "height")] {

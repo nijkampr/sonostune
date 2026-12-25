@@ -2402,7 +2402,13 @@ mod tests {
                 std::thread::spawn(move || {
                     let mine = FileStore::at(&dir);
                     for i in 0..3000 {
-                        mine.append_history(&Played { room: format!("Room {w}"), ..played(1_000_000 + i, &big) }).unwrap();
+                        let entry = Played { room: format!("Room {w}"), ..played(1_000_000 + i, &big) };
+                        // a slow computer can hold the lock past what one try waits: "busy" is an answer, so ask again
+                        let tries = (0..20).find_map(|_| match mine.append_history(&entry) {
+                            Err(e) if e.downcast_ref::<crate::app::ports::ListBusy>().is_some() => None,
+                            other => Some(other),
+                        });
+                        tries.expect("still busy after 20 tries").unwrap();
                     }
                 })
             })
