@@ -34,7 +34,7 @@ pub struct SystemRunner;
 
 impl Runner for SystemRunner {
     fn run(&self, program: &str, args: &[String]) -> R<Ran> {
-        let out = Command::new(program).args(args).output().map_err(|e| msg!("service-cant-run", program = program, why = e.to_string()))?;
+        let out = Command::new(program).args(args).output().map_err(|e| msg!("service-cant-run", program = program, why = crate::i18n::io_reason(&e)))?;
         let mut said = String::from_utf8_lossy(&out.stdout).trim().to_string();
         let err = String::from_utf8_lossy(&out.stderr).trim().to_string();
         if !err.is_empty() {
@@ -62,9 +62,9 @@ fn text_of(exe: &Path) -> String {
 
 fn write_file(path: &Path, bytes: &[u8]) -> R<()> {
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()))?;
+        fs::create_dir_all(dir).map_err(|e| msg!("service-cant-write", file = path.display().to_string(), why = crate::i18n::io_reason(&e)))?;
     }
-    let said = |e: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> { msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()).into() };
+    let said = |e: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> { msg!("service-cant-write", file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into() };
     let mut file = private_options().write(true).create(true).truncate(true).open(path).map_err(said)?;
     // a file that was there already keeps its old mode when it is opened, so set it too
     #[cfg(unix)]
@@ -77,7 +77,7 @@ fn write_file(path: &Path, bytes: &[u8]) -> R<()> {
 
 /// Writes a file that must not be there yet, so a file or a link someone else left at that name is never followed or overwritten.
 fn write_new_file(path: &Path, bytes: &[u8]) -> R<()> {
-    let said = |e: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> { msg!("service-cant-write", file = path.display().to_string(), why = e.to_string()).into() };
+    let said = |e: std::io::Error| -> Box<dyn std::error::Error + Send + Sync> { msg!("service-cant-write", file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into() };
     let mut file = private_options().write(true).create_new(true).open(path).map_err(said)?;
     if let Err(e) = file.write_all(bytes) {
         // the file is ours, made a moment ago: do not leave half of it behind
@@ -105,7 +105,7 @@ fn delete_file(path: &Path) -> R<()> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(msg!("service-cant-remove", file = path.display().to_string(), why = e.to_string()).into()),
+        Err(e) => Err(msg!("service-cant-remove", file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into()),
     }
 }
 

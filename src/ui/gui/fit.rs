@@ -2949,6 +2949,27 @@ fn running_pages() {
             }
         }
     }
+    // the answers can be below the screen with large text: the result says so then, and only then
+    let below = msg!("window-blind-answers-below");
+    session_of(&mut app).pretend_looks(&["plain", "blindask"]);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &msg!("window-blind-keep", value = "on")).is_some());
+    if frame.text.contains(&below) {
+        problems.push("the result points to the answers with normal text".into());
+    }
+    // both sides of the line at 1.3: just under it says nothing, the line itself and the largest text say it
+    super::phone::set_text_scale(1.29);
+    let frame = until_drawn(&window, &mut app, TALL, |f, _| named(f, &msg!("window-blind-keep", value = "on")).is_some());
+    if frame.text.contains(&below) {
+        problems.push("the result points to the answers just under the large text size".into());
+    }
+    for scale in [super::phone::LARGE_TEXT, 2.0] {
+        super::phone::set_text_scale(scale);
+        let frame = until_drawn(&window, &mut app, TALL, |f, _| f.text.contains(&below));
+        if !frame.text.contains(&below) {
+            problems.push(format!("the result does not point to the answers at text size {scale}"));
+        }
+    }
+    super::phone::set_text_scale(1.0);
     // a measurement that runs shows no blind part
     session_of(&mut app).pretend_looks(&["plain"]);
     session_of(&mut app).pretend_measuring(true);
@@ -3012,6 +3033,11 @@ fn language_page() {
     let frame = page_of(&window, &mut app);
     if named(&frame, &dutch).is_none() || frame.text.contains(&msg!("window-phone-check-hint", device = "computer")) || !frame.text.contains(&msg!("window-language-hint")) {
         problems.push(format!("the Language page is not the language choice with its how-to: {}", frame.text));
+    }
+    // the page has its title above it: the choices do not say "Language" a second time
+    let titles = frame.text.split(['\n', '|']).filter(|t| t.trim().eq_ignore_ascii_case(&msg!("window-phone-language"))).count();
+    if titles > 1 {
+        problems.push(format!("the Language page names itself {titles} times: {}", frame.text));
     }
     let kept = settings_here().join("language.txt");
     let _ = std::fs::remove_file(&kept);
@@ -6828,6 +6854,23 @@ mod desk {
                 });
             }
             assert!(problems.is_empty(), "{}", problems.join("\n"));
+        });
+    }
+
+    /// The share text, its code and the tag the person was writing are cleared when the switch goes off, and kept while it stays on.
+    #[test]
+    fn turning_the_switch_off_clears_the_share_text_and_the_tag_form() {
+        in_a_copy_of_the_program("desk::turning_the_switch_off_clears_the_share_text_and_the_tag_form", || {
+            let ctx = egui::Context::default();
+            let mut app = app_with_switch(&ctx, true);
+            session_of(&mut app).pretend_share_form("sonostune-profile 1", ("Living Room", "Evening"));
+            let held = ("sonostune-profile 1".to_string(), true, Some(("Living Room".to_string(), "Evening".to_string())));
+            assert_eq!(session_of(&mut app).share_form(), held, "the test form holds something to clear");
+            // staying on clears nothing
+            session_of(&mut app).set_expert(&ctx, true);
+            assert_eq!(session_of(&mut app).share_form(), held);
+            session_of(&mut app).set_expert(&ctx, false);
+            assert_eq!(session_of(&mut app).share_form(), (String::new(), false, None));
         });
     }
 

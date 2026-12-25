@@ -121,6 +121,20 @@ macro_rules! msg {
 }
 pub(crate) use msg;
 
+/// The reason an I/O error gives, in the language of this run. The common ones (not found, no permission, disk full, busy) are
+/// messages of their own, so a Dutch sentence does not hold the computer's English text; any other reason is passed on as the
+/// computer words it.
+pub fn io_reason(e: &std::io::Error) -> String {
+    use std::io::ErrorKind::*;
+    match e.kind() {
+        NotFound => msg!("io-reason-not-found"),
+        PermissionDenied => msg!("io-reason-no-permission"),
+        StorageFull => msg!("io-reason-disk-full"),
+        ResourceBusy => msg!("io-reason-busy"),
+        _ => e.to_string(),
+    }
+}
+
 /// Items one after another with the language's separator: "a, b, c". The separator is a message, so a language can change it.
 pub fn list_comma(items: &[String]) -> String {
     let mut items = items.iter();
@@ -176,6 +190,21 @@ pub fn list_or(items: &[String]) -> String {
 #[cfg(test)]
 pub mod tests {
     use super::*;
+
+    #[test]
+    fn the_common_reasons_of_the_computer_are_messages_and_the_rest_stays_raw() {
+        use std::io::{Error, ErrorKind};
+        let kinds = [ErrorKind::NotFound, ErrorKind::PermissionDenied, ErrorKind::StorageFull, ErrorKind::ResourceBusy];
+        let english: Vec<String> = kinds.iter().map(|k| io_reason(&Error::from(*k))).collect();
+        assert_eq!(english, ["the file or folder is not there", "this computer does not let sonostune use it", "the disk is full", "another program is using it"]);
+        let dutch: Vec<String> = tests::in_language("nl", || kinds.iter().map(|k| io_reason(&Error::from(*k))).collect());
+        assert_eq!(dutch, ["het bestand of de map is er niet", "deze computer laat sonostune er niet bij", "de schijf is vol", "een ander programma gebruikt het"]);
+        assert!(dutch.iter().all(|d| !d.contains("not found") && !d.contains("denied")));
+        // any other reason is the computer's own words
+        let other = Error::other("the cable fell out");
+        assert_eq!(io_reason(&other), "the cable fell out");
+        assert_eq!(tests::in_language("nl", || io_reason(&other)), "the cable fell out");
+    }
 
     #[test]
     fn a_reason_that_already_ends_in_a_sentence_mark_gets_no_full_stop() {
