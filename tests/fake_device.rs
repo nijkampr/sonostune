@@ -648,6 +648,14 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             let log = s.entry("bodies:Browse".into()).or_default();
             log.push_str(body);
             log.push('\n');
+            // one object by itself, as "meta:<id>"; one that isn't there is "no such object" (701)
+            if body.contains("<BrowseFlag>BrowseMetadata</BrowseFlag>") {
+                let Some(one) = s.get(&format!("meta:{id}")).cloned() else { return Err(701) };
+                let didl = format!(
+                    r#"<DIDL-Lite xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:upnp="urn:schemas-upnp-org:metadata-1-0/upnp/" xmlns:r="urn:schemas-rinconnetworks-com:metadata-1-0/" xmlns="urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/">{one}</DIDL-Lite>"#
+                );
+                return Ok(format!("<Result>{}</Result><NumberReturned>1</NumberReturned><TotalMatches>1</TotalMatches><UpdateID>1</UpdateID>", escape(&didl)));
+            }
             if id == "Q:0" && !s.contains_key("lib:Q:0") {
                 return Ok(format!(
                     "<Result></Result><NumberReturned>1</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>1</UpdateID>",
@@ -663,6 +671,8 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             );
             format!("<Result>{}</Result><NumberReturned>{}</NumberReturned><TotalMatches>{}</TotalMatches><UpdateID>{}</UpdateID>", escape(&didl), page.len(), all.len(), s.get("QueueUpdateID").cloned().unwrap_or_else(|| "1".into()))
         }
+        // whether the speaker is still reading its music library ("indexing" set), as the real action answers
+        "GetShareIndexInProgress" => format!("<IsIndexing>{}</IsIndexing>", if s.contains_key("indexing") { "1" } else { "0" }),
         // changes to the queue go through only on the update id of the last Browse (the fake answers 701 to the rest; the real code isn't known)
         "RemoveTrackFromQueue" | "RemoveTrackRangeFromQueue" | "ReorderTracksInQueue" => {
             let sent = arg("UpdateID")?;
@@ -6100,4 +6110,174 @@ fn notices_that_all_arrive_when_the_subscription_starts_are_one_wake_up_and_the_
     assert_eq!(playback::now(&f.speaker(), None).unwrap().state, Play::Paused);
     assert_eq!(w.take_note(), None);
     w.finish();
+}
+
+// ---------------------------------------------------------------- the music library of a speaker, over SOAP
+
+mod speaker_library {
+    use super::*;
+    use sonostune::adapters::upnp::speakerlib::UpnpSpeakerLibrary;
+    use sonostune::app::library as music;
+    use sonostune::app::ports::{MediaServer, SaidNo};
+    use sonostune::domain::musicserver::Share;
+
+    fn album(id: &str, title: &str, res: Option<&str>) -> String {
+        let res = res.map(|r| format!("<res protocolInfo=\"x-rincon-playlist:*:*:*\">{r}</res>")).unwrap_or_default();
+        format!("<container id=\"{id}\" parentID=\"A:ALBUM\" restricted=\"true\" childCount=\"9\"><dc:title>{title}</dc:title><upnp:class>object.container.album.musicAlbum</upnp:class>{res}</container>")
+    }
+
+    fn song(n: usize) -> String {
+        format!("<item id=\"S://nas/m/{n}.mp3\" parentID=\"A:TRACKS\" restricted=\"true\"><res protocolInfo=\"x-file-cifs:*:audio/mpeg:*\">x-file-cifs://nas/m/{n}.mp3</res><dc:title>Song {n}</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class></item>")
+    }
+
+    fn lib(fake: &Fake) -> UpnpSpeakerLibrary {
+        UpnpSpeakerLibrary::new(fake.player())
+    }
+
+    #[test]
+    fn a_speaker_with_no_library_is_missing_whether_it_lists_nothing_or_has_no_such_object() {
+        let fake = Fake::start();
+        assert_eq!(lib(&fake).share().unwrap(), Share::Missing, "0 matches");
+        let body = fake.get("body:Browse");
+        assert!(body.contains("<ObjectID>A:TRACKS</ObjectID>") && body.contains("<RequestedCount>1</RequestedCount>"), "{body}");
+        fake.set("refuse:Browse", "1");
+        assert_eq!(lib(&fake).share().unwrap(), Share::Missing, "no such object");
+    }
+
+    #[test]
+    fn a_library_with_songs_is_ready_and_one_that_is_still_being_read_says_so() {
+        let fake = Fake::start();
+        fake.set("lib:A:TRACKS", &song(1));
+        assert_eq!(lib(&fake).share().unwrap(), Share::Ready);
+        fake.set("indexing", "1");
+        assert_eq!(lib(&fake).share().unwrap(), Share::Updating, "reading, with something there already");
+        fake.unset("lib:A:TRACKS");
+        assert_eq!(lib(&fake).share().unwrap(), Share::Updating, "reading, with nothing there yet");
+    }
+
+    #[test]
+    fn a_speaker_that_cannot_be_reached_is_an_error_not_a_missing_library() {
+        let l = UpnpSpeakerLibrary::new(Player::new("127.0.0.1:1", "RINCON_NONE", "Gone"));
+        assert!(l.share().is_err());
+    }
+
+    #[test]
+    fn a_container_the_speaker_describes_is_queued_with_its_own_address_and_description() {
+        let fake = Fake::start();
+        let own = "x-rincon-playlist:RINCON_OTHER01400#A:ALBUM/Abbey%20Road";
+        fake.set("meta:A:ALBUM/Abbey%20Road", &album("A:ALBUM/Abbey%20Road", "Abbey Road", Some(own)));
+        let w = lib(&fake).whole("A:ALBUM/Abbey%20Road").unwrap().unwrap();
+        assert_eq!((w.title.as_str(), w.media.uri.as_str()), ("Abbey Road", own));
+        assert!(w.media.meta.starts_with("<DIDL-Lite ") && w.media.meta.contains("<dc:title>Abbey Road</dc:title>") && w.media.meta.ends_with("</container></DIDL-Lite>"), "{}", w.media.meta);
+        let body = fake.get("body:Browse");
+        for want in ["<ObjectID>A:ALBUM/Abbey%20Road</ObjectID>", "<BrowseFlag>BrowseMetadata</BrowseFlag>", "<RequestedCount>1</RequestedCount>"] {
+            assert!(body.contains(want), "{want} missing in {body}");
+        }
+    }
+
+    #[test]
+    fn a_container_with_no_address_falls_back_to_the_queue_address_of_the_room_that_was_browsed() {
+        let fake = Fake::start();
+        fake.set("meta:A:ALBUM/Blue", &album("A:ALBUM/Blue", "Blue", None));
+        let w = lib(&fake).whole("A:ALBUM/Blue").unwrap().unwrap();
+        assert_eq!(w.media.uri, "x-rincon-playlist:RINCON_FAKE01400#A:ALBUM/Blue", "the unit of the room asked");
+        assert!(w.media.meta.contains("object.container.album.musicAlbum") && w.media.meta.contains("<dc:title>Blue</dc:title>"), "{}", w.media.meta);
+        // an address that is too long, or one with control characters, is not trusted either
+        fake.set("meta:A:ALBUM/Long", &album("A:ALBUM/Long", "Long", Some(&format!("x-rincon-playlist:RINCON_X#{}", "a".repeat(2100)))));
+        assert_eq!(lib(&fake).whole("A:ALBUM/Long").unwrap().unwrap().media.uri, "x-rincon-playlist:RINCON_FAKE01400#A:ALBUM/Long");
+        fake.set("meta:A:ALBUM/Ctl", &album("A:ALBUM/Ctl", "Ctl", Some("x-rincon-playlist:RINCON_X#a\u{7}b")));
+        assert_eq!(lib(&fake).whole("A:ALBUM/Ctl").unwrap().unwrap().media.uri, "x-rincon-playlist:RINCON_FAKE01400#A:ALBUM/Ctl");
+        // a description of more than 32 KiB is not handed back
+        let big = album("A:ALBUM/Big", &"t".repeat(33 * 1024), Some("x-rincon-playlist:RINCON_X#big"));
+        fake.set("meta:A:ALBUM/Big", &big);
+        assert_eq!(lib(&fake).whole("A:ALBUM/Big").unwrap().unwrap().media.uri, "x-rincon-playlist:RINCON_FAKE01400#A:ALBUM/Big");
+    }
+
+    #[test]
+    fn something_that_is_not_a_container_and_has_no_good_address_is_not_queued_whole() {
+        let fake = Fake::start();
+        fake.set("meta:A:TRACKS/x", "<item id=\"A:TRACKS/x\"><dc:title>No address</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class></item>");
+        assert!(lib(&fake).whole("A:TRACKS/x").unwrap().is_none());
+        fake.set("meta:A:TRACKS/y", "");
+        assert!(lib(&fake).whole("A:TRACKS/y").unwrap().is_none(), "an answer with nothing in it");
+    }
+
+    #[test]
+    fn a_song_by_its_id_is_the_speakers_own_answer_for_that_id_and_nothing_made_from_the_id() {
+        let fake = Fake::start();
+        fake.set("meta:S://nas/m/7.mp3", &song(7));
+        let t = lib(&fake).song("S://nas/m/7.mp3").unwrap().unwrap();
+        assert_eq!((t.id.as_str(), t.title.as_str(), t.uri.as_str()), ("S://nas/m/7.mp3", "Song 7", "x-file-cifs://nas/m/7.mp3"));
+        assert!(t.meta.starts_with("<DIDL-Lite ") && t.meta.contains("<dc:title>Song 7</dc:title>") && t.meta.ends_with("</item></DIDL-Lite>"), "{}", t.meta);
+        let body = fake.get("body:Browse");
+        for want in ["<ObjectID>S://nas/m/7.mp3</ObjectID>", "<BrowseFlag>BrowseMetadata</BrowseFlag>", "<RequestedCount>1</RequestedCount>"] {
+            assert!(body.contains(want), "{want} missing in {body}");
+        }
+        // the same song as a listing of the group hands out: what a path would play is what the id plays
+        fake.set("lib:A:TRACKS", &song(7));
+        let listed = music::children(&lib(&fake), "A:TRACKS").unwrap();
+        assert_eq!(listed.nodes[0], sonostune::domain::musicserver::Node::Track(t));
+    }
+
+    #[test]
+    fn an_id_the_speaker_answers_with_something_else_is_no_song() {
+        let fake = Fake::start();
+        // another song than the one asked for
+        fake.set("meta:S://nas/m/1.mp3", &song(2));
+        // a folder
+        fake.set("meta:S://nas/m/2.mp3", &album("S://nas/m/2.mp3", "Not a song", None));
+        // a song with no address
+        fake.set("meta:S://nas/m/3.mp3", "<item id=\"S://nas/m/3.mp3\"><dc:title>None</dc:title><upnp:class>object.item.audioItem.musicTrack</upnp:class></item>");
+        // video
+        fake.set("meta:S://nas/m/4.mp3", "<item id=\"S://nas/m/4.mp3\"><res protocolInfo=\"x-file-cifs:*:video/mp4:*\">x-file-cifs://nas/m/4.mp4</res><dc:title>Film</dc:title><upnp:class>object.item.videoItem</upnp:class></item>");
+        // nothing at all
+        fake.set("meta:S://nas/m/5.mp3", "");
+        for id in ["S://nas/m/1.mp3", "S://nas/m/2.mp3", "S://nas/m/3.mp3", "S://nas/m/4.mp3", "S://nas/m/5.mp3", "S://nas/m/6.mp3"] {
+            let e = lib(&fake).song(id).unwrap_err();
+            assert!(e.downcast_ref::<SaidNo>().is_some() && !e.to_string().contains(id), "{id}: {e}");
+        }
+    }
+
+    #[test]
+    fn something_that_is_not_a_song_id_is_refused_before_the_speaker_is_asked() {
+        let fake = Fake::start();
+        for id in ["R:0/0/1", "Q:0", "S:", "S:/a", "A:ALBUM/x", "0", "S://nas/a\u{7}b"] {
+            assert!(lib(&fake).song(id).unwrap_err().downcast_ref::<SaidNo>().is_some(), "{id:?}");
+        }
+        assert_eq!(fake.get("bodies:Browse"), "", "the speaker was not asked");
+    }
+
+    #[test]
+    fn an_object_the_speaker_does_not_have_is_a_no_the_person_can_read() {
+        let fake = Fake::start();
+        let e = lib(&fake).whole("A:ALBUM/Nope").unwrap_err();
+        assert!(e.downcast_ref::<SaidNo>().is_some(), "{e}");
+        assert!(e.to_string().contains("Sonos library on"), "{e}");
+    }
+
+    #[test]
+    fn a_big_group_is_read_page_by_page_over_soap_and_a_page_the_speaker_cuts_short_is_followed() {
+        let fake = Fake::start();
+        let items: Vec<String> = (0..230).map(|n| album(&format!("A:ALBUM/Album%20{n}"), &format!("Album {n}"), None)).collect();
+        fake.set("lib:A:ALBUM", &items.join("\n"));
+        fake.set("pagemax", "40");
+        let l = lib(&fake);
+        let c = music::children(&l, "A:ALBUM").unwrap();
+        assert_eq!((c.nodes.len(), c.total, c.truncated), (230, 230, false));
+        assert_eq!(c.nodes[229].title(), "Album 229");
+        let starts: Vec<String> = fake.get("bodies:Browse").lines().map(|l| inner(l, "StartingIndex").unwrap()).collect();
+        assert_eq!(starts, ["0", "40", "80", "120", "160", "200"]);
+        assert!(fake.get("bodies:Browse").lines().all(|l| l.contains("<BrowseFlag>BrowseDirectChildren</BrowseFlag>") && l.contains("<ObjectID>A:ALBUM</ObjectID>")));
+    }
+
+    #[test]
+    fn a_search_is_asked_for_as_the_id_with_the_words_escaped() {
+        let fake = Fake::start();
+        fake.set("lib:A:ALBUM:abbey%20road", &album("A:ALBUM/Abbey%20Road", "Abbey Road", None));
+        let l = lib(&fake);
+        let found = music::look_for(&l, None, Some("A:ALBUM"), "abbey  road").unwrap();
+        let music::View::Folder { children, .. } = found else { panic!() };
+        assert_eq!(children.nodes.len(), 1);
+        assert!(fake.get("bodies:Browse").contains("<ObjectID>A:ALBUM:abbey%20road</ObjectID>"));
+    }
 }

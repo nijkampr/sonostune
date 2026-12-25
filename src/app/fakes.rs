@@ -2782,6 +2782,8 @@ pub struct FakeMediaServer {
     gone: AtomicBool,
     /// It ignores where the page should start, like a broken server.
     ignores_start: AtomicBool,
+    /// It has nothing from this number on, whatever its total says.
+    ends_at: AtomicUsize,
     /// Folders it answers "no such folder" for.
     missing: Mutex<Vec<String>>,
     /// Every question: (folder, start, count).
@@ -2793,7 +2795,7 @@ pub struct FakeMediaServer {
 impl FakeMediaServer {
     pub fn new(name: &str) -> Self {
         let server = Server { name: name.into(), address: "192.0.2.50:8200".into(), id: format!("uuid:{name}"), control: "/ctl".into(), service: "urn:schemas-upnp-org:service:ContentDirectory:1".into() };
-        FakeMediaServer { server, page_limit: AtomicUsize::new(usize::MAX), ..Default::default() }
+        FakeMediaServer { server, page_limit: AtomicUsize::new(usize::MAX), ends_at: AtomicUsize::new(usize::MAX), ..Default::default() }
     }
     pub fn put(&self, folder: &str, nodes: Vec<Node>) {
         self.children.lock().unwrap().insert(folder.into(), nodes);
@@ -2809,6 +2811,10 @@ impl FakeMediaServer {
     }
     pub fn ignore_start(&self) {
         self.ignores_start.store(true, Ordering::SeqCst);
+    }
+    /// It stops listing at number `n` (counted from 0) but keeps saying how many there are in all.
+    pub fn end_at(&self, n: usize) {
+        self.ends_at.store(n, Ordering::SeqCst);
     }
     pub fn go_away(&self) {
         self.gone.store(true, Ordering::SeqCst);
@@ -2839,7 +2845,7 @@ impl MediaServer for FakeMediaServer {
         let all = self.children.lock().unwrap().get(id).cloned().unwrap_or_default();
         let n = count.min(self.page_limit.load(Ordering::SeqCst));
         let start = if self.ignores_start.load(Ordering::SeqCst) { 0 } else { start };
-        let nodes: Vec<Node> = all.iter().skip(start).take(n).cloned().collect();
+        let nodes: Vec<Node> = all.iter().take(self.ends_at.load(Ordering::SeqCst)).skip(start).take(n).cloned().collect();
         let total = if self.unknown_total.load(Ordering::SeqCst) { 0 } else { all.len() };
         let elsewhere = if start == 0 { self.elsewhere.lock().unwrap().get(id).copied().unwrap_or(0) } else { 0 };
         Ok(Listing { returned: nodes.len(), nodes, total, skipped: 0, elsewhere })

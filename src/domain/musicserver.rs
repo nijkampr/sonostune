@@ -28,6 +28,8 @@ pub enum FolderKind {
     Artist,
     Playlist,
     Genre,
+    /// A composer (only a speaker's own library has them).
+    Composer,
     #[default]
     Folder,
 }
@@ -40,6 +42,7 @@ impl FolderKind {
             FolderKind::Artist => msg!("kind-artist"),
             FolderKind::Playlist => msg!("kind-playlist"),
             FolderKind::Genre => msg!("kind-genre"),
+            FolderKind::Composer => msg!("kind-composer"),
             FolderKind::Folder => msg!("kind-folder"),
         }
     }
@@ -50,6 +53,7 @@ impl FolderKind {
             FolderKind::Artist => "artist",
             FolderKind::Playlist => "playlist",
             FolderKind::Genre => "genre",
+            FolderKind::Composer => "composer",
             FolderKind::Folder => "folder",
         }
     }
@@ -62,6 +66,9 @@ pub struct Folder {
     pub kind: FolderKind,
     /// How many things it holds, when the server says.
     pub count: Option<usize>,
+    /// Where its picture is, as the server wrote it (often only a path on the speaker). Not safe to fetch as it is:
+    /// `domain::now::art_url` and the art fetch decide what may be asked for.
+    pub art: Option<String>,
 }
 
 /// One song on a server.
@@ -80,6 +87,8 @@ pub struct Track {
     pub protocol: String,
     /// What the speaker is given with the address so it can show the names (a small XML document).
     pub meta: String,
+    /// Where its picture is, as the server wrote it (see `Folder::art`).
+    pub art: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -132,6 +141,26 @@ pub struct Listing {
     pub skipped: usize,
     /// How many songs were left out because the server gave their addresses on another machine than its own.
     pub elsewhere: usize,
+}
+
+/// A whole folder the server can hand to the speaker as one thing to queue (a speaker's own library does: the speaker
+/// opens an album or an artist itself, so there is no limit on songs and no walk through the folders).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Whole {
+    pub media: crate::domain::Media,
+    /// The folder's name, for what we say about it.
+    pub title: String,
+}
+
+/// How far a speaker's own music library is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Share {
+    /// Nothing in the way (also what a server that is not a speaker's library always is).
+    Ready,
+    /// The speaker is still reading the shared folder, so the lists can be short.
+    Updating,
+    /// No library is set up, or it holds no songs.
+    Missing,
 }
 
 impl Server {

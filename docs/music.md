@@ -131,7 +131,43 @@ A path is the folder names or numbers with a `/` between them. A name with a sla
 
 Video and pictures are left out, and we say how many. So are songs whose address is on another machine than the server: a server that writes its own name in song addresses is fine (we look the name up), but if it gives another machine's address we say so and what to check (its network or base address setting). A request to a server gives up after 10 seconds, finding servers after about 30 and collecting the songs of one folder after about 60; we say what to do then (pick a smaller folder, such as one album). If no server turns up, turn on media sharing in your NAS settings and check that this computer is on the same network. A server that asks for a password isn't supported.
 
-The window has a **music server** section (under More, with **Expert settings** on; 0.5.1 showed it without the switch, see [Expert settings](window.md#expert-settings)): **look for servers**, open one, browse with the **back** button, and **play** or **add** on every album and song.
+The window has a **music library** section (under More, with **Expert settings** on; 0.5.1 called it music server and showed it without the switch, see [Expert settings](window.md#expert-settings)): **look for music**, open one, browse with the **back** button, and **play** or **add** on every album and song.
+
+## The music library you set up in Sonos
+
+If you added a shared folder to the Sonos app (on a computer or a NAS, under Settings, System, Music Library), the speaker keeps its own index of it. `sonostune library` lists it first, as **Sonos library on** your room, above the media servers on the network. It is one more source in the same command and the same window page, not a separate place.
+
+```bash
+sonostune library                                   # the Sonos library comes first when the room has one
+sonostune library 1                                 # its groups: Artists, Album artists, Albums, Genres, Composers, Songs, Playlists
+sonostune library 1 Albums                          # the albums, in pages
+sonostune library 1 Albums --search "abbey road"    # only the albums with those words
+sonostune library 1 --id "A:ALBUM/Abbey%20Road" --play   # play a result by its id
+sonostune library 1 Albums/3 --add                  # the third album, at the end of the queue (the path is one argument)
+sonostune library 1 --id "S://nas/music/Beatles/Abbey%20Road/01.mp3" --play   # a song by the id the list shows
+```
+
+**Playing.** An album, an artist, a genre or a playlist goes into the queue as one item that the speaker opens itself, so there is no limit of 500 songs and nothing is walked song by song. A room in a group plays through the room that leads the group, the volume ceiling and Undo work as they do for any other music, and replacing a queue that holds songs asks first. A single song is handed to the speaker with the details the speaker gave us. A song id (it starts with `S://`, as the list shows it) can be opened, played and added with `--id`: we ask the speaker for that one song and play what it answers, with the same question and checks as a song picked by its path. An id the speaker does not know as a song is refused with a sentence that says to look at the list again.
+
+**Searching.** `--search` works from a group (Albums, Artists and so on), not at the top and not inside one album or artist. The words are matched by the speaker. A search result is opened and played by its id, which the list shows, because it has no path. A search cannot be searched again, and the words can be up to 100 characters.
+
+**Big libraries.** A list of the Sonos library is read in pages of 100, up to 2000 things and about 30 seconds. A music server on the network is read up to 2000 things, with no time limit. When a list is cut (too long, too slow for the Sonos library, or the speaker stops before its own count is reached), we say so, show how many there are and suggest `--search`. Playing the top, a whole group or a search result at once is refused with a sentence that says what to open first. `--id` only takes ids from this library (the top, the groups and things in them, and songs): an id from anywhere else, such as the speaker's queue or favourites, is refused before the speaker is asked.
+
+**Numbers can shift.** When a room has a Sonos library, it is number 1 in the list and the media servers on the network move down by one. A script should use the server's name, not its number.
+
+**Names in other languages.** The groups in a path have the name of your language (`Songs` is `Nummers` in Dutch), so a path with a group name in it only works in the language it was written in. Numbers (`1/6`) and `--id` work in every language.
+
+**Groups.** A whole album is queued with the address of the room you browsed, and the room that leads the group plays it. This was not tried on a real group.
+
+**No library, or one still being read.** With no library set up the Sonos library is not listed, and `sonostune library` says in one sentence that none is set up (and where to set one up). While the speaker is reading the shared folder it is listed with a note that the list can be short. We can only say so when the speaker tells us.
+
+**Album art** comes from the speaker through the same safe path as the cover of what plays: only the speaker's own address, a size limit and a time limit. The window shows a small cover, or a plain square when there is none. The command line shows no pictures.
+
+**Names from the speaker are data.** Odd characters, empty names, very long names and XML inside a name are cleaned or cut before they are shown. An empty name shows as "no name".
+
+**The demo** has a small made-up library: twelve songs, four albums, three artists, three genres and one playlist. Browsing and searching work in `sonostune --demo library` (the demo window has no music section); playing says the demo makes no sound.
+
+**Not tried on a real speaker yet.** This is built against fake answers in the shape the Sonos documentation and the open SoCo project describe. Playing a single song, the exact address the speaker takes for a whole album, search and the "still reading" note have not been tried on a real speaker.
 
 ## What's playing
 
