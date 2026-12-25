@@ -2226,6 +2226,113 @@ fn importing_the_four() {
 }
 
 #[test]
+fn a_profile_that_came_in_through_a_link_or_a_scan_named_like_one_of_the_four_asks_the_same_question() {
+    in_a_copy_of_the_program("a_profile_that_came_in_through_a_link_or_a_scan_named_like_one_of_the_four_asks_the_same_question", shared_the_four);
+}
+
+fn shared_the_four() {
+    let (_ctx, mut app) = sound_app(&[]);
+    let store = super::store();
+    let mut problems = Vec::new();
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let _ = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let (keep, change) = (msg!("window-profile-keep-it"), msg!("window-builtin-change-it"));
+    let sound: Sound = vec![(Setting::Sub, Value::Level(5))];
+    let text = crate::domain::share::encode("Music", &sound);
+    session_of(&mut app).pretend_shared(&text);
+    let frame = drawn(&window, &mut app, dp, 3);
+    if !session_of(&mut app).builtin_asked() || named(&frame, &keep).is_none() || named(&frame, &change).is_none() {
+        problems.push("no question came up".to_string());
+    }
+    // Keep: nothing is written and the shared text is in the Import box, not lost
+    let _ = finger(&window, &mut app, dp, &frame, &keep);
+    let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    if session_of(&mut app).import_boxes() != (text.as_str(), "") || !store.changed_built_ins().is_empty() {
+        problems.push(format!("Keep lost the text or wrote ({:?})", session_of(&mut app).import_boxes()));
+    }
+    // Back is a Keep too
+    session_of(&mut app).pretend_import("", "");
+    session_of(&mut app).pretend_shared(&text);
+    let _ = drawn(&window, &mut app, dp, 3);
+    let _ = super::back::press();
+    let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    if session_of(&mut app).import_boxes() != (text.as_str(), "") || !store.changed_built_ins().is_empty() {
+        problems.push(format!("Back lost the text or wrote ({:?})", session_of(&mut app).import_boxes()));
+    }
+    session_of(&mut app).pretend_import("", "");
+    // yes: it becomes your own music
+    session_of(&mut app).pretend_shared(&text);
+    let frame = drawn(&window, &mut app, dp, 3);
+    let _ = finger(&window, &mut app, dp, &frame, &change);
+    let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    for _ in 0..200 {
+        if !store.changed_built_ins().is_empty() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(25));
+        let _ = drawn(&window, &mut app, dp, 1);
+    }
+    if store.changed_built_ins() != ["music"] {
+        problems.push(format!("yes did not save it as your own music ({:?})", store.changed_built_ins()));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn a_profile_shared_to_the_window_goes_through_the_built_in_question_and_keeps_typed_text_and_a_second_share() {
+    in_a_copy_of_the_program("a_profile_shared_to_the_window_goes_through_the_built_in_question_and_keeps_typed_text_and_a_second_share", shared_through_the_window);
+}
+
+fn shared_through_the_window() {
+    let (_ctx, mut app) = sound_app(&[]);
+    let store = super::store();
+    let mut problems = Vec::new();
+    let dp = (400.0, 3600.0);
+    let window = narrow::Window::new();
+    let _ = phone_frame(&window, &mut app, dp, 1.0, portrait());
+    let (keep, save_it) = (msg!("window-profile-keep-it"), msg!("incoming-profile-save"));
+    let sound: Sound = vec![(Setting::Sub, Value::Level(5))];
+    let music = crate::domain::share::encode("Music", &sound);
+    let film = crate::domain::share::encode("Film", &sound);
+    // the typed text is there when the shared profile comes in and is said yes to
+    session_of(&mut app).type_in_import_box("typed by hand");
+    crate::app::incoming::receive("text", &crate::app::share::link(&music), "", "");
+    let frame = drawn(&window, &mut app, dp, 3);
+    let at = named_or_case(&frame, &save_it).and_then(|n| n.bounds()).map(|b| egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32)).expect("the question for the shared profile is drawn");
+    let _ = finger_at(&window, &mut app, dp, at);
+    let frame = until_drawn(&window, &mut app, dp, |_, s| s.builtin_asked());
+    if !session_of(&mut app).builtin_asked() || session_of(&mut app).shared_waiting() != music {
+        problems.push("the shared profile did not come to the question".to_string());
+    }
+    // a second share while the question is open waits where it is: the question keeps the first
+    crate::app::incoming::receive("text", &crate::app::share::link(&film), "", "");
+    let second = drawn(&window, &mut app, dp, 3);
+    if named_or_case(&second, &save_it).is_some() {
+        problems.push("the second share was asked about while the first question was open".to_string());
+    }
+    if crate::app::incoming::pending().is_none() || session_of(&mut app).shared_waiting() != music {
+        problems.push("a second share took the place of the first".to_string());
+    }
+    // Keep: nothing is written, the typed text stays, and the person is told the shared one was not kept
+    let _ = finger(&window, &mut app, dp, &frame, &keep);
+    let _ = until_drawn(&window, &mut app, dp, |_, s| !s.builtin_asked());
+    if session_of(&mut app).import_boxes().0 != "typed by hand" || !store.changed_built_ins().is_empty() {
+        problems.push(format!("Keep lost the typed text or wrote ({:?})", session_of(&mut app).import_boxes()));
+    }
+    match session_of(&mut app).status_for_test() {
+        Some((said, true)) if said == msg!("window-import-shared-not-kept") => {}
+        other => problems.push(format!("the person was not told ({other:?})")),
+    }
+    // the second share is still there to be answered
+    if crate::app::incoming::pending().is_none() {
+        problems.push("the second share was lost".to_string());
+    }
+    crate::app::incoming::drop_pending();
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn the_rows_for_the_four_and_their_question_fit_the_smallest_phone_at_the_largest_text_in_every_language() {
     in_a_copy_of_the_program("the_rows_for_the_four_and_their_question_fit_the_smallest_phone_at_the_largest_text_in_every_language", four_fit);
 }
@@ -5726,7 +5833,10 @@ mod desk {
             assert_eq!(profile, "late");
             assert!(left > Duration::from_secs(59 * 60) && left <= Duration::from_secs(60 * 60), "the length that was picked, an hour, and not the 2 hours it began with: {left:?}");
             let running = msg!("window-hold-running", profile = "late", left = crate::domain::sleep::left(left));
-            assert!(frame.text.contains(&running[..running.find(" is on").unwrap()]) , "{}", frame.text);
+            // (the line is under the four profiles, below the edge of a window this high: a higher one shows it. The status line says something
+            // like it too, but that comes from another thread, a moment later)
+            let higher = draw(&window, &mut app, (points.0, points.1 + 400.0), vec![]);
+            assert!(higher.text.contains(&running) && has(&higher, &msg!("window-hold-end")), "{}", higher.text);
         });
     }
 

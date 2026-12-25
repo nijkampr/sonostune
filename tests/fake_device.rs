@@ -4194,6 +4194,22 @@ fn kept_folder(tag: &str, fake: &Fake) -> String {
 }
 
 #[test]
+fn a_shortcut_or_a_tag_for_a_damaged_own_sound_says_the_button_and_no_command_or_path() {
+    let fake = Fake::start();
+    let dir = kept_folder("damaged", &fake);
+    let own = std::path::Path::new(&dir).join("own-profiles");
+    std::fs::create_dir_all(&own).unwrap();
+    std::fs::write(own.join("late.kv"), "this is not a sound\n").unwrap();
+    bridge::expect(&fake.addr, FAKE_UNIT);
+    for line in [bridge::profile(&dir, "late"), bridge::tag(&dir, &sonostune::app::tag::link("Fake Room", "late"))] {
+        let v = json_of(&line);
+        let said = v["error"]["message"].as_str().unwrap_or_default();
+        assert!(said.contains("late") && !said.contains("sonostune") && !said.contains("own-profiles"), "{line}");
+    }
+    assert!(!fake.speaker().read().unwrap().night, "nothing was changed");
+}
+
+#[test]
 fn the_favourite_room_says_what_plays_and_its_switches_in_the_json_of_the_command_line() {
     let fake = Fake::start();
     spotify_playing(&fake);

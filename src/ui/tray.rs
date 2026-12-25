@@ -228,10 +228,7 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
                 worker.click(&action, now);
             }
         }
-        // the clock is read again for each press: one may have waited for a speaker that doesn't answer
-        for press in meant(&mut presses, Instant::now) {
-            worker.key(press, now);
-        }
+        give_presses(&mut presses, Instant::now, |press| worker.key(press, now));
         show(&mut last, &tell, worker.refresh(now));
         if let Some(d) = worker.display().filter(|d| shown_last.as_ref() != Some(d)) {
             tell(Ev::Display(d.clone()));
@@ -258,10 +255,15 @@ fn still_meant(pressed: Instant, now: Instant) -> bool {
     now.saturating_duration_since(pressed) <= KEY_LASTS
 }
 
-/// Take the waiting presses, and keep those that are still meant, in the order they came. `clock` is read once per press, after the
-/// ones before it were handed on. A press that is dropped is dropped without a word: it is older than `KEY_LASTS`.
-fn meant(presses: &mut Vec<(Press, Instant)>, mut clock: impl FnMut() -> Instant) -> Vec<Press> {
-    presses.drain(..).filter(|(_, at)| still_meant(*at, clock())).map(|(p, _)| p).collect()
+/// Hand on the waiting presses in the order they came, each one only if it is still meant. `clock` is read for each press just before
+/// it is handed on, so a press that waited for the one before it (a speaker that doesn't answer) is dropped when it is too old by then.
+/// A press that is dropped is dropped without a word: it is older than `KEY_LASTS`.
+fn give_presses(presses: &mut Vec<(Press, Instant)>, mut clock: impl FnMut() -> Instant, mut give: impl FnMut(Press)) {
+    for (press, at) in presses.drain(..) {
+        if still_meant(at, clock()) {
+            give(press);
+        }
+    }
 }
 
 /// How often the settings folder is looked at for the media keys switch. A change from the window or the command line is picked up
@@ -739,6 +741,7 @@ mod tests {
     use super::*;
     use crate::app::fakes::MemStore;
     use tray_icon::menu::MenuId;
+    use crate::app::ports::QueueSpeaker;
 
     #[test]
     fn a_media_key_that_waited_too_long_for_a_speaker_does_nothing() {
@@ -762,7 +765,9 @@ mod tests {
             (Press::Previous, now - KEY_LASTS - Duration::from_millis(1)),
             (Press::Stop, now),
         ];
-        assert_eq!(meant(&mut waiting, || now), [Press::Play, Press::Pause, Press::Stop]);
+        let mut given = Vec::new();
+        give_presses(&mut waiting, || now, |p| given.push(p));
+        assert_eq!(given, [Press::Play, Press::Pause, Press::Stop]);
         assert!(waiting.is_empty(), "every press is taken, dropped or not");
         assert_eq!(KEY_LASTS, Duration::from_secs(3));
     }
@@ -771,9 +776,58 @@ mod tests {
     fn the_clock_is_read_again_for_each_press_so_a_slow_one_costs_the_ones_behind_it() {
         let t0 = Instant::now();
         let mut waiting = vec![(Press::Play, t0), (Press::Next, t0 + Duration::from_secs(1))];
-        // the first is fine, and by the time the second is looked at 3.5 seconds are gone
-        let mut reads = vec![t0 + Duration::from_secs(1), t0 + Duration::from_millis(4500)].into_iter();
-        assert_eq!(meant(&mut waiting, || reads.next().unwrap()), [Press::Play]);
+        // the first is fine, and handing it on takes 4 seconds: by the time the second is looked at it is too old
+        let now = std::cell::Cell::new(t0 + Duration::from_secs(1));
+        let mut given = Vec::new();
+        give_presses(&mut waiting, || now.get(), |p| {
+            given.push(p);
+            now.set(now.get() + Duration::from_secs(4));
+        });
+        assert_eq!(given, [Press::Play]);
+    }
+
+    /// The loop itself, not only its helper: a press that waited too long is dropped on its way to the speaker, and the one behind it
+    /// still goes (it is the sign that the round was done). Runs on the made-up room; nothing leaves this computer.
+    #[test]
+    fn the_worker_loop_drops_a_media_key_that_waited_too_long() {
+        // the made-up speaker is one for the whole process, so this runs in a copy of the test program: no other test touches it there
+        const CHILD: &str = "SONOSTUNE_TRAY_TEST_CHILD";
+        if std::env::var_os(CHILD).is_none() {
+            let name = format!("{}::the_worker_loop_drops_a_media_key_that_waited_too_long", module_path!().split_once("::").unwrap().1);
+            let out = std::process::Command::new(std::env::current_exe().unwrap()).args([name.as_str(), "--exact", "--nocapture"]).env(CHILD, "1").env("SONOSTUNE_NO_NETWORK", "1").output().unwrap();
+            let said = String::from_utf8_lossy(&out.stdout).into_owned() + &String::from_utf8_lossy(&out.stderr);
+            assert!(out.status.success() && said.contains("1 passed"), "{said}");
+            return;
+        }
+        let sp = demo::shared_speaker();
+        sp.play().unwrap();
+        let before = sp.current_track().unwrap();
+        let (tx, inbox) = channel::<Msg>();
+        let (poke, _poked) = channel::<Msg>();
+        let stop = Arc::new(AtomicBool::new(false));
+        let tell: Tell = Arc::new(|_| {});
+        let store: Arc<dyn Store> = Arc::new(MemStore::default());
+        let handle = { let stop = stop.clone(); std::thread::spawn(move || work(true, store, tell, inbox, poke, stop)) };
+        // the room is found first; the keys wait in the inbox until the loop looks
+        std::thread::sleep(Duration::from_millis(300));
+        let old = Instant::now().checked_sub(KEY_LASTS + Duration::from_secs(5)).unwrap();
+        tx.send(Msg::Key(Press::Pause, old)).unwrap();
+        // a slow machine may take longer than a press lasts, so the fresh press is given again until it lands
+        let until = Instant::now() + Duration::from_secs(20);
+        let mut moved = false;
+        while !moved && Instant::now() < until {
+            tx.send(Msg::Key(Press::Next, Instant::now())).unwrap();
+            let look = Instant::now() + Duration::from_secs(1);
+            while !moved && Instant::now() < look {
+                std::thread::sleep(Duration::from_millis(20));
+                moved = sp.current_track().unwrap() != before;
+            }
+        }
+        stop.store(true, Ordering::SeqCst);
+        let _ = tx.send(Msg::Stop);
+        handle.join().unwrap();
+        assert!(moved, "the fresh press went through");
+        assert_eq!(sp.now_playing().unwrap().state, crate::domain::now::Play::Playing, "the old pause was dropped");
     }
 
     /// Keys whose place does nothing at all.
