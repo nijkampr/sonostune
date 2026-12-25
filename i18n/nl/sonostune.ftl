@@ -390,6 +390,8 @@ window-builtin-save-title = { $name } veranderen?
 window-builtin-save-question = { $name } veranderen in het geluid dat je nu hebt? Wat { $name } nu geeft, wordt vervangen. Het origineel kun je later terugzetten.
 # { $name } is one of the four built-in profiles. Asked before a shared sound replaces the one it has now.
 window-builtin-import-question = { $name } veranderen in het geluid dat je kreeg? Wat { $name } nu geeft, wordt vervangen. Het origineel kun je later terugzetten.
+# Shown when a profile was shared (a link or a scan) while the Import box held text the person typed. The typed text stays.
+window-import-shared-not-kept = In het vak Importeren staat al tekst die je zelf typte, dus het profiel dat je kreeg is niet bewaard. Maak dat vak leeg en open de link of scan de code opnieuw.
 # The answer that goes ahead with the change.
 window-builtin-change-it = Veranderen
 # { $name } is one of the four built-in profiles.
@@ -1094,6 +1096,7 @@ auto-no-rule-fits = Geen enkele regel past nog.
 auto-off-now = De automatische profielen staan uit.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = Kan niet wisselen naar '{ $profile }': { $why } Verwijder die regel of bewaar een profiel met die naam.
+auto-cant-hold = Kan niet wisselen naar '{ $profile }': { $why }
 auto-switch-failed = Kon niet wisselen naar '{ $profile }': de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 auto-set-failed = Kon het statuslampje of het aanraakslot niet veranderen: de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
@@ -1215,12 +1218,12 @@ control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profile
 control-saved = het huidige geluid is bewaard als '{ $name }'
 # { $name } is one of the four built-in profiles (film, music, late, party). { $command } is the command that puts the original back. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
 control-saved-built-in = { $was ->
-    [replaced] '{ $name }' heeft nu jouw eigen geluid en dat heeft je eerdere geluid vervangen.
+    [replaced] '{ $name }' heeft nu jouw eigen geluid. Je eerdere geluid is vervangen.
    *[first] '{ $name }' heeft nu jouw eigen geluid.
 } Wil je het origineel terug, voer dan { $command } uit.
 # { $name } is one of the four built-in profiles. { $button } is the name of a button in the window. { $was } is a fixed key: replaced when the profile already had your own sound, first when it did not. Keep the keys.
 control-saved-built-in-window = { $was ->
-    [replaced] '{ $name }' heeft nu jouw eigen geluid en dat heeft je eerdere geluid vervangen.
+    [replaced] '{ $name }' heeft nu jouw eigen geluid. Je eerdere geluid is vervangen.
    *[first] '{ $name }' heeft nu jouw eigen geluid.
 } Wil je het origineel terug, druk dan op { $button } op de pagina Geluid.
 # { $name } is one of the four built-in profiles. Said when your own version was removed. The speaker was not touched.
@@ -1554,6 +1557,14 @@ move-timed-out = De verplaatsing lukte niet op tijd, dus sonostune heeft de kame
 move-quiet = { $room } is stil en speelt nu alleen.
 move-quiet-maybe = { $room } hoort stil te zijn en speelt nu alleen. Speelt hij nog, druk daar dan op pauze.
 move-done-with = { $rooms } speelt nog samen met { $other }.
+# { $room } is a room name. Said when the person stopped the move before anything was changed.
+move-stopped-nothing = Je stopte de verplaatsing voordat er iets veranderde. De muziek speelt nog in { $room }.
+# { $room } and { $other } are room names. Said when the person stopped the move and both rooms were put back.
+move-stopped-back = Je stopte de verplaatsing. De muziek speelt nog in { $room } en { $other } staat weer zoals hij stond.
+# Used as the reason in a sentence like "Couldn't move the music to Kitchen (you stopped it)".
+move-stop-why = je hebt het gestopt
+# Said after a move that finished although the person pressed stop: the music was already on its way.
+move-stop-too-late = Je stopte het toen de muziek al onderweg was, dus de verplaatsing is afgemaakt.
 
 # Putting a group back after a measurement (src/app/regroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 regroup-cant-say = Kon niet nagaan hoe { $room } is gegroepeerd, dus we kunnen de groep daarna niet terugzetten. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
@@ -4224,6 +4235,16 @@ cli-announce-stopping = Stoppen en alles terugzetten. Een moment.
 # { $command } is a command to type. Keep it exactly as it is.
 cli-announce-quitting = Meteen stoppen. Staat de speaker niet zoals hij was, voer dan uit: { $command }
 
+cli-move-stopping = Stoppen. Is de muziek al onderweg, dan wordt de verplaatsing eerst afgemaakt. Een moment.
+
+# Ctrl-C is a key combination: keep it.
+cli-move-waiting = De kamers worden nog teruggezet. Druk nog een keer op Ctrl-C om te stoppen zonder terugzetten.
+
+cli-move-quitting = Meteen stoppen. De verplaatsing kan half af zijn, dus controleer beide kamers in de Sonos-app.
+
+# { $why } is the reason from the computer.
+cli-move-no-ctrlc = Kon Ctrl-C niet instellen, dus de verplaatsing kon niet beloven de kamers terug te zetten en is niet gestart ({ $why }). Probeer het opnieuw, of gebruik het venster.
+
 cli-announce-stopped = Eerder gestopt. Alles is teruggezet.
 
 # { $command } is a command to install a voice and { $play } a command to play a recording. Keep both exactly as they are.
@@ -6235,16 +6256,16 @@ tray-reopen-failed = Sonostune openen via het Dock of Finder opent het venster n
 tray-keys = Mediatoetsen
 
 # The small remote's menu, under the media keys line when the system would not give them to us. { $why } is the system's reason.
-media-keys-refused = De mediatoetsen kunnen niet worden gebruikt. Het icoon werkt zoals eerder, zonder de toetsen. Zet de mediatoetsen uit en weer aan om het opnieuw te proberen. Het systeem zegt: { $why }
+media-keys-refused = De mediatoetsen kunnen niet worden gebruikt. Het icoon werkt verder gewoon, alleen zonder de toetsen. Zet de mediatoetsen uit en weer aan om het opnieuw te proberen. Het systeem zegt: { $why }
 
 # The reason shown when the system gave no reason of its own.
 media-keys-no-reason = Je systeem zei niet waarom.
 
 # The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
-media-keys-gone = De plek voor de mediatoetsen is dicht gegaan, of een ander programma heeft de naam. Linux is nog niet uitgeprobeerd.
+media-keys-gone = Je computer heeft de plek voor de mediatoetsen gesloten, of een ander programma heeft die overgenomen. De maker heeft dit nog niet op Linux getest.
 
 # The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
-media-keys-no-bus = Er is hier geen sessiebus, en Linux heeft die nodig voor de mediatoetsen. Een gewone SSH-login heeft er geen. Linux is nog niet uitgeprobeerd.
+media-keys-no-bus = De mediatoetsen werken alleen als je bent ingelogd op het bureaublad van deze computer zelf. Inloggen vanaf een andere computer werkt niet. Log in op het bureaublad en probeer het opnieuw. De maker heeft dit nog niet op Linux getest.
 
 # What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
 media-keys-room = Speelt in { $room }
@@ -6272,6 +6293,15 @@ media-keys-status-off = De mediatoetsen staan uit. Om ze aan te zetten, typ je: 
 
 # Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
 media-keys-icon-off = De kleine afstandsbediening draait niet, dus de toetsen doen nog niets. Om hem te starten, typ je: { $command }
+
+# Said in the window after the media keys switch is turned on. { $switch } is the name of that switch.
+media-keys-on-done-window = De mediatoetsen staan aan. Zolang de kleine afstandsbediening draait, bedienen de toetsen voor afspelen, pauzeren, volgende en vorige op je toetsenbord je Sonos-kamer. sonostune houdt dan de plek vast waar je computer laat zien wat er speelt, dus deze toetsen komen misschien niet meer aan bij de muziekspeler die je eerder gebruikte (Spotify of Muziek, bijvoorbeeld) totdat je dit uitzet. Om het uit te zetten, gebruik je de schakelaar '{ $switch }'.
+
+# Said in the window after the media keys switch is turned off. { $switch } is the name of that switch.
+media-keys-off-done-window = De mediatoetsen staan uit. Een kleine afstandsbediening die draait geeft de plek zo meteen terug, zodat een andere speler de toetsen weer kan gebruiken. Om ze weer aan te zetten, gebruik je de schakelaar '{ $switch }'.
+
+# Said in the window after the media keys are switched on when the small remote does not run. { $button } is the name of the button that starts it.
+media-keys-icon-off-window = De kleine afstandsbediening draait niet, dus de toetsen doen nog niets. Om hem te starten, druk je op { $button }.
 
 # Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
 window-more-keys = Gebruik de mediatoetsen met de kleine afstandsbediening
@@ -6556,6 +6586,12 @@ scene-sound-exists = Er is al een profiel met de naam '{ $name }', en { $sound }
 # { $why } is the reason from the speaker.
 scene-cant-read-favourites = Kon de favorieten niet lezen ({ $why }). Controleer of de kamer aanstaat en op hetzelfde wifi zit en probeer het opnieuw.
 
+# A scene's favourite was removed from the speaker's list. { $title } is its title. { $name } is the scene's name.
+scene-favourite-gone = De favoriet '{ $title }' staat niet meer in je Sonos-favorieten, dus de scene '{ $name }' kan die niet starten. Er is niets veranderd. Voeg hem weer toe in de Sonos-app, of bewaar de scene opnieuw met andere muziek.
+
+# Two favourites have the title a scene keeps. { $title } is that title. { $name } is the scene's name.
+scene-favourite-twice = Meer dan een van je Sonos-favorieten heet '{ $title }', dus de scene '{ $name }' weet niet welke moet starten. Er is niets veranderd. Geef er een een andere naam in de Sonos-app en probeer het opnieuw.
+
 # { $description } is what the scene holds, as one or two sentences. { $command } is a command to type: keep it exactly as it is.
 scene-saved = Opgeslagen. { $description } Om hem uit te voeren, typ je { $command }.
 
@@ -6819,6 +6855,9 @@ scene-holds = { $count ->
 
 # Window: a scene that was picked is not in the list any more. { $name } is its name.
 window-scene-gone = De scene '{ $name }' bestaat niet meer. Kijk nog eens in de lijst met scenes.
+
+# Window: the favourite picked for a scene was removed from the speaker's list before Save.
+window-scene-save-favourite-gone = De muziek die je koos staat niet meer in je Sonos-favorieten. De scene is niet bewaard. Kies iets anders en bewaar opnieuw.
 
 # Window: saving this room's sound for a scene can't use the name of the scene. { $name } is the scene's name.
 window-scene-sound-name = Het geluid van deze kamer kan niet onder de naam '{ $name }' worden bewaard, want die naam kan niet voor een profiel worden gebruikt. Kies een andere naam voor de scene, of kies een profiel dat je hebt.

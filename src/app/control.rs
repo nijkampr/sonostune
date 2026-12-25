@@ -168,6 +168,10 @@ pub fn window_text(e: &(dyn std::error::Error + 'static)) -> String {
     if let Some(s) = e.downcast_ref::<super::scene::Stopped>() {
         return s.window_text();
     }
+    // a rule that can't switch: the reason is said the window's way too
+    if let Some(c) = e.downcast_ref::<super::auto::CantSwitch>() {
+        return c.said_with(&window_text(&*c.why));
+    }
     e.to_string()
 }
 

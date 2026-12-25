@@ -525,7 +525,7 @@ mod tests {
             let (sp, store) = rig();
             store.save_auto(&AutoFile { on: true, rules: rules(&[LINE]), unread: vec![] }).unwrap();
             let (wall, clock, stop) = (FixedWall::at(SEVEN), FakeClock::default(), AtomicBool::new(false));
-            let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, switched: None, lease: None };
+            let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, window: false, switched: None, lease: None };
             let res = run(&env, &mut FakeWake::default(), &mut |m| {
                 if m.text().starts_with("Started Morning radio") {
                     assert_eq!(sp.now_playing().unwrap().state, Play::Playing);
@@ -807,7 +807,7 @@ mod tests {
         let (sp, store) = rig();
         store.save_auto(&AutoFile { on: true, rules: rules(&[LINE]), unread: vec![] }).unwrap();
         let (wall, clock, stop) = (FixedWall::at(SEVEN), FakeClock::default(), AtomicBool::new(false));
-        let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, switched: None, lease: None };
+        let env = Env { sp: &sp, store: &store, wall: &wall, clock: &clock, stop: &stop, tick: Duration::from_millis(1), gated: false, window: false, switched: None, lease: None };
         let res = run(&env, &mut FakeWake::default(), &mut |m| {
             if m.text().starts_with("Started Morning radio") {
                 sp.cut_buttons(true);

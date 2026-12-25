@@ -391,6 +391,8 @@ window-builtin-save-title = xx: Change { $name }?
 window-builtin-save-question = xx: Change { $name } to the sound you have now? What { $name } gives now is replaced. You can put the original back later.
 # { $name } is one of the four built-in profiles. Asked before a shared sound replaces the one it has now.
 window-builtin-import-question = xx: Change { $name } to the sound you were sent? What { $name } gives now is replaced. You can put the original back later.
+# Shown when a profile was shared (a link or a scan) while the Import box held text the person typed. The typed text stays.
+window-import-shared-not-kept = xx: The Import box already has text you typed, so the profile you were sent was not kept. Clear that box, then open the link or scan the code again.
 # The answer that goes ahead with the change.
 window-builtin-change-it = xx: Change it
 # { $name } is one of the four built-in profiles.
@@ -1094,6 +1096,7 @@ auto-no-rule-fits = xx: No rule fits any more.
 auto-off-now = xx: Automatic profiles are off.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = xx: Can't switch to '{ $profile }': { $why } Remove that rule, or save a profile with that name.
+auto-cant-hold = xx: Can't switch to '{ $profile }': { $why }
 auto-switch-failed = xx: Couldn't switch to '{ $profile }': the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 auto-set-failed = xx: Couldn't change the status light or the buttons: the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
@@ -1554,6 +1557,14 @@ move-timed-out = xx: The move didn't go through in time, so sonostune put the ro
 move-quiet = xx: { $room } is quiet and plays on its own now.
 move-quiet-maybe = xx: { $room } should be quiet and plays on its own now. If it still plays, press pause there.
 move-done-with = xx: { $rooms } still plays together with { $other }.
+# { $room } is a room name. Said when the person stopped the move before anything was changed.
+move-stopped-nothing = xx: You stopped the move before anything changed. The music is still in { $room }.
+# { $room } and { $other } are room names. Said when the person stopped the move and both rooms were put back.
+move-stopped-back = xx: You stopped the move. The music is still in { $room }, and { $other } is as it was.
+# Used as the reason in a sentence like "Couldn't move the music to Kitchen (you stopped it)".
+move-stop-why = xx: you stopped it
+# Said after a move that finished although the person pressed stop: the music was already on its way.
+move-stop-too-late = xx: You stopped it when the music was already on its way, so the move was finished.
 
 # Putting a group back after a measurement (src/app/regroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 regroup-cant-say = xx: Couldn't work out how { $room } is grouped, so we can't put the group back afterwards. Check that it is on and on the same Wi-Fi, then try again.
@@ -4219,6 +4230,16 @@ cli-announce-stopping = xx: Stopping, and putting everything back. One moment.
 # { $command } is a command to type. Keep it exactly as it is.
 cli-announce-quitting = xx: Quitting at once. If the speaker is not as it was, run: { $command }
 
+cli-move-stopping = xx: Stopping. If the music is already on its way, the move is finished first. One moment.
+
+# Ctrl-C is a key combination: keep it.
+cli-move-waiting = xx: Still putting the rooms back. Press Ctrl-C once more to quit without that.
+
+cli-move-quitting = xx: Quitting at once. The move may be half done, so check both rooms in the Sonos app.
+
+# { $why } is the reason from the computer.
+cli-move-no-ctrlc = xx: Couldn't set up Ctrl-C, so the move couldn't promise to put the rooms back, and didn't start ({ $why }). Try again, or use the window.
+
 cli-announce-stopped = xx: Stopped early. Everything was put back.
 
 # { $command } is a command to install a voice and { $play } a command to play a recording. Keep both exactly as they are.
@@ -6162,10 +6183,10 @@ media-keys-refused = xx: The media keys can't be used. The icon works as before,
 media-keys-no-reason = xx: Your system did not say why.
 
 # The reason shown when the place for the media keys closed after it was taken, or another program took its name (Linux).
-media-keys-gone = xx: The place for the media keys closed, or another program has the name. Linux is not tried yet.
+media-keys-gone = xx: Your computer closed the place for the media keys, or another program took it. The maker has not tested this on Linux yet.
 
 # The reason shown when there is no session bus, which Linux needs for the media keys (a plain SSH login has none).
-media-keys-no-bus = xx: There is no session bus here, and Linux needs one for the media keys. A plain SSH login has none. Linux is not tried yet.
+media-keys-no-bus = xx: The media keys only work when you are logged in on the desktop of this computer itself. A login from another computer does not work. Log in on the desktop and try again. The maker has not tested this on Linux yet.
 
 # What the system's "now playing" place shows on the line under the title, when the track has no album. { $room } is the name of the room that plays.
 media-keys-room = xx: Playing in { $room }
@@ -6193,6 +6214,15 @@ media-keys-status-off = xx: The media keys are off. To switch them on, type: { $
 
 # Added to the status when the media keys are on but the small remote does not run. { $command } is a command to type: keep it exactly as it is.
 media-keys-icon-off = xx: The small remote does not run, so the keys do nothing yet. To start it, type: { $command }
+
+# Said in the window after the media keys switch is turned on. { $switch } is the name of that switch.
+media-keys-on-done-window = xx: The media keys are on. While the small remote runs, the play, pause, next and previous keys on your keyboard control your Sonos room. sonostune then holds the place where your computer shows what plays, so these keys may stop reaching the music player you used before (Spotify or Music, for example) until you switch this off. To switch it off, use the switch '{ $switch }'.
+
+# Said in the window after the media keys switch is turned off. { $switch } is the name of that switch.
+media-keys-off-done-window = xx: The media keys are off. A small remote that runs gives the place back in a moment, so another player can use the keys again. To switch them on again, use the switch '{ $switch }'.
+
+# Said in the window after the media keys are switched on when the small remote does not run. { $button } is the name of the button that starts it.
+media-keys-icon-off-window = xx: The small remote does not run, so the keys do nothing yet. To start it, press { $button }.
 
 # Window, More tab: the switch for the keyboard's media keys, under the small remote's button.
 window-more-keys = xx: Use the media keys with the small remote
@@ -6477,6 +6507,12 @@ scene-sound-exists = xx: There is already a profile called '{ $name }', and { $s
 # { $why } is the reason from the speaker.
 scene-cant-read-favourites = xx: Couldn't read the favourites ({ $why }). Check that the room is on and on the same Wi-Fi, then try again.
 
+# A scene's favourite was removed from the speaker's list. { $title } is its title. { $name } is the scene's name.
+scene-favourite-gone = xx: The favourite '{ $title }' is not in your Sonos favourites any more, so the scene '{ $name }' can't start it. Nothing was changed. Add it again in the Sonos app, or save the scene again with other music.
+
+# Two favourites have the title a scene keeps. { $title } is that title. { $name } is the scene's name.
+scene-favourite-twice = xx: More than one of your Sonos favourites is called '{ $title }', so the scene '{ $name }' can't tell which one to start. Nothing was changed. Rename one of them in the Sonos app, then try again.
+
 # { $description } is what the scene holds, as one or two sentences. { $command } is a command to type: keep it exactly as it is.
 scene-saved = xx: Saved. { $description } To run it, type { $command }.
 
@@ -6740,6 +6776,9 @@ scene-holds = { $count ->
 
 # Window: a scene that was picked is not in the list any more. { $name } is its name.
 window-scene-gone = xx: The scene '{ $name }' is not there any more. Look at the list of scenes again.
+
+# Window: the favourite picked for a scene was removed from the speaker's list before Save.
+window-scene-save-favourite-gone = xx: The music you picked is not in your Sonos favourites any more. The scene was not saved. Pick something else, then save again.
 
 # Window: saving this room's sound for a scene can't use the name of the scene. { $name } is the scene's name.
 window-scene-sound-name = xx: This room's sound can't be saved under the name '{ $name }', because that name can't be used for a profile. Pick another name for the scene, or choose a profile you have.

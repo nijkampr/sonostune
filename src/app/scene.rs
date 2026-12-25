@@ -196,6 +196,22 @@ fn none_called(all: &[Scene], name: &str) -> Box<dyn std::error::Error + Send + 
     Worded::boxed(Code::Failed, command_line, msg!("window-scene-gone", name = clean_text(name)))
 }
 
+/// The favourite a scene keeps, by its whole title. Never by a part of it or as a number: when the favourite is gone,
+/// another one must not start in its place.
+fn favourite_called<'a>(entries: &'a [Entry], title: &str, scene: &str) -> R<&'a Entry> {
+    let same = |fits: &dyn Fn(&str) -> bool| entries.iter().filter(|e| fits(clean_text(&e.title).trim())).collect::<Vec<_>>();
+    let title = title.trim();
+    let mut found = same(&|t| t == title);
+    if found.is_empty() {
+        found = same(&|t| t.to_lowercase() == title.to_lowercase());
+    }
+    match found.as_slice() {
+        [one] => Ok(one),
+        [] => Err(failed(msg!("scene-favourite-gone", title = title, name = scene))),
+        _ => Err(failed(msg!("scene-favourite-twice", title = title, name = scene))),
+    }
+}
+
 /// Take a scene away. Nothing on a speaker changes.
 pub fn remove(store: &dyn Store, name: &str) -> R<String> {
     locked_change(store, LIST, || {
@@ -262,7 +278,10 @@ pub fn save_in(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, keep
     let favourite = match &keep.favourite {
         Some(query) => {
             let entries = favourites::favourites(&*open(lead.clone())).map_err(|e| failed(msg!("scene-cant-read-favourites", why = e.to_string())))?;
-            Some(clean_text(&library::pick(&entries, "favourite", query)?.title))
+            let title = clean_text(&library::pick(&entries, "favourite", query).map_err(|e| Worded::boxed(Code::Failed, e, msg!("window-scene-save-favourite-gone")))?.title);
+            // a title that two favourites share would stop every run, so it is said now
+            favourite_called(&entries, &title, &name)?;
+            Some(title)
         }
         None => None,
     };
@@ -549,7 +568,7 @@ pub fn plan_as(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyw
     let favourite = match &made.favourite {
         Some(title) => {
             let entries = favourites::favourites(&*members[0].sp).map_err(|e| failed(msg!("scene-cant-read-favourites", why = e.to_string())))?;
-            Some(library::pick(&entries, "favourite", title)?.clone())
+            Some(favourite_called(&entries, title, &made.name)?.clone())
         }
         None => None,
     };
@@ -1464,6 +1483,41 @@ mod tests {
         // a second time the profile exists: it is not written over
         let again = save(&h.sp, &h.open(), &h.store, "Dinner", &keep).unwrap_err();
         assert_eq!(code_of(&*again), Code::Failed);
+    }
+
+    #[test]
+    fn a_favourite_that_is_gone_never_starts_another_one() {
+        let h = House::new();
+        h.dinner(None, Some("Jazz"));
+        let titled = |t: &str| Entry { title: t.into(), ..jazz() };
+        let run = || run_named(&h.sp, &h.open(), &h.store, "Dinner", true, true).map(|r| r.started).map_err(|e| control::window_text(&*e));
+        // a title that only holds the name, or a list with something in that place, is not it
+        for other in [vec![titled("Jazz Classics")], vec![titled("Radio 2")], vec![]] {
+            h.sp.put_library(favourites::FAVOURITES, other);
+            let e = run().unwrap_err();
+            assert_eq!(e, msg!("scene-favourite-gone", title = "Jazz", name = "Dinner"));
+        }
+        h.sp.put_library(favourites::FAVOURITES, vec![titled("Jazz"), titled("Jazz")]);
+        assert_eq!(run().unwrap_err(), msg!("scene-favourite-twice", title = "Jazz", name = "Dinner"));
+        // the same letters in the same case win from another case
+        h.sp.put_library(favourites::FAVOURITES, vec![titled("JAZZ"), titled("Jazz")]);
+        assert_eq!(run().unwrap().as_deref(), Some("Jazz"));
+        // a title that is a number is a title
+        h.dinner(None, Some("2"));
+        h.sp.put_library(favourites::FAVOURITES, vec![titled("2"), titled("Other")]);
+        assert_eq!(run().unwrap().as_deref(), Some("2"));
+    }
+
+    #[test]
+    fn saving_a_favourite_that_is_gone_or_there_twice_stops_and_saves_nothing() {
+        let h = House::new();
+        let titled = |t: &str| Entry { title: t.into(), ..jazz() };
+        let save = |favourite: &str| save_in(&h.sp, &h.open(), &h.store, "Late", &Keep { favourite: Some(favourite.into()), ..Keep::default() }, Voice::Window).map_err(|e| control::window_text(&*e)).unwrap_err();
+        h.sp.put_library(favourites::FAVOURITES, vec![titled("Radio 2")]);
+        assert_eq!(save("Jazz"), msg!("window-scene-save-favourite-gone"));
+        h.sp.put_library(favourites::FAVOURITES, vec![titled("Jazz"), titled("Jazz")]);
+        assert_eq!(save("1"), msg!("scene-favourite-twice", title = "Jazz", name = "Late"));
+        assert!(h.store.load_scenes().unwrap().is_empty());
     }
 
     #[test]

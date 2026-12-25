@@ -76,6 +76,17 @@ struct Shown {
     undoable: bool,
 }
 
+/// Where the page says what a press is doing and what it came to: beside what was pressed, so it is in view on a long page.
+#[derive(Clone, PartialEq, Eq, Debug)]
+enum Place {
+    /// Above the list.
+    Top,
+    /// Under the scene with this name (above the list when it is gone).
+    Row(String),
+    /// Under the form's Save.
+    Form,
+}
+
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Sound {
     AsItIs,
@@ -101,6 +112,7 @@ pub struct Scenes {
     options_asked: bool,
     working: Option<Work>,
     shown: Option<Shown>,
+    place: Place,
     form: Form,
     asking: Remove,
     pending: Option<Pending>,
@@ -164,6 +176,7 @@ impl Scenes {
             options_asked: false,
             working: None,
             shown: None,
+            place: Place::Top,
             form: Form { name: String::new(), sound: Sound::AsItIs, profile: 0, favourite: 0 },
             asking: Remove::default(),
             pending: None,
@@ -207,6 +220,18 @@ impl Scenes {
         }
     }
 
+    /// The page goes away: a thread that ends when the work that was asked for is over, if there is any.
+    pub fn hand_over(&self) -> Option<thread::JoinHandle<()>> {
+        let busy = self.busy.clone();
+        self.busy().then(|| {
+            thread::spawn(move || {
+                while busy.load(Ordering::SeqCst) > 0 {
+                    thread::sleep(Duration::from_millis(20));
+                }
+            })
+        })
+    }
+
     /// Is the question up? Back closes it (the answer is no).
     pub fn question_open(&self) -> bool {
         self.asking.is_open()
@@ -234,10 +259,10 @@ impl Scenes {
             Said::Page(_) if self.pictured => {}
             Said::Page(p) => self.page = Some(p),
             Said::Options(o) => {
-                // the favourite that was picked stays picked only while the list is the same length
-                if self.form.favourite > o.favourites.as_ref().map_or(0, Vec::len) {
-                    self.form.favourite = 0;
-                }
+                // the favourite that was picked follows its title; one that is gone is no longer picked
+                let title = |o: &Options, n: usize| n.checked_sub(1).and_then(|i| o.favourites.as_ref().ok()?.get(i).cloned());
+                let picked = self.options.as_ref().and_then(|old| title(old, self.form.favourite));
+                self.form.favourite = picked.and_then(|t| o.favourites.as_ref().ok()?.iter().position(|n| *n == t)).map_or(0, |i| i + 1);
                 self.form.profile = self.form.profile.min(o.profiles.len().saturating_sub(1));
                 self.options = Some(o);
             }
@@ -272,7 +297,13 @@ impl Scenes {
                 }
                 self.asking.ask_about_with("replace", msg!("window-scene-replace-title"), &name, |n| msg!("window-scene-replace-question", name = n), egui::Id::NULL.with("scenes-replace"), (msg!("window-scene-replace-yes"), msg!("window-scene-replace-no")));
             }
-            Said::Saved(Saved::Stopped(text)) | Said::Removed(Err(text)) => {
+            Said::Saved(Saved::Stopped(text)) => {
+                self.working = None;
+                self.shown = Some(Shown { text, ok: false, undoable: false });
+                // what the form offers may be old (a favourite that is gone): read it again
+                self.send_quietly(Job::Options);
+            }
+            Said::Removed(Err(text)) => {
                 self.working = None;
                 self.shown = Some(Shown { text, ok: false, undoable: false });
             }
@@ -293,7 +324,11 @@ impl Scenes {
             Sound::Profile => keep.profile = self.options.as_ref().and_then(|o| o.profiles.get(self.form.profile)).cloned(),
         }
         if self.form.favourite > 0 {
-            keep.favourite = Some(self.form.favourite.to_string());
+            // by its title, so a list that changed since it was read here can't give another one; by its number only where a title doesn't say which
+            let titles = self.options.as_ref().and_then(|o| o.favourites.as_ref().ok()).map_or(&[][..], |l| l);
+            let title = titles.get(self.form.favourite - 1).map(|t| t.trim().to_string());
+            let same = |t: &String| titles.iter().filter(|o| o.trim().to_lowercase() == t.to_lowercase()).count();
+            keep.favourite = Some(title.filter(|t| !t.is_empty() && t.parse::<usize>().is_err() && same(t) == 1).unwrap_or_else(|| self.form.favourite.to_string()));
         }
         keep
     }
@@ -311,6 +346,7 @@ impl Scenes {
         if self.working.is_some() || self.asking.is_open() {
             return;
         }
+        self.place = Place::Row(name.to_string());
         self.send(Job::Run(name.to_string(), None), Work::Run(name.to_string()));
     }
 
@@ -323,7 +359,11 @@ impl Scenes {
 
     /// Remove asks first.
     pub(super) fn press_remove(&mut self, name: &str) {
-        if self.working.is_some() || self.asking.is_open() || self.refuse_in_demo() {
+        if self.working.is_some() || self.asking.is_open() {
+            return;
+        }
+        self.place = Place::Row(name.to_string());
+        if self.refuse_in_demo() {
             return;
         }
         self.pending = Some(Pending::Remove(name.to_string()));
@@ -331,7 +371,11 @@ impl Scenes {
     }
 
     pub(super) fn press_save(&mut self) {
-        if self.working.is_some() || self.asking.is_open() || self.refuse_in_demo() {
+        if self.working.is_some() || self.asking.is_open() {
+            return;
+        }
+        self.place = Place::Form;
+        if self.refuse_in_demo() {
             return;
         }
         let name = self.form.name.trim().to_string();
@@ -354,15 +398,8 @@ impl Scenes {
         }
     }
 
-    /// The scenes under their heading, on the Rooms page.
-    pub fn ui(&mut self, ui: &mut egui::Ui) {
-        if !self.options_asked && !self.demo {
-            self.options_asked = true;
-            self.send_quietly(Job::Options);
-        }
-        w::group_label(ui, &msg!("window-scenes-title"));
-        w::note(ui, &msg!("window-scenes-intro"));
-        ui.add_space(6.0);
+    /// What a press is doing, or what it came to. True when Undo was pressed.
+    fn status_ui(&self, ui: &mut egui::Ui) -> bool {
         if let Some(doing) = &self.working {
             let said = match doing {
                 Work::Run(n) => msg!("window-scene-running", name = clean_text(n)),
@@ -376,9 +413,47 @@ impl Scenes {
             });
             ui.add_space(6.0);
         }
+        let mut undo = false;
+        if let Some(shown) = &self.shown {
+            ui.add_space(8.0);
+            for (i, line) in shown.text.lines().enumerate() {
+                let colour = if i == 0 && !shown.ok { WARN } else if i == 0 { PAPER } else { MUTED };
+                ui.add(egui::Label::new(prose_sized(line, if i == 0 { 14.0 } else { 12.0 }).color(colour)).wrap());
+            }
+            if shown.undoable {
+                ui.add_enabled_ui(self.working.is_none() && !self.asking.is_open(), |ui| {
+                    if w::text_action_about(ui, &capitalised(&msg!("window-undo")), &msg!("window-scene-undo-about")).on_hover_text(msg!("window-scene-undo-tip")).clicked() {
+                        undo = true;
+                    }
+                });
+            }
+        }
+        undo
+    }
+
+    /// The scenes under their heading, on the Rooms page.
+    pub fn ui(&mut self, ui: &mut egui::Ui) {
+        if !self.options_asked && !self.demo {
+            self.options_asked = true;
+            self.send_quietly(Job::Options);
+        }
+        w::group_label(ui, &msg!("window-scenes-title"));
+        w::note(ui, &msg!("window-scenes-intro"));
+        ui.add_space(6.0);
         let idle = self.working.is_none() && !self.asking.is_open();
         let mut run = None;
         let mut remove = None;
+        let mut undo = false;
+        let in_list = |name: &str| matches!(&self.page, Some(Page::Scenes(rows)) if rows.iter().any(|r| r.name == name));
+        let damaged = matches!(self.page, Some(Page::Damaged(_)));
+        let at_top = match &self.place {
+            Place::Top => true,
+            Place::Row(name) => !in_list(name),
+            Place::Form => damaged,
+        };
+        if at_top {
+            undo |= self.status_ui(ui);
+        }
         match &self.page {
             None => {
                 ui.add(egui::Label::new(prose_sized(msg!("window-scenes-reading"), 12.0).color(MUTED)).wrap());
@@ -390,38 +465,30 @@ impl Scenes {
                 ui.add(egui::Label::new(prose_sized(msg!("window-scenes-none"), 14.0).color(PAPER)).wrap());
             }
             Some(Page::Scenes(rows)) => {
-                ui.add_enabled_ui(idle, |ui| {
-                    for row in rows {
-                        let name = clean_text(&row.name);
+                for row in rows {
+                    let name = clean_text(&row.name);
+                    ui.add_enabled_ui(idle, |ui| {
                         let about = msg!("window-scene-run-about", name = name.as_str());
-                        if w::name_detail_action(ui, &name, &row.holds, &msg!("window-scene-run"), &about).clicked() {
+                        if w::name_detail_action_open(ui, &name, &row.holds, &msg!("window-scene-run"), &about).0.clicked() {
                             run = Some(row.name.clone());
                         }
                         let about = msg!("window-scene-remove-about", name = name.as_str());
                         if w::text_action_about(ui, &msg!("window-scene-remove"), &about).clicked() {
                             remove = Some(row.name.clone());
                         }
+                    });
+                    if matches!(&self.place, Place::Row(n) if *n == row.name) {
+                        undo |= self.status_ui(ui);
                     }
-                });
+                    w::end_row(ui);
+                }
             }
         }
-        let mut undo = false;
-        if let Some(shown) = &self.shown {
-            ui.add_space(8.0);
-            for (i, line) in shown.text.lines().enumerate() {
-                let colour = if i == 0 && !shown.ok { WARN } else if i == 0 { PAPER } else { MUTED };
-                ui.add(egui::Label::new(prose_sized(line, if i == 0 { 14.0 } else { 12.0 }).color(colour)).wrap());
-            }
-            if shown.undoable {
-                ui.add_enabled_ui(idle, |ui| {
-                    if w::text_action_about(ui, &capitalised(&msg!("window-undo")), &msg!("window-scene-undo-about")).on_hover_text(msg!("window-scene-undo-tip")).clicked() {
-                        undo = true;
-                    }
-                });
-            }
-        }
-        if !matches!(self.page, Some(Page::Damaged(_))) {
+        if !damaged {
             self.form_ui(ui, idle);
+            if self.place == Place::Form {
+                undo |= self.status_ui(ui);
+            }
         }
         // the question over the page, one at a time
         let was_open = self.asking.is_open();
@@ -510,11 +577,12 @@ impl Scenes {
         self.page = Some(if has("damaged") { Page::Damaged(msg!("window-scenes-damaged")) } else { Page::Scenes(rows) });
         self.options = Some(Options { profiles: vec!["film".into(), "late".into(), "music".into(), "party".into()], favourites: Ok(vec!["Radio 2".into(), "Jazz".into()]) });
         self.options_asked = true;
+        self.place = Place::Row("Evening".into());
         if has("ran") {
             self.shown = Some(Shown { text: format!("{}\n  {}\n  {}\n{}", msg!("scene-on", name = "Evening"), msg!("scene-plan-volume", room = "Room number 1", level = 20), msg!("scene-plan-together", lead = "Room number 1"), msg!("window-scene-undo-hint")), ok: true, undoable: true });
         }
         if has("partly") {
-            self.shown = Some(Shown { text: format!("{}\n  {}\n  {}", msg!("scene-partly-on", name = "Evening"), msg!("scene-plan-volume", room = "Room number 1", level = 20), msg!("scene-undo-failed-group", room = "Room number 2", why = "no answer", command = "undo")), ok: false, undoable: true });
+            self.shown = Some(Shown { text: format!("{}\n  {}\n  {}", msg!("scene-partly-on", name = "Evening"), msg!("scene-plan-volume", room = "Room number 1", level = 20), msg!("window-scene-undo-failed-group", room = "Room number 2", why = "no answer")), ok: false, undoable: true });
         }
         if has("ask") && !self.asking.is_open() {
             let q = Question::new(vec!["Room number 1".into(), "Room number 2".into()], None, Some(("Room number 1".into(), "Jazz".into(), 12)));
@@ -788,6 +856,55 @@ mod tests {
     }
 
     // the demo
+
+    /// The list of favourites can change after the form read it: the scene keeps the one that was picked, never what has its number now.
+    #[test]
+    fn the_favourite_that_was_picked_is_kept_by_its_title() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        let options = |l: &[&str]| Options { profiles: vec!["music".into()], favourites: Ok(l.iter().map(|t| t.to_string()).collect()) };
+        h.scenes.took(Said::Options(options(&["Radio 2", "Jazz", "538", "Mix", "mix"])));
+        let keeps = |h: &mut House, n: usize| {
+            h.scenes.form.favourite = n;
+            h.scenes.keep_of().favourite
+        };
+        assert_eq!(keeps(&mut h, 0), None);
+        assert_eq!(keeps(&mut h, 2).as_deref(), Some("Jazz"));
+        assert_eq!(keeps(&mut h, 3).as_deref(), Some("3"), "a title that reads as a number goes by its number");
+        assert_eq!(keeps(&mut h, 5).as_deref(), Some("5"), "and so do two with the same title");
+        h.scenes.form.favourite = 2;
+        h.scenes.took(Said::Options(options(&["News", "Radio 2", "Jazz"])));
+        assert_eq!(h.scenes.form.favourite, 3, "the pick follows its title");
+        h.scenes.took(Said::Options(options(&["News", "Radio 2", "Other"])));
+        assert_eq!(h.scenes.form.favourite, 0, "gone: nothing is picked");
+    }
+
+    #[test]
+    fn what_a_press_came_to_is_said_beside_what_was_pressed() {
+        let mut h = house();
+        h.wait("the list", |s| s.page.is_some());
+        h.scenes.press_run("Dinner");
+        h.settle();
+        assert_eq!(h.scenes.place, Place::Row("Dinner".into()));
+        h.scenes.press_undo();
+        h.settle();
+        assert_eq!(h.scenes.place, Place::Row("Dinner".into()), "Undo is said where Undo was");
+        h.scenes.press_save();
+        assert_eq!(h.scenes.place, Place::Form, "also when there is no name yet");
+        // drawn in every place, also for a scene that is gone and a list that can't be read
+        let first = h.said().lines().next().unwrap().to_string();
+        for place in [Place::Top, Place::Row("Dinner".into()), Place::Row("Gone".into()), Place::Form] {
+            for damaged in [false, true] {
+                h.scenes.place = place.clone();
+                h.scenes.page = Some(if damaged { Page::Damaged("can't be read".into()) } else { work::page(&*h.store) });
+                let ctx = egui::Context::default();
+                let mut out = ctx.run_ui(egui::RawInput::default(), |ui| h.scenes.ui(ui));
+                out.textures_delta.clear(); // egui stops the test when nobody takes the pictures
+                let count = out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == first)).count();
+                assert_eq!(count, 1, "{place:?}, damaged {damaged}");
+            }
+        }
+    }
 
     #[test]
     fn the_demo_shows_its_made_up_scene_and_saves_and_removes_nothing() {

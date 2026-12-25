@@ -5,7 +5,7 @@
 //! work the same. What differs is told by the library itself (see `MediaServer::whole`, `share` and `search_id`):
 //! it queues an album or an artist as one thing, it can be searched, and it can be still reading or not set up.
 
-use super::regroup::shell_word;
+use super::library::library_line;
 use super::ports::{MediaServer, SaidNo, Servers};
 use crate::domain::musicserver::{Server, Share};
 use crate::domain::now::clean_text;
@@ -102,7 +102,7 @@ impl OnlyLibrary {
             return Ok(());
         }
         let name = clean_text(&self.0.server().name);
-        let command = format!("sonostune library {}", shell_word(&name));
+        let command = library_line(&name, None, None, "");
         Err(Box::new(SaidNo(msg!("speakerlib-not-library", server = name.as_str(), command = command))))
     }
 }
@@ -154,11 +154,14 @@ pub fn refuses_whole(server: &Server, id: &str) -> bool {
 /// search words, never the id.
 pub fn too_much(server: &Server, id: &str) -> Box<dyn std::error::Error + Send + Sync> {
     let name = clean_text(&server.name);
-    let command = format!("sonostune library {}", shell_word(&name));
+    let command = library_line(&name, None, None, "");
+    // a search is the way to a smaller list: a group is named by its number in the top list, which holds in every language
+    let at = |c: Category| Category::ALL.iter().position(|x| *x == c).map_or(1, |n| n + 1);
+    let search = |c: Category| library_line(&name, Some(&at(c).to_string()), None, "--search abbey");
     match (Category::of(id), search_words(id)) {
-        (Some(c), _) => msg!("speakerlib-too-much", title = c.shown(), command = command),
+        (Some(c), _) => msg!("speakerlib-too-much", title = c.shown(), command = search(c)),
         (None, Some(words)) => msg!("speakerlib-too-much-search", folder = name_of_id(id), words = clean_text(&words), command = command),
-        (None, None) => msg!("speakerlib-too-much", title = name, command = command),
+        (None, None) => msg!("speakerlib-too-much", title = name, command = search(Category::Albums)),
     }
     .into()
 }
@@ -166,6 +169,7 @@ pub fn too_much(server: &Server, id: &str) -> Box<dyn std::error::Error + Send +
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::app::regroup::shell_word;
     use crate::app::fakes::{FakeMediaServer, FakeServers};
     use crate::domain::musicserver::{Listing, Whole};
     use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
@@ -374,5 +378,15 @@ mod tests {
         assert!(search.contains("\"abbey road\"") && search.contains("Albums") && search.contains("far too many"), "{search}");
         assert!(!search.contains("A:ALBUM") && !group.contains("A:ALBUM"));
         assert!(too_much(&server, "0").to_string().contains("\"Sonos library on Kitchen\""));
+    }
+
+    #[test]
+    fn what_is_too_much_shows_a_search_as_the_way_to_a_smaller_list() {
+        let server = Server { name: "Sonos library on Kitchen".into(), ..Default::default() };
+        let name = shell_word("Sonos library on Kitchen");
+        // the group's own number in the top list, not its name, so it works in every language
+        assert!(too_much(&server, "A:ALBUM").to_string().contains(&format!("sonostune library {name} 3 --search abbey")));
+        assert!(too_much(&server, "A:TRACKS").to_string().contains(&format!("sonostune library {name} 6 --search abbey")));
+        assert!(too_much(&server, "0").to_string().contains(&format!("sonostune library {name} 3 --search abbey")), "the top has no search, so it points at a group");
     }
 }

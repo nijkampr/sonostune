@@ -47,7 +47,7 @@ Then it changes, in this order:
 1. **The volumes.** If one volume cannot be set, or the speaker says yes and stays where it was, everything after it is skipped: no sound change, no grouping, no music. The answer says what was done and what was not.
 2. **The sound profile.** A room that fails is named, and the others carry on.
 3. **The group.** The first room leads. A room that fails to join is named, and the others carry on.
-4. **The favourite.** Only when the volumes were set and every room joined. A favourite that would replace the speaker's queue waits for `--yes`, and the answer says so.
+4. **The favourite.** It is found by its whole title. When it is no longer in your Sonos favourites, or two of them have that title, the scene says so and changes nothing. It starts only when the volumes were set and every room joined. A favourite that would replace the speaker's queue waits for `--yes`, and the answer says so.
 
 A run that stops early says how to put back what changed only when it changed something. When it changed nothing, it says that, and `undoable` in `--json` is false: `undo` would take back an earlier scene.
 

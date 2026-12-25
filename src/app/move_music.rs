@@ -15,6 +15,7 @@ use crate::domain::ceiling;
 use crate::domain::{Play, Player, Source};
 use crate::i18n::msg;
 use crate::R;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use super::connect::{noted, pick_list, several_called};
@@ -23,8 +24,13 @@ use super::connect::{noted, pick_list, several_called};
 /// The room that gets the music is never taken above its own volume ceiling (from `store`). A ceilings file that can't
 /// be read stops the move before anything changes, with what to do: it is never taken for "no ceiling". A session from
 /// another app (the Spotify app, AirPlay) can't be put back: unless `anyway`, nothing changes and the error says so.
-pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, store: &dyn Store, anyway: bool) -> R<String> {
-    move_with(sp, rooms, ours, open, target, store, Settle::default(), anyway)
+///
+/// `stop` is the person's Ctrl-C (or the window closing), looked at between the steps. Before the hand-over is sent it ends the
+/// move and puts both rooms back; once it is sent, the move is finished (it takes a moment), so what is left is one of two known
+/// states, never half of each. The waits for the speakers to show the change are not cut short by it.
+#[allow(clippy::too_many_arguments)]
+pub fn move_music(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, store: &dyn Store, anyway: bool, stop: &AtomicBool) -> R<String> {
+    move_with(sp, rooms, ours, open, target, store, Settle::default(), anyway, stop)
 }
 
 /// How long to wait for the speakers' layout to show the hand-over: they take a moment to report it.
@@ -78,7 +84,7 @@ fn settle(sp: &dyn Speaker, me: &Player, to: &Player, wait: Settle, tries: usize
 }
 
 #[allow(clippy::too_many_arguments)]
-fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, store: &dyn Store, wait: Settle, anyway: bool) -> R<String> {
+fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target: &str, store: &dyn Store, wait: Settle, anyway: bool, stop: &AtomicBool) -> R<String> {
     let ceilings = store.load_ceilings()?;
     let me = sp.player();
     let mine = clean_text(&me.room);
@@ -185,6 +191,26 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         }
     };
 
+    // The person pressed stop (Ctrl-C, the window closing): looked at before every step that changes something, up to the hand-over.
+    // Whatever was changed is put back, whatever the flag says while that happens: the put-back never looks at it.
+    let stopped = |undo: &mut Undo| -> Option<Box<dyn std::error::Error + Send + Sync>> {
+        if !stop.load(Ordering::SeqCst) {
+            return None;
+        }
+        if undo.restore_volume.is_none() && !undo.joined {
+            return Some(msg!("move-stopped-nothing", room = mine.as_str()).into());
+        }
+        Some(if undo.put_back() {
+            let said = msg!("move-stopped-back", room = mine.as_str(), other = theirs.as_str());
+            if undo.modes_lost { format!("{said} {}", msg!("playmode-not-back", room = mine.as_str())).into() } else { said.into() }
+        } else {
+            // the same put-back once more, as for any other way out that fails
+            fail(undo, msg!("move-stop-why"))
+        })
+    };
+    if let Some(e) = stopped(&mut undo) {
+        return Err(e);
+    }
     if !was_with_us {
         // it joins a group that plays: never louder than this room, whatever it was set to before
         if their_volume > level {
@@ -198,6 +224,9 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
                 return Err(fail(&mut undo, e.to_string()));
             }
         }
+        if let Some(e) = stopped(&mut undo) {
+            return Err(e);
+        }
         // it may have joined even when the speaker says it didn't
         undo.joined = true;
         if let Err(e) = sp.join_room(&to, &me.uuid) {
@@ -206,8 +235,12 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     }
     // the queue goes along with the lead; whether its shuffle, repeat and crossfade do is looked at after
     let modes = sp.media().ok().and_then(|m| super::playmode::keep(sp, &m.uri));
+    if let Some(e) = stopped(&mut undo) {
+        return Err(e);
+    }
     // from here the hand-over may change them, even when it says it failed: every way back puts them right
     undo.modes = modes.clone();
+    // past this point the flag is not looked at again: the hand-over is sent, and the move is finished or put back by what the layout shows
     let handed = sp.hand_over(me, &to.uuid);
     // trust the layout, not the answer: it takes a moment to show the change, and a refusal may have come after it
     let seen = settle(sp, me, &to, wait, if handed.is_ok() { wait.tries } else { 1 });
@@ -257,10 +290,15 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             msg!("move-done-volume", room = mine.as_str(), other = theirs.as_str(), volume = now_at, why = why, command = command)
         }
     };
-    let said = match super::playmode::restore(&*open(to.clone()), modes.as_ref(), &theirs) {
-        Some(not_back) => format!("{said} {not_back}"),
-        None => said,
+    // a panic here must not end a move that worked in silence: the modes of the other room may not be there
+    let restored = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| super::playmode::restore(&*open(to.clone()), modes.as_ref(), &theirs)));
+    let said = match restored {
+        Ok(Some(not_back)) => format!("{said} {not_back}"),
+        Err(_) if modes.is_some() => format!("{said} {}", msg!("playmode-not-back", room = clean_text(&theirs))),
+        _ => said,
     };
+    // pressed after the hand-over was sent: too late to take back, so it was finished (the same two ways out as without a stop)
+    let said = if stop.load(Ordering::SeqCst) { format!("{said} {}", msg!("move-stop-too-late")) } else { said };
     let said = format!("{said} {}", if quiet { msg!("move-quiet", room = mine.as_str()) } else { msg!("move-quiet-maybe", room = mine.as_str()) });
     Ok(if mates.is_empty() { said } else { format!("{said} {}", msg!("move-done-with", rooms = names(&mates), other = theirs.as_str())) })
 }
@@ -369,6 +407,7 @@ mod tests {
     use crate::domain::NowPlaying;
 
     const ME: &str = "RINCON_FAKE01400";
+    static NEVER: AtomicBool = AtomicBool::new(false);
 
     fn p(room: &str, uuid: &str) -> Player {
         Player { address: "192.0.2.9".into(), uuid: uuid.into(), room: room.into() }
@@ -404,7 +443,7 @@ mod tests {
     }
 
     fn go(sp: &FakeSpeaker, to: &str) -> R<String> {
-        move_with(sp, &rooms(), &|_| None, &quiet, to, &MemStore::default(), fast(17), false)
+        move_with(sp, &rooms(), &|_| None, &quiet, to, &MemStore::default(), fast(17), false, &NEVER)
     }
 
     /// A room that is set to this source and not playing.
@@ -493,7 +532,7 @@ mod tests {
         other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
         let handle = other.clone();
         let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
-        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false).unwrap();
+        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false, &NEVER).unwrap();
         assert!(!said.contains(&msg!("playmode-not-back", room = "Kitchen")), "{said}");
         assert_eq!(other.modes_now(), sp.modes_now(), "the room that has the music has the modes");
         assert_eq!(other.mode_log(), ["mode SHUFFLE_REPEAT_ONE", "crossfade true"]);
@@ -506,7 +545,7 @@ mod tests {
         other.fail_mode_writes(9);
         let handle = other.clone();
         let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
-        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false).unwrap();
+        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false, &NEVER).unwrap();
         assert!(said.starts_with("The music moved") && said.contains(&msg!("playmode-not-back", room = "Kitchen")), "{said}");
         // a radio station has none to keep
         let sp = house(Source::Radio);
@@ -515,7 +554,7 @@ mod tests {
         other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
         let handle = other.clone();
         let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
-        let _ = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false);
+        let _ = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false, &NEVER);
         assert!(other.mode_log().is_empty());
     }
 
@@ -525,20 +564,20 @@ mod tests {
         ceilings.save_ceilings(&[Ceiling { uuid: "RINCON_K".into(), room: "Kitchen".into(), level: 20 }]).unwrap();
         // this room is at 30, Kitchen is at 10: it gets 20, the most its ceiling allows
         let sp = house(Source::Queue);
-        let said = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17), false).unwrap();
+        let said = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17), false, &NEVER).unwrap();
         assert!(said.starts_with("The music moved from Fake Room to Kitchen, at volume 20."), "{said}");
         assert_eq!(sp.volume_of("RINCON_K"), 20);
         assert_eq!(sp.volume_of(ME), 30, "this room is left alone");
         // a quiet source never raises Kitchen above what it had to be: 5 is under 20
         let sp = house(Source::Queue);
         sp.edit(|s| s.volume = 5);
-        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17), false).unwrap();
+        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &ceilings, fast(17), false, &NEVER).unwrap();
         assert_eq!(sp.volume_of("RINCON_K"), 5);
         // the ceiling of another room does not count
         let other = MemStore::default();
         other.save_ceilings(&[Ceiling { uuid: "RINCON_O".into(), room: "Office".into(), level: 20 }]).unwrap();
         let sp = house(Source::Queue);
-        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &other, fast(17), false).unwrap();
+        move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &other, fast(17), false, &NEVER).unwrap();
         assert_eq!(sp.volume_of("RINCON_K"), 30);
     }
 
@@ -547,7 +586,7 @@ mod tests {
         let sp = house(Source::Queue);
         let broken = MemStore::default();
         broken.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
-        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &broken, fast(17), false).unwrap_err().to_string();
+        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &broken, fast(17), false, &NEVER).unwrap_err().to_string();
         assert!(e.contains("ceilings.txt"), "{e}");
         assert!(sp.changes().is_empty(), "no join, no hand over: {:?}", sp.changes());
         assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME)), (10, 30));
@@ -557,7 +596,7 @@ mod tests {
     #[test]
     fn the_background_service_is_asked_for_both_rooms_and_gets_them_back() {
         let (sp, store) = (house(Source::Queue), MemStore::default());
-        let (done, seen) = crate::app::service::with_service_standing_in(&store, &[ME, "RINCON_K"], || move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false));
+        let (done, seen) = crate::app::service::with_service_standing_in(&store, &[ME, "RINCON_K"], || move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false, &NEVER));
         assert!(done.is_ok(), "{:?}", done.err().map(|e| e.to_string()));
         assert!(seen.asked && seen.took_back);
     }
@@ -567,7 +606,7 @@ mod tests {
         for held in [ME, "RINCON_K"] {
             let (sp, store) = (house(Source::Queue), MemStore::default());
             let busy = store.lock_auto(held).unwrap().got().expect("free");
-            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false, &NEVER).unwrap_err().to_string();
             assert!(e.contains("is busy right now") && e.contains("try again") && e.contains("automatic profiles off"), "{e}");
             assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{held}: {:?}", sp.changes());
             assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME), sp.state().transport.as_str()), (10, 30, "PLAYING"));
@@ -575,7 +614,7 @@ mod tests {
             let other = if held == ME { "RINCON_K" } else { ME };
             assert!(store.lock_auto(other).unwrap().got().is_some(), "{held}");
             drop(busy);
-            move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap();
+            move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false, &NEVER).unwrap();
             // both are free again once the move is over
             assert!(store.lock_auto(ME).unwrap().got().is_some() && store.lock_auto("RINCON_K").unwrap().got().is_some());
         }
@@ -587,7 +626,7 @@ mod tests {
         for room in [ME, "RINCON_K"] {
             let (sp, store) = (house(Source::Queue), MemStore::default());
             store.save_note(&Note { room: room.into(), name: "x".into(), since: crate::app::recover::unix_now(), job: Job::Fade(Fade { before: 20, low: 0, high: 20, started: false, restore: true }) }).unwrap();
-            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false, &NEVER).unwrap_err().to_string();
             assert!(e.contains("cut short") && e.contains("sonostune recover --room"), "{room}: {e}");
             assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{room}");
             assert_eq!((sp.volume_of("RINCON_K"), sp.volume_of(ME)), (10, 30));
@@ -597,14 +636,14 @@ mod tests {
         for room in [ME, "RINCON_K"] {
             let (sp, store) = (house(Source::Queue), MemStore::default());
             store.hold_by_clock(room);
-            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false, &NEVER).unwrap_err().to_string();
             assert!(e.contains("A profile from a clock rule is on"), "{room}: {e}");
             assert!(sp.changes().is_empty() && sp.writes().is_empty(), "{room}");
         }
         // a clock file that can't be read stops it too
         let (sp, store) = (house(Source::Queue), MemStore::default());
         store.fail_clock.store(true, std::sync::atomic::Ordering::SeqCst);
-        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false).unwrap_err().to_string();
+        let e = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &store, fast(17), false, &NEVER).unwrap_err().to_string();
         assert!(e.contains("Couldn't check whether a clock rule"), "{e}");
         assert!(sp.changes().is_empty());
     }
@@ -756,7 +795,7 @@ mod tests {
         let mut all = rooms();
         all.push(p("Fake Room", "RINCON_F2"));
         for target in ["", "fake room", "Garage"] {
-            let e = move_with(&sp, &all, &|_| None, &quiet, target, &MemStore::default(), fast(3), false).unwrap_err().to_string();
+            let e = move_with(&sp, &all, &|_| None, &quiet, target, &MemStore::default(), fast(3), false, &NEVER).unwrap_err().to_string();
             assert!(e.contains("Fake Room (192.0.2.9)") && e.contains("same name") && e.contains("address"), "{target:?}: {e}");
         }
     }
@@ -766,7 +805,7 @@ mod tests {
         let sp = house(Source::Queue);
         let mut all = rooms();
         all.push(p("Fake Room", "RINCON_F2"));
-        let go = |to: &str| move_with(&sp, &all, &|_| None, &quiet, to, &MemStore::default(), fast(17), false);
+        let go = |to: &str| move_with(&sp, &all, &|_| None, &quiet, to, &MemStore::default(), fast(17), false, &NEVER);
         // the name alone is this room's own: it is never guessed to be the other one
         assert!(go("Fake Room").is_err());
         assert!(sp.changes().is_empty(), "nothing was asked of any speaker");
@@ -782,7 +821,7 @@ mod tests {
         let den = p("Kids \"Den\" $HOME", "RINCON_K");
         sp.join_room(&den, "RINCON_O").unwrap();
         let all = vec![p("Fake Room", ME), den.clone(), p("Office", "RINCON_O")];
-        let e = move_with(&sp, &all, &|_| None, &quiet, "Kids \"Den\" $HOME", &MemStore::default(), fast(17), false).unwrap_err().to_string();
+        let e = move_with(&sp, &all, &|_| None, &quiet, "Kids \"Den\" $HOME", &MemStore::default(), fast(17), false, &NEVER).unwrap_err().to_string();
         let word = crate::app::regroup::shell_word(&den.room);
         assert!(e.contains(&format!("sonostune --room {word} ungroup")), "{e}");
         if !cfg!(windows) {
@@ -814,7 +853,7 @@ mod tests {
             other.set_now(NowPlaying { source: Source::Radio, state: Play::Playing, ..NowPlaying::default() });
             Box::new(other)
         };
-        let e = move_music(&sp, &rooms(), &|_| None, &busy, "Kitchen", &MemStore::default(), false).unwrap_err().to_string();
+        let e = move_music(&sp, &rooms(), &|_| None, &busy, "Kitchen", &MemStore::default(), false, &NEVER).unwrap_err().to_string();
         assert!(e.contains("Kitchen is playing something already") && e.contains("Nothing was changed") && e.contains("pause it there first"), "{e}");
         assert!(sp.changes().is_empty());
     }
@@ -828,7 +867,7 @@ mod tests {
                 other.set_now(NowPlaying { source: Source::Radio, state, ..NowPlaying::default() });
                 Box::new(other)
             };
-            let said = move_with(&sp, &rooms(), &|_| None, &target, "Kitchen", &MemStore::default(), fast(17), false);
+            let said = move_with(&sp, &rooms(), &|_| None, &target, "Kitchen", &MemStore::default(), fast(17), false, &NEVER);
             assert_eq!(said.is_ok(), moves, "{state:?}: {:?}", said.err().map(|e| e.to_string()));
         }
     }
@@ -882,11 +921,11 @@ mod tests {
         assert!(go(&sp, "  ").unwrap_err().to_string().contains("Say which room the music should move to. Rooms: "));
         assert!(go(&sp, "fake room").unwrap_err().to_string().contains("already"));
         assert!(go(&sp, "Garage").unwrap_err().to_string().contains("no room called 'Garage'"));
-        let alone = move_music(&sp, &[p("Fake Room", ME)], &|_| None, &quiet, "Garage", &MemStore::default(), false).unwrap_err().to_string();
+        let alone = move_music(&sp, &[p("Fake Room", ME)], &|_| None, &quiet, "Garage", &MemStore::default(), false, &NEVER).unwrap_err().to_string();
         assert!(alone.contains("no other room to move the music to"), "{alone}");
         let mut twice = rooms();
         twice.push(p("kitchen", "RINCON_K2"));
-        let e = move_music(&sp, &twice, &|_| None, &quiet, "KITCHEN", &MemStore::default(), false).unwrap_err();
+        let e = move_music(&sp, &twice, &|_| None, &quiet, "KITCHEN", &MemStore::default(), false, &NEVER).unwrap_err();
         assert_eq!(crate::app::coded::code_of(&*e), crate::app::coded::Code::DuplicateRoom);
         assert!(sp.changes().is_empty());
     }
@@ -962,7 +1001,7 @@ mod tests {
     fn a_room_set_to_the_tv_or_a_line_in_is_not_joined_even_when_it_is_stopped() {
         for source in [Source::Tv, Source::LineIn] {
             let sp = house(Source::Queue);
-            let e = move_with(&sp, &rooms(), &|_| None, &on(source), "Kitchen", &MemStore::default(), Settle::default(), false).unwrap_err().to_string();
+            let e = move_with(&sp, &rooms(), &|_| None, &on(source), "Kitchen", &MemStore::default(), Settle::default(), false, &NEVER).unwrap_err().to_string();
             assert!(e.contains("Kitchen is set to the TV or a line-in") && e.contains("Nothing was changed"), "{e}");
             assert!(sp.changes().is_empty());
         }
@@ -1181,10 +1220,183 @@ mod tests {
     fn going_on_anyway_moves_it() {
         let sp = house(Source::Queue);
         sp.plays_session("x-sonos-vli:RINCON_FAKE01400:2,spotify:6f3a9c");
-        let said = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &MemStore::default(), fast(17), true).unwrap();
+        let said = move_with(&sp, &rooms(), &|_| None, &quiet, "Kitchen", &MemStore::default(), fast(17), true, &NEVER).unwrap();
         assert!(said.contains("Kitchen"), "{said}");
         assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K");
         assert_eq!(lead_of(&sp, ME), ME);
     }
 
+    // --- Ctrl-C (and a closing window) in the middle of a move ---
+
+    use std::sync::atomic::AtomicUsize;
+    use std::sync::Arc;
+
+    /// A flag that goes up right after the `nth` `step` ("volume", "join", "leave", "hand_over", "stop") took effect on `sp`:
+    /// the next look at it is the first one that sees it.
+    fn stop_after(sp: &FakeSpeaker, step: &'static str, nth: usize) -> Arc<AtomicBool> {
+        let flag = Arc::new(AtomicBool::new(false));
+        let (up, seen) = (flag.clone(), AtomicUsize::new(0));
+        sp.after_step(move |what| {
+            if what == step && seen.fetch_add(1, Ordering::SeqCst) + 1 == nth {
+                up.store(true, Ordering::SeqCst);
+            }
+        });
+        flag
+    }
+
+    /// A queue that plays here with shuffle and crossfade on (and dropped by every hand-over), Kitchen at 50 so it is turned down to 30
+    /// when it joins, and a Kitchen that can show its play modes.
+    fn stoppable(was_with_us: bool) -> (FakeSpeaker, Arc<FakeSpeaker>) {
+        let sp = queue_with_modes();
+        sp.set_room_volume(&kitchen(), 50).unwrap();
+        if was_with_us {
+            sp.join_room(&kitchen(), ME).unwrap();
+        }
+        let other = Arc::new(FakeSpeaker::with_player(kitchen()));
+        other.set_now(NowPlaying { state: Play::Stopped, ..NowPlaying::default() });
+        (sp, other)
+    }
+
+    fn run_with_stop(sp: &FakeSpeaker, other: &Arc<FakeSpeaker>, store: &MemStore, flag: &AtomicBool) -> R<String> {
+        let handle = other.clone();
+        let open = move |_: Player| -> Box<dyn Speaker> { Box::new(handle.clone()) };
+        move_with(sp, &rooms(), &|_| None, &open, "Kitchen", store, fast(17), false, flag)
+    }
+
+    #[derive(Debug, Clone, Copy, PartialEq)]
+    enum Ends {
+        /// Nothing changed, and it says so.
+        Nothing,
+        /// Something changed, and it was all put back.
+        Back,
+        /// The hand-over was sent: the move was finished.
+        Moved,
+    }
+
+    /// Every place a stop can land: the flag goes up right after the step (or before the first one, `None`), and the next look at it sees it.
+    #[test]
+    fn a_stop_at_every_step_ends_in_one_of_two_known_states_and_says_which() {
+        type Row = (&'static str, bool, Option<(&'static str, usize)>, Ends);
+        let rows: [Row; 9] = [
+            ("before anything", false, None, Ends::Nothing),
+            ("after Kitchen was turned down", false, Some(("volume", 1)), Ends::Back),
+            ("after Kitchen joined", false, Some(("join", 1)), Ends::Back),
+            ("after the hand-over", false, Some(("hand_over", 1)), Ends::Moved),
+            ("after Kitchen got the volume", false, Some(("volume", 2)), Ends::Moved),
+            ("after this room was stopped", false, Some(("stop", 1)), Ends::Moved),
+            ("a room in the group already, before anything", true, None, Ends::Nothing),
+            ("a room in the group already, after the hand-over", true, Some(("hand_over", 1)), Ends::Moved),
+            ("a room in the group already, after this room was stopped", true, Some(("stop", 1)), Ends::Moved),
+        ];
+        for (name, was_with_us, at, ends) in rows {
+            let (sp, other) = stoppable(was_with_us);
+            let before = sp.modes_now();
+            let kitchen_was = sp.volume_of("RINCON_K");
+            let set_up = sp.changes().len();
+            let flag = match at {
+                Some((step, nth)) => stop_after(&sp, step, nth),
+                None => Arc::new(AtomicBool::new(true)),
+            };
+            let store = MemStore::default();
+            let res = run_with_stop(&sp, &other, &store, &flag);
+            let changes = sp.changes().join(", ");
+            assert!(flag.load(Ordering::SeqCst), "{name}: the stop was raised");
+            // both rooms are free again, whichever way it ended
+            assert!(store.lock_auto(ME).unwrap().got().is_some() && store.lock_auto("RINCON_K").unwrap().got().is_some(), "{name}: the locks are let go");
+            match ends {
+                Ends::Nothing => {
+                    let e = res.unwrap_err().to_string();
+                    assert_eq!(e, msg!("move-stopped-nothing", room = "Fake Room"), "{name}");
+                    assert_eq!(sp.changes().len(), set_up, "{name}: not one call changed anything: {changes}");
+                    assert_eq!(sp.volume_of("RINCON_K"), kitchen_was, "{name}");
+                    assert!(sp.mode_log().is_empty() && other.mode_log().is_empty(), "{name}: no play mode was written");
+                }
+                Ends::Back => {
+                    let e = res.unwrap_err().to_string();
+                    assert_eq!(e, msg!("move-stopped-back", room = "Fake Room", other = "Kitchen"), "{name}");
+                    assert!(!changes.contains("hands over"), "{name}: the hand-over was never sent: {changes}");
+                    // stopped before the join: Kitchen never joined, so the put-back had nothing to leave
+                    assert!(at != Some(("volume", 1)) || !changes.contains("joins"), "{name}: {changes}");
+                    assert_eq!(lead_of(&sp, ME), ME, "{name}");
+                    assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K", "{name}: Kitchen is on its own again");
+                    assert_eq!(sp.volume_of("RINCON_K"), kitchen_was, "{name}: Kitchen is as loud as it was");
+                    assert_eq!(sp.modes_now(), before, "{name}");
+                    assert!(sp.mode_log().is_empty() && other.mode_log().is_empty(), "{name}: no play mode was written");
+                }
+                Ends::Moved => {
+                    let said = res.unwrap();
+                    assert!(said.starts_with("The music moved from Fake Room to Kitchen, at volume"), "{name}: {said}");
+                    assert!(said.contains(&msg!("move-stop-too-late")), "{name}: says the stop came too late: {said}");
+                    assert!(changes.contains("hands over to RINCON_K"), "{name}: {changes}");
+                    assert!(said.contains(&msg!("move-quiet", room = "Fake Room")), "{name}: {said}");
+                    // Kitchen's queue has the play modes, as after a move that was not stopped
+                    assert_eq!(other.modes_now(), before, "{name}");
+                    if !was_with_us {
+                        assert_eq!(sp.volume_of("RINCON_K"), 30, "{name}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_stop_that_cannot_put_everything_back_says_so_and_names_the_stop() {
+        let (sp, other) = stoppable(false);
+        sp.fail_leave_room(true);
+        let flag = stop_after(&sp, "join", 1);
+        let e = run_with_stop(&sp, &other, &MemStore::default(), &flag).unwrap_err().to_string();
+        let stuck = msg!("move-failed-stuck", room = "Fake Room", other = "Kitchen", why = msg!("move-stop-why"));
+        assert!(e.starts_with(&stuck), "{e}");
+        assert!(e.contains(&msg!("move-turned-down", room = "Fake Room", other = "Kitchen")), "Kitchen is still turned down: {e}");
+        assert_eq!(sp.volume_of("RINCON_K"), 30);
+    }
+
+    #[test]
+    fn the_put_back_is_not_cut_short_by_the_stop_that_asked_for_it() {
+        // the layout is slow to show the change: the put-back waits for it, with the flag up the whole time
+        for slow in [0, 3] {
+            let (sp, other) = stoppable(false);
+            sp.lag_layout(slow);
+            let flag = stop_after(&sp, "join", 1);
+            let e = run_with_stop(&sp, &other, &MemStore::default(), &flag).unwrap_err().to_string();
+            assert_eq!(e, msg!("move-stopped-back", room = "Fake Room", other = "Kitchen"), "lag {slow}");
+            assert_eq!(sp.volume_of("RINCON_K"), 50, "lag {slow}: Kitchen's volume came back");
+        }
+    }
+
+    #[test]
+    fn a_stop_during_the_wait_for_the_hand_over_does_not_leave_the_outcome_unknown() {
+        // the speakers take a few readings to show the hand-over; the stop is already up while they are read
+        let (sp, other) = stoppable(false);
+        sp.lag_layout(4);
+        let flag = stop_after(&sp, "hand_over", 1);
+        let said = run_with_stop(&sp, &other, &MemStore::default(), &flag).unwrap();
+        assert!(said.starts_with("The music moved from Fake Room to Kitchen"), "{said}");
+        assert!(said.contains(&msg!("move-stop-too-late")), "{said}");
+    }
+
+    #[test]
+    fn a_stop_that_was_never_pressed_changes_nothing_about_a_move() {
+        let (sp, other) = stoppable(false);
+        let said = run_with_stop(&sp, &other, &MemStore::default(), &AtomicBool::new(false)).unwrap();
+        assert!(!said.contains(&msg!("move-stop-too-late")), "{said}");
+    }
+
+    #[test]
+    fn a_panic_while_the_play_modes_are_written_to_the_other_room_is_said() {
+        let (sp, _) = stoppable(false);
+        let calls = Arc::new(AtomicUsize::new(0));
+        let seen = calls.clone();
+        // the first look at Kitchen (is it quiet?) works; the one that writes the play modes panics
+        let open = move |_: Player| -> Box<dyn Speaker> {
+            if seen.fetch_add(1, Ordering::SeqCst) == 0 {
+                quiet(kitchen())
+            } else {
+                panic!("a bug while the play modes are written")
+            }
+        };
+        let said = move_with(&sp, &rooms(), &|_| None, &open, "Kitchen", &MemStore::default(), fast(17), false, &NEVER).unwrap();
+        assert!(said.starts_with("The music moved from Fake Room to Kitchen"), "{said}");
+        assert!(said.contains(&msg!("playmode-not-back", room = "Kitchen")), "{said}");
+    }
 }

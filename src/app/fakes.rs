@@ -52,6 +52,9 @@ impl Default for FakeModes {
     }
 }
 
+/// What a test runs after a step took effect (see `FakeSpeaker::after_step`).
+type StepHook = Box<dyn Fn(&str) + Send>;
+
 pub struct FakeSpeaker {
     player: Player,
     modes: Mutex<FakeModes>,
@@ -137,6 +140,8 @@ pub struct FakeSpeaker {
     fail_writes_of: Mutex<Vec<Setting>>,
     /// Called at the start of every write: a test uses it to do something while a restore is in the middle.
     on_write: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// Called after a volume, group or stop step took effect, with what it was: a test uses it to press Ctrl-C at an exact step.
+    after_step: Mutex<Option<StepHook>>,
     /// The next write of this setting takes effect and then answers with an error (once).
     fail_after_write: Mutex<Option<Setting>>,
     /// The next write of this setting takes effect and then panics (once).
@@ -393,6 +398,7 @@ impl FakeSpeaker {
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
             on_write: Mutex::new(None),
+            after_step: Mutex::new(None),
             fail_after_write: Mutex::new(None),
             panic_after_write: Mutex::new(None),
             queue: Mutex::new(Vec::new()),
@@ -687,6 +693,7 @@ impl FakeSpeaker {
         } else {
             self.room_volumes.lock().unwrap().insert(uuid.into(), v);
         }
+        self.stepped("volume");
     }
     /// The group volume calls that were made, in order.
     pub fn group_log(&self) -> Vec<String> {
@@ -873,6 +880,15 @@ impl FakeSpeaker {
     /// Run this at the start of every write from now on.
     pub fn on_write(&self, f: impl Fn() + Send + 'static) {
         *self.on_write.lock().unwrap() = Some(Box::new(f));
+    }
+    /// Run this after every volume, join, leave, hand-over and stop that took effect, with its name ("volume", "join", "leave", "hand_over", "stop").
+    pub fn after_step(&self, f: impl Fn(&str) + Send + 'static) {
+        *self.after_step.lock().unwrap() = Some(Box::new(f));
+    }
+    fn stepped(&self, what: &str) {
+        if let Some(f) = self.after_step.lock().unwrap().as_ref() {
+            f(what);
+        }
     }
 
     pub fn fail_writes_of(&self, setting: Setting) {
@@ -1329,6 +1345,7 @@ impl Speaker for FakeSpeaker {
                 s.format = AudioFormat(0);
             }
         });
+        self.stepped("stop");
         Ok(())
     }
     fn transport(&self) -> R<String> {
@@ -1530,6 +1547,7 @@ impl Speaker for FakeSpeaker {
         if self.error_after_hand_over.swap(false, Ordering::SeqCst) {
             return Err("DelegateGroupCoordinationTo failed (HTTP 500)".into());
         }
+        self.stepped("hand_over");
         Ok(())
     }
     fn room_volume(&self, room: &Player) -> R<i64> {
@@ -1682,6 +1700,7 @@ impl Speaker for FakeSpeaker {
             // it followed this room and follows another now
             self.edit(|s| s.grouped_with.retain(|n| *n != room.room));
         }
+        self.stepped("join");
         Ok(())
     }
     fn leave_room(&self, room: &Player) -> R<()> {
@@ -1695,6 +1714,7 @@ impl Speaker for FakeSpeaker {
         self.changes.lock().unwrap().push(format!("{} leaves", room.uuid));
         self.coordinators.lock().unwrap().remove(&room.uuid);
         self.edit(|s| s.grouped_with.retain(|n| *n != room.room));
+        self.stepped("leave");
         Ok(())
     }
 }

@@ -202,6 +202,25 @@ pub fn keys_on_told(store: &dyn Store, icon_runs: bool) -> R<String> {
     Ok(if icon_runs { said } else { format!("{said}\n{}", msg!("media-keys-icon-off", command = super::tray::RUN)) })
 }
 
+/// The switch in the window: what `keys_on_told` says, with the window's buttons in place of commands.
+pub fn keys_on_window(store: &dyn Store, icon_runs: bool) -> R<String> {
+    if store.load_media_keys() {
+        return Ok(msg!("media-keys-on-already"));
+    }
+    store.save_media_keys(true)?;
+    let said = msg!("media-keys-on-done-window", switch = msg!("window-more-keys"));
+    Ok(if icon_runs { said } else { format!("{said} {}", msg!("media-keys-icon-off-window", button = msg!("window-more-remote-start"))) })
+}
+
+/// The switch in the window, off.
+pub fn keys_off_window(store: &dyn Store) -> R<String> {
+    if !store.load_media_keys() {
+        return Ok(msg!("media-keys-off-none"));
+    }
+    store.save_media_keys(false)?;
+    Ok(msg!("media-keys-off-done-window", switch = msg!("window-more-keys")))
+}
+
 /// `tray keys off`.
 pub fn keys_off(store: &dyn Store) -> R<String> {
     if !store.load_media_keys() {
