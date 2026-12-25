@@ -31,6 +31,12 @@ pub fn built_in(name: &str) -> Option<Sound> {
     ])
 }
 
+/// The one name a built-in profile has, whatever the capitals: `Music`, `music` and `MUSIC` are the same profile.
+/// None for any other name. The name is not trimmed: a name with a space around it is not one of the four.
+pub fn built_in_key(name: &str) -> Option<&'static str> {
+    BUILT_IN.iter().copied().find(|b| b.eq_ignore_ascii_case(name))
+}
+
 /// What a built-in profile is for, in a few words.
 pub fn about(name: &str) -> Option<String> {
     BUILT_IN.iter().find(|b| **b == name).map(|&key| msg!("profile-about", profile = key))
@@ -75,7 +81,7 @@ fn check_name_on(name: &str, windows: bool) -> Result<(), String> {
     if windows && is_device_name(name) {
         return Err(msg!("profile-name-device", name = name));
     }
-    if BUILT_IN.contains(&name.to_lowercase().as_str()) {
+    if built_in_key(name).is_some() {
         return Err(msg!("profile-name-built-in", name = name));
     }
     Ok(())
@@ -84,6 +90,18 @@ fn check_name_on(name: &str, windows: bool) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_four_names_are_one_profile_whatever_the_capitals() {
+        for name in ["music", "Music", "MUSIC", "mUsIc"] {
+            assert_eq!(built_in_key(name), Some("music"), "{name}");
+            assert!(check_name(name).is_err(), "{name} is not a new name");
+        }
+        assert_eq!(built_in_key("Film"), Some("film"));
+        for other in ["musicc", " music", "music ", "my music", ""] {
+            assert_eq!(built_in_key(other), None, "{other:?}");
+        }
+    }
 
     #[test]
     fn every_built_in_exists_and_stays_in_range() {

@@ -6,7 +6,7 @@ use super::alarm::Recurrence;
 use super::format::Layout;
 use super::now::Source;
 use crate::i18n::{list_and, msg};
-use super::profile::{check_name, BUILT_IN};
+use super::profile::{built_in_key, check_name};
 use super::setting::{Setting, Value};
 use super::state::Capabilities;
 
@@ -356,7 +356,7 @@ impl Rule {
             }
             Some(_) => {
                 let profile = name.join(" ");
-                if !BUILT_IN.contains(&profile.to_lowercase().as_str()) {
+                if built_in_key(&profile).is_none() {
                     check_name(&profile)?;
                 }
                 Action::Profile(profile)

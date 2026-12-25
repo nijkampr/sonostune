@@ -115,6 +115,13 @@ pub fn take(rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store: &dyn Store, a
             _ => problems.push(msg!("backup-profile-unread", name = name)),
         }
     }
+    // the own version of a built-in profile: one that can't be read is left out and said, never kept as the original
+    for key in store.changed_built_ins() {
+        match store.load_profile(&key) {
+            Ok(Some(sound)) => b.built_ins.push((key, sound.into_iter().filter(|(s, _)| *s != Setting::TvVolume).collect())),
+            _ => problems.push(msg!("backup-profile-unread", name = key)),
+        }
+    }
     match clock.alarms() {
         Ok(list) => {
             let mut odd = list.unreadable;
@@ -230,6 +237,13 @@ impl Step {
                     msg!("backup-line-alarm", summary = summary)
                 } else {
                     msg!("backup-line-alarm-chime", summary = summary, plays = plays.as_str())
+                }
+            }
+            Step::Profile { name, old, .. } if crate::domain::profile::built_in_key(name).is_some() => {
+                if old.is_some() {
+                    msg!("backup-line-own-replace", name = name.as_str())
+                } else {
+                    msg!("backup-line-own-add", name = name.as_str())
                 }
             }
             Step::Profile { name, old, .. } => {
@@ -531,7 +545,7 @@ fn plan_local(plan: &mut Plan, b: &Backup, store: &dyn Store) {
 
 /// `windows`: whether a file named like a device can't be made. Apart so a test can say it on any system.
 fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) {
-    for (name, sound) in &b.profiles {
+    for (name, sound) in b.profiles.iter().chain(&b.built_ins) {
         // a backup from a Mac or Linux may hold a name Windows keeps for devices: that one is left out and said, the rest comes back
         if windows && crate::domain::profile::is_device_name(name) {
             plan.warnings.push(msg!("backup-profile-windows", name = name.as_str()));
@@ -951,6 +965,8 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
             Undo::Set { room, setting, from } => room_at(rooms, room).and_then(|sp| sp.write(setting, from)).map(|_| true),
             Undo::Alarm(id) => clock.destroy(&id).map(|_| true),
             Undo::Profile { old: Some(old), name } => store.save_profile(&name, &old).map(|_| true),
+            // the own version of a built-in profile that was new is taken away again: the original is back
+            Undo::Profile { old: None, name } if crate::domain::profile::built_in_key(&name).is_some() => store.remove_profile(&name).map(|_| true),
             // a profile that was new is left: it is harmless, and `remove` takes it away when the person wants
             Undo::Profile { old: None, .. } => Ok(false),
             Undo::Pins(old) => store.save_pins(&old).map(|_| true),
@@ -1156,6 +1172,55 @@ mod tests {
         assert!(!report.put_back.is_empty() && report.stuck.is_empty() && !report.not_done.is_empty());
         let text = report.text();
         assert!(text.contains("Stopped halfway: Kitchen: treble") && text.contains("failed") && text.contains("put back as they were") && text.contains("Not tried") && text.contains("sonostune restore"), "{text}");
+    }
+
+    #[test]
+    fn your_own_version_of_a_built_in_profile_is_kept_and_put_back_and_a_failed_restore_takes_a_new_one_away_again() {
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        store.save_profile("Music", &vec![(Setting::Bass, Value::Level(4))]).unwrap();
+        store.save_profile("evening", &vec![(Setting::Bass, Value::Level(2))]).unwrap();
+        store.save_pins(&["Kitchen".to_string()]).unwrap();
+        let taken = take(&[&l, &k], &l, &store, 1_000).unwrap();
+        assert!(taken.problems.is_empty(), "{:?}", taken.problems);
+        assert_eq!(taken.backup.built_ins, [("music".to_string(), vec![(Setting::Bass, Value::Level(4))])]);
+        assert_eq!(taken.backup.profiles.len(), 1, "it is not one of the saved profiles");
+        let b = decode(&encode(&taken.backup)).unwrap();
+
+        // a folder with nothing: the restore gives music your sound again, and says so in the preview
+        let (l2, k2, fresh) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l2, &k2];
+        let p = plan(&b, &rooms, &l2, &fresh);
+        assert!(p.text().contains("Give 'music' your own sound from the backup"), "{}", p.text());
+        assert!(fresh.changed_built_ins().is_empty(), "looking changes nothing");
+        let report = apply_now(&p, &rooms, &l2, &fresh);
+        assert!(report.is_ok(), "{}", report.text());
+        assert_eq!(fresh.load_profile("MUSIC").unwrap(), Some(vec![(Setting::Bass, Value::Level(4))]));
+        assert!(fresh.saved_profiles().contains(&"evening".to_string()) && !fresh.saved_profiles().contains(&"music".to_string()));
+        // the same restore again has nothing to change in it
+        assert!(!plan(&b, &rooms, &l2, &fresh).text().contains("music"));
+        // another own sound is replaced, and the preview says so
+        fresh.save_profile("music", &vec![(Setting::Bass, Value::Level(-2))]).unwrap();
+        assert!(plan(&b, &rooms, &l2, &fresh).text().contains("Replace your own sound for 'music' with the one in the backup"));
+
+        // a step that fails later takes the new own version away again: the original is back
+        let (l3, k3, again) = wrecked();
+        let rooms3: [&dyn Speaker; 2] = [&l3, &k3];
+        let p3 = plan(&b, &rooms3, &l3, &again);
+        again.fail_pin_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let report = apply_now(&p3, &rooms3, &l3, &again);
+        assert!(!report.is_ok());
+        assert!(again.changed_built_ins().is_empty(), "the original sound of music is back");
+        assert!(report.stuck.iter().all(|s| !s.contains("music")), "{:?}", report.stuck);
+    }
+
+    #[test]
+    fn an_own_version_that_cannot_be_read_is_left_out_of_the_backup_and_said() {
+        let (l, store) = (living(), MemStore::default());
+        store.save_profile("music", &vec![(Setting::Bass, Value::Level(4))]).unwrap();
+        store.damage_own_profile("music");
+        let taken = take(&[&l], &l, &store, 1_000).unwrap();
+        assert!(taken.backup.built_ins.is_empty());
+        assert!(taken.problems.iter().any(|p| p.contains("music") && p.contains("could not be read")), "{:?}", taken.problems);
     }
 
     #[test]
@@ -1372,11 +1437,11 @@ mod tests {
     #[test]
     fn a_profile_with_a_name_the_file_cannot_hold_is_left_out_and_said() {
         let (l, k, store) = (living(), kitchen(), MemStore::default());
-        store.save_profile("film", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        store.save_profile("a/b", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
         store.save_profile("fine one", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
         let taken = take(&[&l, &k], &l, &store, 1).unwrap();
         assert_eq!(taken.backup.profiles.len(), 1);
-        assert!(taken.problems[0].contains("'film'"), "{:?}", taken.problems);
+        assert!(taken.problems[0].contains("'a/b'"), "{:?}", taken.problems);
         assert!(decode(&encode(&taken.backup)).is_ok());
     }
 

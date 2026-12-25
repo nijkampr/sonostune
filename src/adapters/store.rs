@@ -93,6 +93,27 @@ fn read_lines(txt: &str, parse: impl Fn(Setting, &str) -> Result<crate::domain::
         .collect()
 }
 
+/// The folder with the person's own version of each built-in profile.
+const OWN_PROFILES: &str = "own-profiles";
+
+/// An own version of a built-in profile, read strictly: a line that makes no sense, or no setting at all, is damage and not
+/// something to skip, because a skipped line would quietly change the sound of a button.
+fn own_from_text(txt: &str) -> Option<Sound> {
+    let lines = txt.trim_start_matches('\u{feff}').lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with('#'));
+    let mut sound: Sound = Vec::new();
+    for l in lines {
+        let (k, v) = l.split_once('=')?;
+        let s = Setting::from_key(k)?;
+        sound.push((s, s.parse(v).ok()?));
+    }
+    (!sound.is_empty()).then_some(sound)
+}
+
+/// What to say about an own version that can't be read: it says how to put the original back and how to save again.
+fn own_damaged(key: &str, path: &Path) -> Box<dyn std::error::Error + Send + Sync> {
+    msg!("store-own-damaged", name = key, file = path.display().to_string(), remove = format!("sonostune remove {key}"), save = format!("sonostune save {key}")).into()
+}
+
 /// The comment line that starts an undo file with the identity of its step.
 const STEP_MARK: &str = "# step ";
 
@@ -311,7 +332,13 @@ impl FileStore {
         Ok(self.file("notes")?.join(format!("{}.json", safe_name(room))))
     }
 
+    /// A saved profile is `profiles/<name>.kv`. The own version of a built-in one is `own-profiles/<name>.kv` with the name in
+    /// small letters, whatever the capitals asked for, so it is one file on every system. An older sonostune has no such
+    /// folder in its list and never looks in it.
     fn profile_path(&self, name: &str) -> R<PathBuf> {
+        if let Some(key) = profile::built_in_key(name) {
+            return Ok(self.file(OWN_PROFILES)?.join(format!("{key}.kv")));
+        }
         profile::check_name(name)?;
         Ok(self.file("profiles")?.join(format!("{name}.kv")))
     }
@@ -824,8 +851,11 @@ impl Store for FileStore {
 
     fn load_profile(&self, name: &str) -> R<Option<Sound>> {
         let Ok(path) = self.profile_path(name) else { return Ok(None) };
+        let own = profile::built_in_key(name);
         match read_capped(&path, MAX_SMALL_FILE) {
+            Ok(Some(t)) if own.is_some() => own_from_text(&t).map(Some).ok_or_else(|| own_damaged(own.unwrap_or_default(), &path)),
             Ok(t) => Ok(t.map(|t| from_text(&t))),
+            Err(Unread::TooBig(_)) if own.is_some() => Err(own_damaged(own.unwrap_or_default(), &path)),
             Err(Unread::TooBig(size)) => Err(msg!("store-file-too-big", file = path.display().to_string(), size = size).into()),
             // not "no such profile": say the file is there and can't be read
             Err(e) => Err(msg!("store-profile-cant-read", name = name, file = path.display().to_string(), why = e.why()).into()),
@@ -833,9 +863,14 @@ impl Store for FileStore {
     }
 
     fn remove_profile(&self, name: &str) -> R<bool> {
-        // the same check as saving: a built-in name or a name that reaches out of the folder never gets to a file
+        // the same check as saving: a name that reaches out of the folder never gets to a file; a built-in name is its own version
         let path = self.profile_path(name)?;
         remove_retrying(&path, |p| fs::remove_file(p), RETRY_PAUSE).map_err(|e| msg!("store-profile-cant-remove", name = name, file = path.display().to_string(), why = crate::i18n::io_reason(&e)).into())
+    }
+
+    fn changed_built_ins(&self) -> Vec<String> {
+        let dir = self.file(OWN_PROFILES).ok();
+        profile::BUILT_IN.iter().filter(|key| dir.as_ref().is_some_and(|d| d.join(format!("{key}.kv")).is_file())).map(|k| k.to_string()).collect()
     }
 
     fn saved_profiles(&self) -> Vec<String> {
@@ -846,6 +881,8 @@ impl Store for FileStore {
                     .map(|e| e.path())
                     .filter(|p| p.extension().is_some_and(|e| e == "kv"))
                     .filter_map(|p| p.file_stem().and_then(|s| s.to_str()).map(str::to_string))
+                    // a file by hand with a built-in name is not a saved profile: the own version lives in its own folder
+                    .filter(|n| profile::built_in_key(n).is_none())
                     .collect()
             })
             .unwrap_or_default();
@@ -1907,10 +1944,15 @@ mod tests {
                 std::thread::spawn(move || {
                     let store = FileStore::at(dir);
                     for i in 0..4 {
-                        store.add_left(&entry(t, i)).unwrap();
+                        // a slow computer can hold the lock past the 3 seconds one try waits: "busy" is an answer, so ask again
+                        let tries = (0..20).find_map(|_| match store.add_left(&entry(t, i)) {
+                            Err(crate::app::ports::NotKept::Busy) => None,
+                            other => Some(other),
+                        });
+                        tries.expect("still busy after 20 tries").unwrap();
                         if i == 1 {
                             // "Got it" for the first one, while the others add theirs
-                            store.clear_left(&[entry(t, 0)]);
+                            assert!((0..20).any(|_| store.clear_left(&[entry(t, 0)])), "not cleared after 20 tries");
                         }
                     }
                 })
@@ -3125,6 +3167,58 @@ mod tests {
     }
 
     #[test]
+    fn your_own_version_of_a_built_in_profile_is_one_file_whatever_the_capitals_and_apart_from_the_saved_ones() {
+        let s = temp_store("own-builtin");
+        let dir = s.dir().unwrap().to_path_buf();
+        let sound = vec![(Setting::Sub, Value::Level(-2)), (Setting::Night, Value::On(true))];
+        s.save_profile("Music", &sound).unwrap();
+        s.save_profile("evening", &sound).unwrap();
+        assert!(dir.join("own-profiles").join("music.kv").is_file(), "one file, in small letters");
+        assert!(!dir.join("profiles").join("music.kv").exists() && !dir.join("profiles").join("Music.kv").exists(), "an older version never sees it as a profile");
+        assert_eq!(s.saved_profiles(), ["evening"]);
+        assert_eq!(s.changed_built_ins(), ["music"]);
+        for name in ["music", "MUSIC", "mUsIc"] {
+            assert_eq!(s.load_profile(name).unwrap(), Some(sound.clone()), "{name}");
+        }
+        assert_eq!(s.load_profile("film").unwrap(), None);
+        s.save_profile("MUSIC", &vec![(Setting::Sub, Value::Level(1))]).unwrap();
+        assert_eq!(fs::read_dir(dir.join("own-profiles")).unwrap().count(), 1, "capitals never make a second file");
+        // a file by hand with a built-in name among the saved ones is not a saved profile
+        fs::write(dir.join("profiles").join("Film.kv"), "sub=1\n").unwrap();
+        assert_eq!(s.saved_profiles(), ["evening"]);
+        // removing puts the original back: the file is gone and the saved ones stay
+        assert!(s.remove_profile("Music").unwrap());
+        assert!(!s.remove_profile("music").unwrap(), "already the original");
+        assert!(s.changed_built_ins().is_empty() && s.load_profile("music").unwrap().is_none());
+        assert_eq!(s.saved_profiles(), ["evening"]);
+    }
+
+    #[test]
+    fn a_damaged_own_version_is_an_error_with_what_to_do_whatever_is_wrong_with_it() {
+        let s = temp_store("own-damaged");
+        let dir = s.dir().unwrap().to_path_buf();
+        fs::create_dir_all(dir.join("own-profiles")).unwrap();
+        let file = dir.join("own-profiles").join("late.kv");
+        // a saved profile skips what makes no sense; an own version never does, because a skipped line would change a button's sound
+        for text in ["", "# nothing\n", "sub=3\nbass=banana\n", "sub=3\nwhatever\n", "nonsense=3\n", "\u{0}\u{1}garbage"] {
+            fs::write(&file, text).unwrap();
+            let e = s.load_profile("Late").unwrap_err().to_string();
+            assert!(e.contains("sonostune remove late") && e.contains("sonostune save late") && e.contains("late.kv"), "{text:?}: {e}");
+            assert_eq!(s.changed_built_ins(), ["late"], "it still shows as changed, so it can be put back");
+        }
+        // too big to be one
+        fs::write(&file, "sub=1\n".repeat(100_000)).unwrap();
+        assert!(s.load_profile("late").unwrap_err().to_string().contains("sonostune remove late"));
+        // a good one next to the same rules reads fine, with comments and a mark at the start
+        fs::write(&file, "\u{feff}# mine\nsub=3\nbass=-1\n").unwrap();
+        assert_eq!(s.load_profile("late").unwrap(), Some(vec![(Setting::Sub, Value::Level(3)), (Setting::Bass, Value::Level(-1))]));
+        // saving again replaces a damaged one
+        fs::write(&file, "junk").unwrap();
+        s.save_profile("late", &vec![(Setting::Sub, Value::Level(2))]).unwrap();
+        assert!(s.load_profile("late").is_ok());
+    }
+
+    #[test]
     fn a_saved_profile_is_removed_by_name_and_only_that_file() {
         let s = temp_store("profile-remove");
         let sound = vec![(Setting::Sub, Value::Level(-2))];
@@ -3140,9 +3234,9 @@ mod tests {
         assert!(!s.remove_profile("movie night").unwrap());
         assert!(!s.remove_profile("never saved").unwrap());
         assert_eq!(fs::read_to_string(dir.join("auto.txt")).unwrap(), "keep me\n");
-        // a name that would reach out of the folder, or is a built-in one, is refused and touches nothing
+        // a name that would reach out of the folder is refused and touches nothing
         fs::write(dir.join("evil.kv"), "sub=1\n").unwrap();
-        for bad in ["../evil", "..", "a/b", "film", "Music", "", " x", "x "] {
+        for bad in ["../evil", "..", "a/b", "", " x", "x "] {
             assert!(s.remove_profile(bad).is_err(), "{bad:?}");
         }
         assert!(dir.join("evil.kv").exists() && dir.join("auto.txt").exists());

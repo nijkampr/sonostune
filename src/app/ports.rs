@@ -821,13 +821,21 @@ pub trait Store: Send + Sync {
     /// None when there is no step. A step that is there but can't be read is an error that says what to do.
     fn load_group_undo(&self, room: &str) -> R<Option<GroupStep>>;
     fn clear_group_undo(&self, room: &str);
+    /// Keep a profile. One of the four built-in names (in any capitals) keeps the person's own version of it, apart from the
+    /// saved profiles: it is one version for all rooms and `saved_profiles` never lists it.
     fn save_profile(&self, name: &str, sound: &Sound) -> R<()>;
+    /// A saved profile, or for a built-in name the person's own version of it. None when there is none: the caller falls back
+    /// to the built-in sound, in one place (`control::profile_sound`). A own version that is there but damaged is an error that
+    /// says what to do, never None.
     fn load_profile(&self, name: &str) -> R<Option<Sound>>;
+    /// The profiles the person saved. The four built-in names are never in it, whatever they were changed to.
     fn saved_profiles(&self) -> Vec<String>;
-    /// Take a saved profile away. Ok(true): it was there and is gone. Ok(false): it was not there (someone else took it
-    /// first, or there never was one), which is not a failure. A name that can't be a saved profile (a built-in one, or
-    /// one that would reach outside the profiles folder) is an error, and nothing is touched. A failed removal is an error
-    /// that says what to do. Nothing else refers to a profile through the store: callers check the rules first.
+    /// The built-in profiles (their one name, in the order of `profile::BUILT_IN`) that have an own version, damaged or not.
+    fn changed_built_ins(&self) -> Vec<String>;
+    /// Take a saved profile away, or for a built-in name the person's own version (the original is back then). Ok(true): it was
+    /// there and is gone. Ok(false): it was not there (someone else took it first, or there never was one), which is not a
+    /// failure. A name that would reach outside the profiles folder is an error, and nothing is touched. A failed removal is an
+    /// error that says what to do. Nothing else refers to a profile through the store: callers check the rules first.
     fn remove_profile(&self, name: &str) -> R<bool>;
     fn remember(&self, player: &Player);
     fn remembered(&self) -> Option<Player>;

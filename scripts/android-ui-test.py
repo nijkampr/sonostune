@@ -294,6 +294,49 @@ class TopOfThePage(unittest.TestCase):
         self.assertEqual(run_ui(ui.place, [("title", (40, 300, 1040, 400), "button", False)], 2400, ["title"]), (0, "540 350"))
 
 
+def menu_tree(clip, box, items):
+    """A page that clips (a ListView) with a text box in it whose menu hangs under the box in the tree, as the app's tree has it (a made-up
+    copy of the dump of the failed run): the page's own control "save" under the box, and `items` (name, bounds) in the menu."""
+    node = '<node text="" class="android.widget.%s" package="p" content-desc="%s" bounds="[%d,%d][%d,%d]"%s'
+    menu = "".join(node % (("Button", name) + b + ("/>",)) for name, b in items)
+    field = (node % (("EditText", "") + box + (">",))
+             + node % (("View", "") + (0, 0, 0, 0) + (">",)) + menu + "</node></node>")
+    page = node % (("ListView", "") + clip + (">",)) + field + node % (("Button", "save", 57, 1330, 372, 1456, "/>")) + "</node>"
+    return '<hierarchy rotation="0"><node text="" class="android.widget.FrameLayout" package="p" bounds="[0,0][1080,2400]">' + page + "</node></hierarchy>"
+
+
+def find_in_menu_tree(clip, box, items, word):
+    with tempfile.TemporaryDirectory() as d:
+        path = os.path.join(d, "ui.xml")
+        with open(path, "w") as f:
+            f.write(menu_tree(clip, box, items))
+        return run_file(ui.find, path, "p", [word])
+
+
+class MenuOverTheEdgeOfThePage(unittest.TestCase):
+    """The menu of a text box is drawn over the page, not in it: a long press on a box that sits low (the page's end is above the keyboard)
+    opens a menu whose last item has its middle on or past the page's bottom edge, and it is there (the failed API 36 runs of 25 Dec)."""
+
+    CLIP = (57, 304, 1022, 1469)
+    BOX = (57, 1178, 1022, 1304)
+    MENU = [("Paste", (557, 1259, 977, 1385)), ("Select all", (557, 1406, 977, 1532))]
+
+    def test_a_menu_item_with_its_middle_past_the_edge_of_the_page_is_found_and_tapped(self):
+        self.assertEqual(find_in_menu_tree(self.CLIP, self.BOX, self.MENU, "Select all"), (0, "767 1469"))
+        self.assertEqual(find_in_menu_tree(self.CLIP, self.BOX, self.MENU, "Paste"), (0, "767 1322"))
+
+    def test_a_control_of_the_page_itself_past_the_edge_is_still_not_there(self):
+        # the same tree: "save" in the page, with its middle below the edge
+        self.assertEqual(find_in_menu_tree((57, 304, 1022, 1380), self.BOX, self.MENU, "save")[0], 1)
+
+    def test_a_menu_that_did_not_open_is_not_found(self):
+        self.assertEqual(find_in_menu_tree(self.CLIP, self.BOX, [], "Select all")[0], 1)
+        self.assertEqual(find_in_menu_tree(self.CLIP, self.BOX, self.MENU, "Cut")[0], 1)
+
+    def test_a_menu_item_with_no_place_is_not_tapped(self):
+        self.assertEqual(find_in_menu_tree(self.CLIP, self.BOX, [("Select all", (0, 0, 0, 0))], "Select all")[0], 1)
+
+
 # What the emulator's tree looks like (a real dump, shortened, with the made-up data of the fake speaker): clickable="false" on every node,
 # buttons are class android.widget.Button, the places of the bar and the headings are class android.view.View with a name, and the place
 # that is open has selected="true". Nodes that are out of the view have the bounds [0,0][0,0].
