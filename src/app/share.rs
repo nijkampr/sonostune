@@ -131,12 +131,22 @@ fn prepare_with(store: &dyn Store, text: &str, name: Option<&str>, over: bool) -
             crate::domain::profile::check_new_name(n)?;
             n.to_string()
         }
-        None => shared.name.clone().ok_or_else(|| msg!("share-needs-name"))?,
+        // a text named after one of the four needs the person's say-so, which only [import_over] has: here it needs another name
+        None => shared.name.clone().filter(|n| over || crate::domain::profile::built_in_key(n).is_none()).ok_or_else(|| msg!("share-needs-name"))?,
     };
     if !(over && crate::domain::profile::built_in_key(&name).is_some()) && store.load_profile(&name)?.is_some() {
         return Err(msg!("share-name-taken", name = name.as_str()).into());
     }
     Ok(Ready { name, sound: shared.sound })
+}
+
+/// The one of the four built-in profiles a shared text would become, so the window asks before it goes on: the name typed with it, or
+/// when none was typed the name the text came with. None for any other name and for a text that can't be read (the import says why).
+pub fn built_in_named(text: &str, typed: &str) -> Option<&'static str> {
+    match typed.trim() {
+        "" => share::decode(text_of_link(text).unwrap_or(text)).ok()?.name.and_then(|n| crate::domain::profile::built_in_key(&n)),
+        n => crate::domain::profile::built_in_key(n),
+    }
 }
 
 /// Save a prepared profile. The answer says what it sets and, when the room was read, what this room doesn't have.

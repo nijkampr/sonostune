@@ -318,7 +318,7 @@ pub(super) enum ProfileCmd {
     /// List the profiles
     #[command(alias = "ls")]
     Profiles,
-    /// Remove a profile you saved. It asks first. A profile an automatic rule uses stays. For film, music, late or party it puts the original back
+    /// Remove a profile you saved, or put back the original of film, music, late or party. It asks first. A profile an automatic rule uses stays. For film, music, late or party it takes your own sound away and the original is back
     Remove {
         #[arg(value_name = "SAVED_PROFILE")]
         name: String,
