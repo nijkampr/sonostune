@@ -4766,6 +4766,9 @@ window-hold-tip = Wissel zo lang naar het profiel hierboven en zet daarna het ge
 # The demo has made-up rooms, so a profile can't be held there.
 demo-no-hold = De demo kan geen uren wachten. Laat --for weg om het profiel nu te proberen.
 
+# { $command } is a command to type: keep it exactly as it is. Said after a scene ran in the demo.
+demo-scene-no-undo = In de demo begint elke run weer bij de verzonnen kamer, dus er valt later niets terug te draaien. Op je eigen speaker draait { $command } een scene terug.
+
 ## Blind listening test (src/app/blind.rs, #130)
 # { $min } and { $max } are numbers.
 blind-bad-rounds = Het aantal rondes loopt van { $min } tot { $max }. Kies een getal in dat bereik en probeer het opnieuw.
@@ -6153,6 +6156,18 @@ scene-undo-hint = Om het terug te draaien, typ je { $command }. Dat zet de volum
 # { $why } is the reason.
 scene-no-undo = Er is niets veranderd, omdat de scene geen manier terug kon bewaren ({ $why }). Controleer of er in de instellingenmap geschreven kan worden en probeer het opnieuw.
 
+# { $room } is a room name. Nothing was changed.
+scene-room-busy = { $room } is bezig met iets anders, zoals een meting, een wekker die zacht aanzwelt of een vastgehouden profiel. Er is niets veranderd. Probeer het opnieuw als het klaar is.
+
+# Another rule or scene is moving rooms. Nothing was changed.
+scene-grouping-busy = Een andere regel of scene verplaatst nu kamers. Er is niets veranderd. Probeer het zo meteen opnieuw.
+
+# { $why } is the reason. Nothing was changed.
+scene-cant-lock = Kon niet zeker stellen dat niets anders deze kamers verandert ({ $why }). Er is niets veranderd. Controleer of er in de instellingenmap geschreven kan worden en probeer het opnieuw.
+
+# Said when the scene or its way back changed while the program got ready. Nothing was changed.
+scene-changed = De scene veranderde terwijl sonostune zich klaarmaakte. Er is niets veranderd. Probeer het opnieuw.
+
 # { $room } is a room name. { $level } is a volume.
 scene-did-volume = { $room } staat nu op volume { $level }.
 
@@ -6183,11 +6198,17 @@ scene-step-music = de muziek
 # { $steps } is a list of what was not done. { $why } is a sentence that says why and what to do.
 scene-not-tried = Niet gedaan: { $steps }. { $why }
 
-# { $command } is a command to type: keep it exactly as it is.
-scene-why-volumes = Ze wachten tot elk volume is ingesteld. Voer de scene opnieuw uit, of typ { $command } om terug te zetten wat veranderd is.
+# Said after the volumes that could not be set. A whole sentence follows it: `scene-why-undo` or `scene-why-unchanged`.
+scene-why-volumes = Ze wachten tot elk volume is ingesteld. Voer de scene opnieuw uit.
 
-# { $command } is a command to type: keep it exactly as it is.
-scene-why-group = De muziek start pas als elke kamer is aangesloten. Voer de scene opnieuw uit, of typ { $command } om terug te zetten wat veranderd is.
+# Said after the music that was not started. A whole sentence follows it: `scene-why-undo` or `scene-why-unchanged`.
+scene-why-group = De muziek start pas als elke kamer is aangesloten. Voer de scene opnieuw uit.
+
+# { $command } is a command to type: keep it exactly as it is. Said only when this run changed something.
+scene-why-undo = Om terug te zetten wat veranderd is, typ je { $command }.
+
+# Said when this run changed nothing, so there is no undo to offer.
+scene-why-unchanged = Er is niets veranderd.
 
 # { $room } is a room name. { $profile } is the name of a sound profile.
 scene-did-sound = { $room } heeft nu het geluidsprofiel { $profile }.
@@ -6237,8 +6258,8 @@ scene-undo-gone = { $room } staat nu niet in het netwerk, dus het blijft zoals h
 # { $room } is a room name. { $level } is a volume.
 scene-undo-volume = { $room } staat weer op volume { $level }.
 
-# { $room } is a room name. { $why } is the reason.
-scene-undo-failed-volume = Kon het volume van { $room } niet terugzetten ({ $why }).
+# { $room } is a room name. { $level } is the volume it should go back to. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+scene-undo-failed-volume = Kon het volume van { $room } niet terugzetten ({ $why }). Typ { $command } om deze kamer opnieuw te proberen, of zet het volume zelf op { $level }.
 
 # { $room } is a room name. { $level } is the volume it has now.
 scene-undo-volume-moved = Het volume van { $room } is sindsdien veranderd, dus het blijft op { $level }.
@@ -6246,8 +6267,8 @@ scene-undo-volume-moved = Het volume van { $room } is sindsdien veranderd, dus h
 # { $room } is a room name.
 scene-undo-sound = Het geluid van { $room } is teruggezet.
 
-# { $room } is a room name. { $why } is the reason.
-scene-undo-failed-sound = Kon het geluid van { $room } niet terugzetten ({ $why }).
+# { $room } is a room name. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+scene-undo-failed-sound = Kon het geluid van { $room } niet terugzetten ({ $why }). Typ { $command } om deze kamer opnieuw te proberen, of zet het geluid zelf terug.
 
 # { $room } is a room name.
 scene-undo-sound-moved = Het geluid van { $room } is sindsdien veranderd, dus het blijft zoals het is.
@@ -6255,14 +6276,20 @@ scene-undo-sound-moved = Het geluid van { $room } is sindsdien veranderd, dus he
 # { $room } is a room name.
 scene-undo-group = { $room } staat weer waar het stond.
 
-# { $room } is a room name. { $why } is the reason.
-scene-undo-failed-group = Kon { $room } niet terugzetten in de groep ({ $why }).
+# { $room } is a room name. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+scene-undo-failed-group = Kon { $room } niet terugzetten in de groep ({ $why }). Typ { $command } om deze kamer opnieuw te proberen, of zet de kamer zelf terug in de groep.
 
 # { $room } is a room name.
 scene-undo-group-moved = { $room } is sindsdien naar een andere groep verplaatst, dus het blijft daar.
 
 # { $room } is a room name.
 scene-undo-lead-busy = Andere kamers spelen nog samen met { $room }, dus het blijft waar het is.
+
+# { $count } is how many rooms. { $rooms } is a list of room names. Said after a scene that was saved again with other rooms.
+scene-undo-lost-group = { $count ->
+    [one] { $rooms } deed mee in een eerdere run van deze scene maar zit er nu niet meer in, dus terugdraaien kan de groep niet terugzetten.
+   *[other] { $rooms } deden mee in een eerdere run van deze scene maar zitten er nu niet meer in, dus terugdraaien kan de groepen niet terugzetten.
+  }
 
 # { $title } is the title of a favourite.
 scene-undo-music = { $title } blijft spelen. Terugdraaien kan het niet stoppen en brengt niet terug wat eerder speelde. Zet het op pauze als je het niet wilt.

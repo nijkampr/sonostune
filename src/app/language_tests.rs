@@ -1576,7 +1576,7 @@ fn scenes_say_everything_in_the_language() {
         // the plan and the report
         let plan = scene::plan(&sp, &open, &store, "Dinner", false).unwrap();
         assert!(plan.text().lines().filter(|l| !l.trim().is_empty()).all(|l| marked(l.trim_start())), "{}", plan.text());
-        let report = scene::run(&sp, &store, plan, false);
+        let report = scene::run_named(&sp, &open, &store, "Dinner", false, false).unwrap();
         assert!(report.ok(), "{}", report.text());
         assert!(report.text().lines().filter(|l| !l.trim().is_empty()).all(|l| marked(l.trim_start())), "{}", report.text());
         // a failed run, and undo
@@ -1584,7 +1584,7 @@ fn scenes_say_everything_in_the_language() {
         assert!(undone.lines().filter(|l| !l.trim().is_empty()).all(|l| marked(l.trim_start())), "{undone}");
         assert!(marked(&scene::undo(&sp, &open, &store).unwrap_err().to_string()));
         sp.fail_volume_of("RINCON_L");
-        let failed = scene::run(&sp, &store, scene::plan(&sp, &open, &store, "Dinner", false).unwrap(), false);
+        let failed = scene::run_named(&sp, &open, &store, "Dinner", false, false).unwrap();
         assert!(failed.text().lines().filter(|l| !l.trim().is_empty()).all(|l| marked(l.trim_start())), "{}", failed.text());
         assert!(marked(&scene::finish(&failed).unwrap_err().to_string()));
         sp.set_layout_rooms(vec![k.clone()]);

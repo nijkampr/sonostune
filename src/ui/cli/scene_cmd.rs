@@ -47,11 +47,10 @@ pub(super) fn scene_run(room: Option<&str>, store: &dyn Store, name: &str, dry_r
     // a scene that is not there is said before a speaker is asked for
     scene::get(store, name)?;
     let sp = speaker(room)?;
-    let plan = scene::plan(&sp, &open_room, store, name, anyway)?;
     if dry_run {
-        return Ok(scene::Outcome::Plan(plan.text()));
+        return Ok(scene::Outcome::Plan(scene::plan(&sp, &open_room, store, name, anyway)?.text()));
     }
-    Ok(scene::Outcome::Ran(scene::run(&sp, store, plan, yes)))
+    Ok(scene::Outcome::Ran(scene::run_named(&sp, &open_room, store, name, anyway, yes)?))
 }
 
 /// `undo`: a scene's step first when the room has no newer step of its own.

@@ -32,11 +32,14 @@ Rooms are kept by their unit id, with the name kept for people. Rename a room in
 - Every room must be there and answer. If not, it says which, and nothing changes.
 - Volume limits (`ceiling`) hold. A room whose limit is lower than the scene's volume gets the limit, and the answer says so.
 - A room with a fixed volume is skipped, with a line.
+- A room whose volume the scene keeps (the scene has no volume for it) is never touched, also when it is above its limit: the limit only holds back a volume the scene sets, and a scene never makes a room louder than its limit. A volume the scene sets above the limit goes to the limit, even when the room is louder than that now.
+- The rooms of the scene are held while it runs, the same way a measurement or a held profile holds a room, and so is the grouping lock the automatic rules take. A room that is busy (a measurement, a soft alarm, a held profile) is refused with a sentence, and so is a run while a rule is moving rooms. Nothing changes then. The wait is short and has an end, and the rooms are always taken in the same order, so two commands never wait on each other for ever.
 - A room that shows the TV is not taken along without a word: it loses the TV sound while it is grouped. Add `--anyway` to take it along. Without it nothing changes.
 - A room that leads rooms outside the scene is not taken apart. The answer names the rooms and says to ungroup them first. The same goes for the first room of the scene: rooms that play with it and are not in the scene would play the scene's music too, so the answer names them and says to ungroup them first. `--anyway` does not allow this.
 - If the scene has a favourite and the first room shows the TV, the favourite would replace the TV. That needs `--anyway` too.
 - A room that already plays gets louder at once when its volume goes up. The plan (`--dry-run`) says which rooms. The volumes are set before the rooms join and before the music starts, but a room that plays now is not silenced while it changes.
 - A muted room stays muted. Its volume is set, and the plan and the answer say so.
+- The plan is read after the rooms are held, so what it sees is what the steps act on.
 - The way back is saved before anything changes. If it cannot be saved, nothing changes and the answer says so.
 
 Then it changes, in this order:
@@ -45,6 +48,8 @@ Then it changes, in this order:
 2. **The sound profile.** A room that fails is named, and the others carry on.
 3. **The group.** The first room leads. A room that fails to join is named, and the others carry on.
 4. **The favourite.** Only when the volumes were set and every room joined. A favourite that would replace the speaker's queue waits for `--yes`, and the answer says so.
+
+A run that stops early says how to put back what changed (`sonostune undo`) only when it changed something. When it changed nothing, it says that, and `undoable` in `--json` is false: `undo` would take back an earlier scene.
 
 The answer lists, room by room, what was done, what was left alone and what was not tried. A run that did not do everything ends with a failing exit code (`partly_done` in `--json`).
 
@@ -60,9 +65,13 @@ Which speakers form one set (a stereo pair, a Sub, rear speakers) is never touch
 
 It only puts back what is still as the scene left it. A volume you moved since, a setting you changed since, or a room that was moved to another group since is left as it is, and the answer names it. A room that is gone is named too. A room that still leads other rooms stays where it is.
 
-**What undo cannot put back:** what played before the scene, and the music the scene started. The favourite keeps playing, and the answer says so. Pause it yourself. If a room has a newer change of its own (you changed its bass after the scene), `undo` takes that change back first, as it always did, and the scene's step stays for the other rooms. The next scene replaces the step. One scene keeps one undo step. Run the same scene again (or run it with `--yes` after it asked) and the step still goes back to before the first run: a room, a setting or a group that is still as the earlier run left it keeps the earlier value, and what you changed in between counts from where it is now. A different scene replaces the step. A run that changes nothing leaves the step as it was. A run that stops halfway keeps only what it really changed, so undo says nothing about a room it never touched.
+`undo` holds the rooms of the step and the grouping lock like a run does, and says which room is busy.
 
-The window and the phone do not have scenes yet. For now they are a command line feature. `sonostune --demo scene run Evening` tries the whole flow on the made-up room: nothing is saved and nothing is sent.
+**When a part cannot be put back,** the answer names the room, says what failed and says what to do: type `sonostune undo` again to try that part once more, or set it yourself. The step is not used up: what went back, and what you changed since, leaves it, and what failed stays. A second `undo` then tries only that part and leaves the rest alone. The step is only removed when nothing is left, so a crash halfway loses nothing: a second `undo` is safe, because a part that is already back is left alone. You can try as often as you like, and the step stays until it all went back or the next scene replaces it.
+
+**What undo cannot put back:** what played before the scene, and the music the scene started. The favourite keeps playing, and the answer says so. Pause it yourself. If a room has a newer change of its own (you changed its bass after the scene), `undo` takes that change back first, as it always did, and the scene's step stays for the other rooms. The next scene replaces the step. One scene keeps one undo step. Run the same scene again (or run it with `--yes` after it asked) and the step still goes back to before the first run: a room, a setting or a group that is still as the earlier run left it keeps the earlier value, and what you changed in between counts from where it is now. A scene saved again under the same name with fewer rooms keeps what the earlier run changed in the rooms it lost, so undo still puts their volume and sound back. Their group goes back only when the same room leads; when it cannot, the answer of the run names the rooms. A different scene replaces the step. A run that changes nothing leaves the step as it was. A run that stops halfway keeps only what it really changed, so undo says nothing about a room it never touched.
+
+The window and the phone do not have scenes yet. For now they are a command line feature. `sonostune --demo scene run Evening` tries the whole flow on the made-up room: nothing is saved and nothing is sent. Every run of the demo starts again, so `--demo undo` has nothing to take back later, and the answer of the run says so instead of offering undo (`undoable` is false there).
 
 ## Scripts
 

@@ -253,12 +253,13 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                 SceneCmd::List => say(scene_list(store)?, json::scenes(&sc::list(store)?)),
                 SceneCmd::Show { name } => say(sc::show(store, &name)?, json::scenes(&[sc::get(store, &name)?])),
                 SceneCmd::Run { name, dry_run, anyway, yes } => {
-                    let plan = sc::plan(sp, &open, store, &name, anyway)?;
                     if dry_run {
-                        let text = plan.text();
+                        let text = sc::plan(sp, &open, store, &name, anyway)?.text();
                         say(text.clone(), json::ok(&text));
                     } else {
-                        let report = sc::run(sp, store, plan, yes);
+                        let mut report = sc::run_named(sp, &open, store, &name, anyway, yes)?;
+                        // every run of the demo starts again from the made-up room: a later `undo` has nothing to take back, so none is offered
+                        report.undoable = false;
                         if json {
                             let line = json::scene_run(&report);
                             if !report.ok() {
@@ -267,6 +268,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                             say_line(&mark_json(&line));
                         } else {
                             println!("{}", sc::finish(&report)?);
+                            println!("{}", msg!("demo-scene-no-undo", command = "sonostune undo"));
                         }
                     }
                 }
@@ -334,7 +336,7 @@ mod tests {
         let before = w.sp.read().unwrap();
         let plan = scene::plan(&w.sp, &open, &w.store, "evening", false).unwrap();
         assert!(plan.text().contains("20"), "{}", plan.text());
-        let report = scene::run(&w.sp, &w.store, plan, false);
+        let report = scene::run_named(&w.sp, &open, &w.store, "evening", false, false).unwrap();
         assert!(report.ok(), "{}", report.text());
         assert_eq!(w.sp.read().unwrap().volume, 20);
         scene::undo(&w.sp, &open, &w.store).unwrap();

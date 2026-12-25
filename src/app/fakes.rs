@@ -651,6 +651,10 @@ impl FakeSpeaker {
     pub fn fail_volume_of(&self, uuid: &str) {
         self.fail_room_volume.lock().unwrap().push(uuid.into());
     }
+    /// Setting the volume of this room works again.
+    pub fn heal_volume_of(&self, uuid: &str) {
+        self.fail_room_volume.lock().unwrap().retain(|u| u != uuid);
+    }
     /// The group volume calls fail.
     pub fn fail_group_volume(&self, on: bool) {
         self.fail_group_volume.store(on, Ordering::SeqCst)
