@@ -225,7 +225,7 @@ impl Step {
             Step::Set { name, setting, from, to, .. } if from.level_differs(*to) => msg!("backup-line-speech-level", room = name.as_str(), name = setting.name()),
             Step::Set { name, setting, from, to, .. } => msg!("backup-line-set", room = name.as_str(), name = setting.name(), from = setting.shown(*from), to = setting.shown(*to)),
             Step::Alarm { name, alarm, plays } => {
-                let summary = Row { alarm: alarm.clone(), room: Some(name.clone()), with: Vec::new() }.summary();
+                let summary = Row { alarm: alarm.clone(), room: Some(name.clone()), with: Vec::new(), soft: None }.summary();
                 if plays.is_empty() {
                     msg!("backup-line-alarm", summary = summary)
                 } else {
@@ -891,7 +891,7 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     // the group's real leader plays or can't be told: joining would start sound
                     let leader = real_lead(rooms, *lead_room).ok().filter(|i| !plays(rooms[*i]));
                     let Some(leader) = leader else {
-                        let command = format!("sonostune --room \"{name}\" group \"{lead_name}\"");
+                        let command = format!("sonostune --room {} group {}", super::regroup::shell_word(name), super::regroup::shell_word(lead_name));
                         report.skipped.push(msg!("backup-join-skipped", room = name.as_str(), lead = lead_name.as_str(), command = command));
                         return Ok(None);
                     };
@@ -1390,7 +1390,7 @@ mod tests {
         assert!(report.is_ok());
         assert!(k.changes().is_empty(), "no join: that would start sound in the kitchen");
         let text = report.text();
-        assert!(text.contains("Kitchen was not joined to Living room because Living room's group is playing") && text.contains("sonostune --room \"Kitchen\" group \"Living room\""), "{text}");
+        assert!(text.contains("Kitchen was not joined to Living room because Living room's group is playing") && text.contains(&format!("sonostune --room {} group {}", crate::app::regroup::shell_word("Kitchen"), crate::app::regroup::shell_word("Living room"))), "{text}");
         // a lead that is stopped or paused can be joined, and one that can't say is treated as playing
         assert!(!super::plays(&living()));
         l.edit(|s| s.transport = "PAUSED_PLAYBACK".into());

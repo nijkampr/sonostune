@@ -4,6 +4,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Alarms
+
+- **You can change an alarm without removing it.** `sonostune alarm edit 14 07:45` takes the options of `alarm add` (`--days`, `--volume`, `--play`, `--chime`, `--soft`, `--no-soft`, `--with`, `--no-with`) and `--length` (how long it plays) and `--in` (the room). Only what you name changes. Everything else goes back to the speaker as it was, also what sonostune has no word for: an alarm made in the Sonos app on a streaming service keeps its service when you change its time. `--json` works too.
+- **In the window and on the phone, each alarm has Edit.** It opens the form for a new alarm, filled in with what the alarm has. Music or days it can't name show as **as it is now** and stay. If the alarm changed elsewhere while the form was open, or is gone, nothing is written and the window says so.
+- **An alarm with more rooms or a soft start is changed together with them.** If the speaker says no, the rule and the soft list go back as they were. If something can't be put back, the answer says what is out of step and how to fix it.
+- **`alarm snooze` snoozes the alarm that rings now,** for 10 minutes or as long as you say (`alarm snooze 5m`). The window shows **Snooze 10 min** on the alarm that rings. Nothing ringing is a plain answer. The answer says what a snooze means for a soft alarm and for rooms that ring with it.
+- **Not tried on a real speaker yet.** A room change through `UpdateAlarm`, the snooze, and what the speaker answers when nothing rings are tested on a fake speaker only.
+
 ### The small remote
 
 - **A small icon in the menu bar on a Mac, and in the tray on Windows and Linux.** `sonostune tray` shows what plays in the room, and has play or pause, louder and softer, your profiles, a choice of room when you have more than one, and a button that opens the window. It works with the window closed. Close it from its menu and nothing changes: the music and the rules carry on. More in [The small remote](docs/tray.md).
@@ -21,6 +29,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A switch hides the rare parts of More.** **Expert settings** is on More on the phone, the tablet and the computer, right after This app, off at first. It brings up measuring the room, playing from this computer, the music server, sharing a profile and writing it to an NFC tag, and the status light and button lock in a new rule. The command line is not affected, and Say something stays where it was.
 - **If you used any of these in 0.5.1, they are gone until you turn the switch on.** Open More and switch on Expert settings.
 - **Nothing that runs stops, and what comes from outside still works.** The details are in [The window](docs/window.md#expert-settings).
+
+### Fixes
+
+- **An announcement or `say` is no longer cut short, or taken for someone else's music, when the speaker is slow to show it** or shows its address in another form. The room is put back either way.
+- **Commands in the hints we print now quote room names safely,** so a room with a quote or a dollar sign in its name can be pasted into the terminal.
+- **The first search for speakers ends a moment after the first speaker answers,** not after the full two seconds.
+- **A music server whose name was slow to look up is asked again** instead of being counted as another machine for the rest of the session.
+- **Album art, speaker addresses with IPv6, name lookups and a few network edge cases** no longer wait longer than they should or lose what they received.
 
 ### On the computer
 
