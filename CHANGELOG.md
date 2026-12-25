@@ -35,6 +35,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A narrow window on a computer talks about a computer.** Under 600 points wide the Language page no longer talks about a phone and about swiping the app away, and Automatic with no rules yet says to make the window wider to add a rule, not to find a computer.
 - **The history no longer loses entries or brings old ones back.** When the window and the background service both write to a history that is full, one could write over the newest entries of the other, and emptying the history at that moment could bring old entries back. They now take turns. If the history stays in use for three seconds, emptying it says that nothing was removed and to wait a moment and try again, and a song that could not be added says so too (the next song is kept as usual).
 - **The button that replaces the queue says so.** Under **Play from this computer**, **Queue a folder** is now **Replace the queue with a folder**, and **Add a folder to the queue** comes first. As before, replacing asks first when the queue has songs in it. A folder dropped on the window is played as a list and leaves the queue alone.
+- **A saved profile or an undo no longer goes above a room's volume ceiling.** The volume is held under the ceiling when it is written, and when the ceilings can't be read nothing is changed.
+- **`--json` errors cut the advice off after a sentence that starts with `sonostune`,** so `error.message` and `error.what_to_do` no longer repeat the whole text.
+- **`--demo --json` gives the same error codes as the real program** (`not_for_json` and `usage`).
+- **A backup with more than 500 automatic rules is written without them and says so,** instead of being refused as damaged.
+- **A profile can't be named after a Windows device** (`nul`, `con`, `aux`, `prn`, `com1` to `com9`, `lpt1` to `lpt9`), because Windows can't make the file.
+- **A speaker saved for a network that isn't this one is no longer used as the last speaker.**
+- **A history write that fails halfway no longer costs the next entry.**
+- **The Ctrl-C message of `restore` is true,** and the pages for `play --queue`, `--json` errors and the setup check say what the program does.
 
 - **Sliders, in the window and on the phone.** A slider at its lowest value no longer shows a small white mark.
 
