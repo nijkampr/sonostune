@@ -216,7 +216,9 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         Look::Unknown(why) => {
             // we can't tell where things stand: putting back could make it worse
             undo.armed = false;
-            let unknown = msg!("move-unknown", room = mine.as_str(), other = theirs.as_str(), why = why);
+            let mut unknown = msg!("move-unknown", room = mine.as_str(), other = theirs.as_str(), why = why);
+            // the hand-over was sent, so they may be dropped; with nobody known to lead, they are left alone
+            if undo.modes.is_some() { unknown = format!("{unknown} {}", msg!("playmode-move-check")); }
             return Err(if undo.restore_volume.is_some() { format!("{unknown} {}", msg!("move-turned-down", room = mine.as_str(), other = theirs.as_str())) } else { unknown }.into());
         }
         Look::Old => {}
@@ -684,6 +686,30 @@ mod tests {
     fn when_the_rooms_do_not_come_back_the_play_modes_are_not_written_and_the_person_is_told_to_check_them() {
         let sp = queue_with_modes();
         sp.fail_hand_over(true);
+        sp.fail_leave_room(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("couldn't put the rooms back as they were") && e.contains(&msg!("playmode-move-check")), "{e}");
+        assert!(sp.mode_log().is_empty(), "{:?}", sp.mode_log());
+    }
+
+    #[test]
+    fn a_layout_that_can_not_be_read_leaves_the_play_modes_alone_and_says_to_check_them() {
+        let sp = queue_with_modes();
+        sp.lose_layout_after_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("didn't say whether it worked") && e.contains(&msg!("playmode-move-check")), "{e}");
+        assert!(sp.mode_log().is_empty(), "nobody knows who leads, so nothing is written: {:?}", sp.mode_log());
+        // no modes saved (a radio station): nothing about them
+        let sp = house(Source::Queue);
+        sp.lose_layout_after_hand_over(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(!e.contains(&msg!("playmode-move-check")), "{e}");
+    }
+
+    #[test]
+    fn a_move_that_timed_out_and_cannot_be_put_back_tells_the_person_to_check_the_play_modes() {
+        let sp = queue_with_modes();
+        sp.ignore_hand_over(true);
         sp.fail_leave_room(true);
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
         assert!(e.contains("couldn't put the rooms back as they were") && e.contains(&msg!("playmode-move-check")), "{e}");

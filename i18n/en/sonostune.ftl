@@ -3447,7 +3447,8 @@ playmode-bad-repeat = Couldn't read "{ $word }". Type off, all or one, for examp
 # { $room } is a room name.
 playmode-not-back = { $room } is back on its queue, but shuffle, repeat or crossfade may not be as they were. Check them and set them again.
 
-playmode-move-check = Shuffle, repeat or crossfade may have changed during the move. When the rooms are right again, check them and change what is wrong.
+# Said after a move that failed or was not confirmed, when the play modes could not be put back or checked.
+playmode-move-check = Shuffle, repeat or crossfade may have changed during the move. Check them once you know which room has the music and the rooms are right, and change what is wrong.
 
 playmode-recover-check = Shuffle, repeat and crossfade may be different from before. Check them and set them again.
 
