@@ -238,15 +238,16 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
 pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
     let w = World::new();
     let result = match cmd {
-        None if json => Err(Coded::boxed(Code::Usage, msg!("cli-json-needs-command"))),
+        // the same answer as outside the demo, with its advice
+        None if json => Err(Box::<dyn std::error::Error + Send + Sync>::from(json::Structured(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --demo --json status"))))),
         // the same answer as outside the demo: a command with no JSON answer is refused on principle
         Some(cmd) if json && not_for_json(&cmd).is_some() => Err(Coded::boxed(Code::NotForJson, msg!("demo-not-here", command = "sonostune --demo status"))),
         None | Some(Cmd::More(MoreCmd::Window)) => return open_window_demo(),
         // the icon of a made-up speaker: nothing is searched, sent or saved
         #[cfg(feature = "tray")]
-        Some(Cmd::More(MoreCmd::Tray)) if !json => {
+        Some(Cmd::More(MoreCmd::Tray { cmd: None, .. })) if !json => {
             println!("{}", msg!("demo-banner"));
-            crate::ui::tray::run(true)
+            crate::ui::tray::run(true, false)
         }
         Some(cmd) => {
             if !json {
@@ -260,7 +261,11 @@ pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
     };
     if let Err(e) = result {
         if json {
-            say_line(&mark_json(&json::error_from(code_of(&*e), &e.to_string())));
+            let line = match e.downcast_ref::<json::Structured>() {
+                Some(s) => s.0.clone(),
+                None => json::error_from(code_of(&*e), &e.to_string()),
+            };
+            say_line(&mark_json(&line));
         } else {
             eprintln!("{}", failure_lines(&*e));
         }

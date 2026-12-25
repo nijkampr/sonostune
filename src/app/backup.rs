@@ -232,7 +232,7 @@ impl Step {
             Step::Set { name, setting, from, to, .. } if from.level_differs(*to) => msg!("backup-line-speech-level", room = name.as_str(), name = setting.name()),
             Step::Set { name, setting, from, to, .. } => msg!("backup-line-set", room = name.as_str(), name = setting.name(), from = setting.shown(*from), to = setting.shown(*to)),
             Step::Alarm { name, alarm, plays } => {
-                let summary = Row { alarm: alarm.clone(), room: Some(name.clone()), with: Vec::new() }.summary();
+                let summary = Row { alarm: alarm.clone(), room: Some(name.clone()), with: Vec::new(), soft: None }.summary();
                 if plays.is_empty() {
                     msg!("backup-line-alarm", summary = summary)
                 } else {
@@ -540,7 +540,17 @@ fn plan_alarms(plan: &mut Plan, b: &Backup, rooms: &[&dyn Speaker], here: &[(usi
 }
 
 fn plan_local(plan: &mut Plan, b: &Backup, store: &dyn Store) {
+    plan_local_on(plan, b, store, cfg!(windows));
+}
+
+/// `windows`: whether a file named like a device can't be made. Apart so a test can say it on any system.
+fn plan_local_on(plan: &mut Plan, b: &Backup, store: &dyn Store, windows: bool) {
     for (name, sound) in b.profiles.iter().chain(&b.built_ins) {
+        // a backup from a Mac or Linux may hold a name Windows keeps for devices: that one is left out and said, the rest comes back
+        if windows && crate::domain::profile::is_device_name(name) {
+            plan.warnings.push(msg!("backup-profile-windows", name = name.as_str()));
+            continue;
+        }
         match store.load_profile(name) {
             Ok(Some(have)) if have == *sound => {}
             Ok(old) => plan.steps.push(Step::Profile { name: name.clone(), sound: sound.clone(), old }),
@@ -893,19 +903,22 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     Ok(Some(Undo::Pins(old.clone())))
                 }
                 Step::Rules { to, old } => {
-                    // read again: a rule edited by hand since the preview is what is put back on a failure, and its
-                    // switch is the one kept. If it can't be read, what the preview saw stands.
-                    let now = store.load_auto().unwrap_or_else(|_| old.clone());
-                    let mut to = to.clone();
-                    to.on = now.on;
-                    store.save_auto(&to)?;
+                    // read again, under the file's lock: a rule edited by hand since the preview is what is put back on a
+                    // failure, and its switch is the one kept. If it can't be read, what the preview saw stands.
+                    let now = super::ports::change_auto_from(store, Some(old.clone()), |file| {
+                        let now = file.clone();
+                        let on = file.on;
+                        *file = to.clone();
+                        file.on = on;
+                        Ok((now, true))
+                    })?;
                     Ok(Some(Undo::Rules(now)))
                 }
                 Step::Join { room, name, lead_room, lead_name } => {
                     // the group's real leader plays or can't be told: joining would start sound
                     let leader = real_lead(rooms, *lead_room).ok().filter(|i| !plays(rooms[*i]));
                     let Some(leader) = leader else {
-                        let command = format!("sonostune --room \"{name}\" group \"{lead_name}\"");
+                        let command = format!("sonostune --room {} group {}", super::regroup::shell_word(name), super::regroup::shell_word(lead_name));
                         report.skipped.push(msg!("backup-join-skipped", room = name.as_str(), lead = lead_name.as_str(), command = command));
                         return Ok(None);
                     };
@@ -957,7 +970,11 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
             // a profile that was new is left: it is harmless, and `remove` takes it away when the person wants
             Undo::Profile { old: None, .. } => Ok(false),
             Undo::Pins(old) => store.save_pins(&old).map(|_| true),
-            Undo::Rules(old) => store.save_auto(&old).map(|_| true),
+            Undo::Rules(old) => super::ports::change_auto_from(store, Some(old.clone()), |file| {
+                *file = old;
+                Ok(((), true))
+            })
+            .map(|_| true),
             Undo::Group => Ok(false),
         };
         match back {
@@ -1395,13 +1412,36 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_named_like_a_windows_device_comes_back_on_a_mac_and_is_left_out_and_said_on_windows() {
+        let (mut b, store) = made();
+        b.profiles.push(("aux".into(), vec![(Setting::Bass, Value::Level(1))]));
+        let steps = |windows: bool| {
+            let mut plan = Plan::default();
+            plan_local_on(&mut plan, &b, &store, windows);
+            plan
+        };
+        let mac = steps(false);
+        assert!(mac.steps.iter().any(|s| matches!(s, Step::Profile { name, .. } if name == "aux")) && mac.warnings.is_empty(), "{:?}", mac.warnings);
+        let win = steps(true);
+        assert!(!win.steps.iter().any(|s| matches!(s, Step::Profile { name, .. } if name == "aux")));
+        assert_eq!(win.warnings.len(), 1);
+        assert!(win.warnings[0].contains("'aux'") && win.warnings[0].contains("Windows keeps that name") && win.warnings[0].contains("Everything else"), "{:?}", win.warnings);
+        assert_eq!(win.steps.len(), mac.steps.len() - 1, "the other profile, the pins and the rules are still planned");
+        // taking a backup on a Mac keeps such a profile (it was made before the name was refused)
+        store.save_profile("nul", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        let (l, k) = (living(), kitchen());
+        let taken = take(&[&l, &k], &l, &store, 1).unwrap();
+        assert_eq!(taken.backup.profiles.iter().any(|(n, _)| n == "nul"), !cfg!(windows), "{:?}", taken.problems);
+    }
+
+    #[test]
     fn a_profile_with_a_name_the_file_cannot_hold_is_left_out_and_said() {
         let (l, k, store) = (living(), kitchen(), MemStore::default());
-        store.save_profile("nul", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
+        store.save_profile("a/b", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
         store.save_profile("fine one", &vec![(Setting::Bass, Value::Level(1))]).unwrap();
         let taken = take(&[&l, &k], &l, &store, 1).unwrap();
         assert_eq!(taken.backup.profiles.len(), 1);
-        assert!(taken.problems[0].contains("'nul'"), "{:?}", taken.problems);
+        assert!(taken.problems[0].contains("'a/b'"), "{:?}", taken.problems);
         assert!(decode(&encode(&taken.backup)).is_ok());
     }
 
@@ -1455,7 +1495,7 @@ mod tests {
         assert!(report.is_ok());
         assert!(k.changes().is_empty(), "no join: that would start sound in the kitchen");
         let text = report.text();
-        assert!(text.contains("Kitchen was not joined to Living room because Living room's group is playing") && text.contains("sonostune --room \"Kitchen\" group \"Living room\""), "{text}");
+        assert!(text.contains("Kitchen was not joined to Living room because Living room's group is playing") && text.contains(&format!("sonostune --room {} group {}", crate::app::regroup::shell_word("Kitchen"), crate::app::regroup::shell_word("Living room"))), "{text}");
         // a lead that is stopped or paused can be joined, and one that can't say is treated as playing
         assert!(!super::plays(&living()));
         l.edit(|s| s.transport = "PAUSED_PLAYBACK".into());
@@ -1858,6 +1898,18 @@ mod tests {
         let q = plan(&b, &rooms, &l, &store2);
         assert!(!q.text().contains("Turn them on yourself"), "{}", q.text());
         assert!(apply_now(&q, &rooms, &l, &store2).is_ok() && store2.load_auto().unwrap().on);
+    }
+
+    #[test]
+    fn the_rules_are_not_written_while_another_sonostune_has_the_rules_file() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        store.foreign.lock().unwrap().push(crate::app::ports::AUTO_LIST.to_string());
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok(), "{}", report.text());
+        assert!(store.load_auto().unwrap().rules.is_empty(), "nothing was written");
     }
 
     #[test]

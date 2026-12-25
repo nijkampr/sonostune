@@ -413,3 +413,16 @@ fn emptying_a_history_that_another_copy_is_using_says_what_happened_and_what_to_
     assert_eq!(o.status.code(), Some(0), "{}", String::from_utf8_lossy(&o.stderr));
     assert!(!home.0.join("history.txt").exists());
 }
+
+#[test]
+fn changing_and_snoozing_an_alarm_with_no_speaker_is_an_error_object() {
+    let home = Home::new("alarm-edit");
+    for args in [&["--json", "alarm", "edit", "14", "07:45"][..], &["--json", "alarm", "snooze", "5m"]] {
+        let v = failed(&home.run(args), 1);
+        assert!(v["error"]["message"].as_str().unwrap().contains("SONOSTUNE_NO_NETWORK"), "nothing is sent: {v}");
+    }
+    // a command line that makes no sense is a usage error, also in JSON
+    let o = home.run(&["--json", "alarm", "edit", "14", "--play", "A", "--chime"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(stdout(&o).contains("\"code\":\"usage\""), "{}", stdout(&o));
+}

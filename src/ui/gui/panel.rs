@@ -884,6 +884,9 @@ pub struct Session {
     auto_rx: Receiver<Result<String, String>>,
     /// Where the rules' reports go on to: the status line's own channel.
     status_fwd: Sender<Result<String, String>>,
+    /// The switch that starts the small remote at sign-in (what the system has is read on a thread of its own).
+    #[cfg(feature = "tray")]
+    remote_login: super::remote_login::LoginSwitch,
     /// Tests: changes wait for as long as the test likes, however late its frames come.
     #[cfg(test)]
     keep_pending: bool,
@@ -1667,6 +1670,11 @@ impl Session {
             status_rx,
             profile_rx,
             auto_rx,
+            #[cfg(feature = "tray")]
+            remote_login: super::remote_login::LoginSwitch::new(crate::adapters::demo::active(), status_fwd.clone(), {
+                let ctx = ctx.clone();
+                Arc::new(move || ctx.request_repaint())
+            }),
             status_fwd,
             #[cfg(test)]
             keep_pending: false,
@@ -5547,6 +5555,8 @@ impl Session {
                         ctx.request_repaint();
                     });
                 }
+                // the switch for the sign-in item: shows what the system really has, read off this thread
+                self.remote_login.ui(ui);
             }
             group_label(ui, &msg!("window-more-version"));
             self.version.ui(ui);

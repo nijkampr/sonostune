@@ -183,6 +183,17 @@ mod tests {
     }
 
     #[test]
+    fn music_whose_note_cannot_be_kept_does_not_start_and_changes_nothing() {
+        let (sp, store) = rig();
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &rules(&[LINE]), SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.contains("nothing was changed"), "{said}");
+        assert!(sp.writes().is_empty() && sp.actions().iter().all(|a| a != "play"), "{:?} {:?}", sp.writes(), sp.actions());
+        assert_eq!((sp.state().volume, store.note_count()), (33, 0));
+    }
+
+    #[test]
     fn starting_the_loop_inside_the_time_makes_no_noise() {
         let (sp, store) = rig();
         let mut auto = Auto::default();
@@ -190,6 +201,179 @@ mod tests {
             assert_eq!(auto.tick(&sp, &store, &rules(&[LINE]), m, at(0)).unwrap(), None, "minute {m}");
         }
         assert!(sp.actions().is_empty() && sp.media().unwrap().uri != RADIO && sp.state().volume == 33);
+        assert_eq!(store.note_count(), 0);
+    }
+
+    fn plays(sp: &FakeSpeaker) -> usize {
+        sp.actions().iter().filter(|a| *a == "play").count()
+    }
+
+    #[test]
+    fn a_speaker_that_did_not_answer_in_the_start_minute_starts_the_music_when_it_is_back_within_five_minutes() {
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, SEVEN - 1, at(0)).unwrap();
+        sp.fail_reads(true);
+        assert!(auto.tick(&sp, &store, &r, SEVEN, at(30)).is_err());
+        sp.fail_reads(false);
+        let said = auto.tick(&sp, &store, &r, SEVEN + 1, at(90)).unwrap().unwrap();
+        assert!(said.contains("Started Morning radio"), "{said}");
+        assert_eq!((sp.media().unwrap().uri, plays(&sp)), (RADIO.to_string(), 1));
+        // once: nothing starts it again
+        for (s, m) in [(95, SEVEN + 1), (150, SEVEN + 2), (4000, 8 * 60)] {
+            assert_eq!(auto.tick(&sp, &store, &r, m, at(s)).unwrap(), None);
+        }
+        assert_eq!(plays(&sp), 1);
+    }
+
+    #[test]
+    fn a_speaker_that_is_back_too_late_gets_no_music_that_day() {
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, SEVEN - 1, at(0)).unwrap();
+        sp.fail_reads(true);
+        assert!(auto.tick(&sp, &store, &r, SEVEN, at(30)).is_err());
+        sp.fail_reads(false);
+        // six minutes after the start: the rule switches, but the radio is not started
+        auto.tick(&sp, &store, &r, SEVEN + 6, at(6 * 60 + 30)).unwrap();
+        assert_eq!((plays(&sp), sp.state().volume), (0, 33));
+        // and a loop that was away for hours is not on time either
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, 5 * 60, at(0)).unwrap();
+        auto.tick(&sp, &store, &rules(&["any 07:00-12:00 +play \"Morning radio\""]), 10 * 60, at(5 * 3600)).unwrap();
+        assert_eq!(plays(&sp), 0);
+    }
+
+    #[test]
+    fn a_speaker_that_was_silent_for_hours_and_is_back_in_time_starts_the_music() {
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, 5 * 60, at(0)).unwrap();
+        sp.fail_reads(true);
+        for m in 1..=122u16 {
+            assert!(auto.tick(&sp, &store, &r, 5 * 60 + m, at(u64::from(m) * 60)).is_err());
+        }
+        sp.fail_reads(false);
+        assert!(auto.tick(&sp, &store, &r, SEVEN + 3, at(123 * 60)).unwrap().unwrap().contains("Started Morning radio"));
+        assert_eq!(plays(&sp), 1);
+    }
+
+    #[test]
+    fn a_computer_that_slept_through_the_start_makes_no_noise_when_it_wakes() {
+        for (before, slept) in [(5 * 60, 123), (SEVEN - 1, 4)] {
+            let (sp, store) = rig();
+            let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+            auto.tick(&sp, &store, &r, before, at(0)).unwrap();
+            for later in 0..3u16 {
+                auto.tick(&sp, &store, &r, SEVEN + 3 + later, at(60 * (slept + u64::from(later)))).unwrap();
+            }
+            assert_eq!(plays(&sp), 0, "asleep for {slept} minutes");
+        }
+        // the first look after waking finds a speaker that does not answer yet
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, 5 * 60, at(0)).unwrap();
+        sp.fail_reads(true);
+        assert!(auto.tick(&sp, &store, &r, SEVEN + 2, at(122 * 60)).is_err());
+        sp.fail_reads(false);
+        auto.tick(&sp, &store, &r, SEVEN + 3, at(123 * 60)).unwrap();
+        assert_eq!(plays(&sp), 0);
+    }
+
+    #[test]
+    fn switching_the_rules_off_and_on_just_after_the_start_makes_no_noise() {
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, SEVEN - 1, at(0)).unwrap();
+        auto.stand_down(&sp, &store, at(30));
+        auto.tick(&sp, &store, &r, SEVEN + 1, at(90)).unwrap();
+        assert_eq!(plays(&sp), 0);
+    }
+
+    #[test]
+    fn a_start_that_waited_for_its_note_is_made_when_the_note_can_be_kept_again() {
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&[LINE]));
+        auto.tick(&sp, &store, &r, SEVEN - 1, at(0)).unwrap();
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        assert!(auto.tick(&sp, &store, &r, SEVEN, at(60)).unwrap().unwrap().contains("nothing was changed"));
+        // the same trouble at the next look is an error, so the loop says it once
+        assert!(auto.tick(&sp, &store, &r, SEVEN, at(62)).is_err());
+        assert_eq!(plays(&sp), 0);
+        store.fail_note_saves.store(false, Ordering::SeqCst);
+        assert!(auto.tick(&sp, &store, &r, SEVEN, at(64)).unwrap().unwrap().contains("Started Morning radio"));
+        assert_eq!(plays(&sp), 1);
+        assert_eq!(auto.tick(&sp, &store, &r, SEVEN, at(66)).unwrap(), None, "and only once");
+        // a note that stays unkept for longer than five minutes gives no music that day
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &r, SEVEN - 1, at(0)).unwrap();
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        assert!(auto.tick(&sp, &store, &r, SEVEN, at(60)).unwrap().is_some());
+        store.fail_note_saves.store(false, Ordering::SeqCst);
+        assert_eq!(auto.tick(&sp, &store, &r, SEVEN + 6, at(60 + 360)).unwrap(), None);
+        assert_eq!(plays(&sp), 0);
+    }
+
+    /// Two looks of a loop, one before the start and one after it: does the music start?
+    fn starts_between(first: &[&str], second: &[&str], (m1, s1): (u16, u64), (m2, s2): (u16, u64)) -> bool {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(first), m1, at(s1)).unwrap();
+        auto.tick(&sp, &store, &rules(second), m2, at(s2)).unwrap();
+        plays(&sp) == 1
+    }
+
+    #[test]
+    fn a_look_that_took_two_minutes_still_starts_the_rule_and_a_changed_rule_does_not() {
+        let late = ((SEVEN - 1, 0), (SEVEN + 1, 120));
+        assert!(starts_between(&[LINE], &[LINE], late.0, late.1), "the same rule, seen before and after");
+        // added, switched on or edited since the look before: its start has passed, and nothing starts
+        assert!(!starts_between(&[], &[LINE], late.0, late.1), "added");
+        assert!(!starts_between(&["any 07:00-09:00 +play \"Morning radio\" +volume 15 +off"], &[LINE], late.0, late.1), "switched on");
+        assert!(!starts_between(&["any 07:00-09:00 +play \"Morning radio\" +volume 20"], &[LINE], late.0, late.1), "edited");
+        assert!(!starts_between(&["any 06:00-09:00 +play \"Morning radio\" +volume 15"], &[LINE], late.0, late.1), "window edited");
+        // a gap of three minutes between two looks is a computer that was awake
+        assert!(starts_between(&[LINE], &[LINE], (SEVEN - 1, 0), (SEVEN + 2, 180)));
+        // a rule added with the current minute as its start still starts
+        assert!(starts_between(&[], &[LINE], (SEVEN - 1, 0), (SEVEN, 60)));
+    }
+
+    #[test]
+    fn a_wall_clock_that_jumps_starts_nothing() {
+        // two hours forward on the wall (time zone, set by hand) with a minute of real time gone
+        assert!(!starts_between(&[LINE], &[LINE], (5 * 60, 0), (SEVEN + 3, 60)));
+        // spring: 01:59 is followed by 03:00 and the start at 02:30 does not exist: nothing starts
+        let spring = ["any 02:30-04:00 +play \"Morning radio\""];
+        assert!(!starts_between(&spring, &spring, (119, 0), (180, 2)));
+        // the clock set back is no start either
+        assert!(!starts_between(&[LINE], &[LINE], (SEVEN + 30, 0), (SEVEN + 1, 60)));
+    }
+
+    #[test]
+    fn a_clock_that_goes_back_does_not_start_the_music_again() {
+        // autumn: 02:59 is followed by 02:00, and the rule began at 02:30 the first time round
+        let (sp, store) = rig();
+        let (mut auto, r) = (Auto::default(), rules(&["any 02:30-04:00 +play \"Morning radio\""]));
+        auto.tick(&sp, &store, &r, 149, at(0)).unwrap();
+        auto.tick(&sp, &store, &r, 150, at(60)).unwrap();
+        assert_eq!(plays(&sp), 1);
+        auto.tick(&sp, &store, &r, 179, at(1800)).unwrap();
+        auto.tick(&sp, &store, &r, 120, at(1802)).unwrap();
+        auto.tick(&sp, &store, &r, 150, at(1802 + 1800)).unwrap();
+        assert_eq!(plays(&sp), 1);
+    }
+
+    #[test]
+    fn music_only_whose_note_cannot_be_kept_does_not_play() {
+        let (sp, store) = rig();
+        let mut auto = Auto::default();
+        let r = rules(&["any 07:00-09:00 +play \"Morning radio\""]);
+        auto.tick(&sp, &store, &r, SEVEN - 1, at(0)).unwrap();
+        store.fail_note_saves.store(true, Ordering::SeqCst);
+        auto.tick(&sp, &store, &r, SEVEN, at(60)).unwrap();
+        assert_eq!(plays(&sp), 0);
         assert_eq!(store.note_count(), 0);
     }
 

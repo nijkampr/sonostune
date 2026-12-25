@@ -963,7 +963,7 @@ profile-about = { $profile ->
 profile-name-bad = '{ $name }' won't work as a profile name: use up to 40 characters, which can be the letters A to Z (no accents), digits, spaces, - or _. Pick another name.
 profile-name-built-in = '{ $name }' is a built-in profile. Pick another name.
 # { $name } is the name that was typed. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
-profile-name-device = '{ $name }' is a name Windows keeps for itself, so a profile can't have it. Pick another name.
+profile-name-device = '{ $name }' is a name Windows keeps for itself, so a new profile can't have it, and one made here could not be moved to a Windows computer. Pick another name.
 # Sleep timer (src/domain/sleep.rs). 30m, 1h, 1h30m, 90 and off are what to type: keep them.
 # { $text } is what was typed.
 sleep-unreadable = Couldn't read "{ $text }" as a sleep time. Use something like 30m, 1h, 1h30m or 90 (minutes), or off to cancel it.
@@ -1119,6 +1119,7 @@ auto-set-by-hand = Set { $list } by hand, or run sonostune undo.
 # { $name } is the name of a setting, { $value } the value it had.
 setting-set-to = { $name } to { $value }
 auto-put-back-done = Put the sound back as it was before the automatic switch.
+auto-put-back-nothing = The automatic switch is over. It left no note of a change, so nothing was put back and the sound is as it is now.
 
 # Rules that group rooms (src/app/rulegroup.rs). { $room } and { $other } are room names. { $rooms } is a list of room names.
 # { $rule } is the rule in a sentence. { $why } is a whole sentence that says what is wrong.
@@ -2734,6 +2735,9 @@ json-refused = --json doesn't work with { $command }.
 # { $command } is the name of a command. Keep it exactly as it is. The commands listed at the end are command names: keep them as they are.
 json-refused-advice = { $command } keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare.
 
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-once-advice = { $command } prints its answer as text and has no JSON form, so run it without --json.
+
 # Said in --json output when the speaker does not report a setting.
 json-speaker-no-say = The speaker doesn't say.
 
@@ -2881,7 +2885,6 @@ cli-events-group-none = plays on its own
 
 # { $format } is the name of an audio format.
 cli-events-format = TV audio format: { $format }
-
 
 # { $what } says how one thing is when it starts, for example "volume 20".
 cli-events-initial = now: { $what }
@@ -4109,6 +4112,8 @@ ceiling-set-above = It is at { $volume } now and comes down to { $level } as soo
 # { $room } is a room name.
 ceiling-off = The ceiling for { $room } is off. The speaker is left as it is.
 ceiling-none-here = { $room } had no ceiling, so nothing changed.
+# { $room } is a room name. { $max } is how many rooms at most. { $list_command } and { $command } are commands to type: keep them exactly as they are.
+ceiling-too-many = No ceiling was set for { $room }: { $max } rooms have one already, and that is the most sonostune keeps. To see which rooms have one, type { $list_command }. Take one away in one of those rooms (type { $command } there), then try again.
 # { $command } is a command to type: keep it exactly as it is.
 ceiling-none-set = No room has a ceiling. To set one, type { $command }.
 # One room in the list of ceilings: { $room } is a room name, { $level } is its ceiling.
@@ -4224,6 +4229,8 @@ backup-no-tuning = Trueplay tuning is not part of a backup, because it can't be 
 backup-plays-unknown = other music
 backup-alarms-unchecked = The alarms could not be checked, so none are put back. Try again in a moment.
 backup-profile-unchecked = The profile '{ $name }' could not be checked, so it is left alone.
+# { $name } is the name of a profile in the backup. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
+backup-profile-windows = The profile '{ $name }' is left out. Windows keeps that name for itself, so this computer can't make a profile with it. Everything else in the backup is put back.
 backup-pins-unchecked = The pinned rooms could not be checked, so they are left alone.
 backup-rules-unchecked = The automatic rules could not be checked, so they are left alone.
 backup-groups-unchecked = { $room }: its group could not be checked, so it is left alone.
@@ -4599,6 +4606,8 @@ ceiling-set-window = The volume in { $room } will not stay above { $level } whil
 ceiling-set-phone = The volume in { $room } will not stay above { $level } while sonostune is open. With it closed, nothing keeps it.
 # { $file } is a path. { $number } is a line number in it.
 store-ceilings-bad-line = Line { $number } of { $file } isn't a ceiling. It should be a volume from 1 to 100, the room's id and its name. Fix that line, or delete the file and set the ceilings again.
+# { $file } is a path. { $max } is how many rooms at most.
+store-ceilings-too-many = { $file } holds more than { $max } ceilings, which is more than sonostune keeps. Delete the ceilings of rooms you no longer use from that file, or delete the file and set the ceilings again.
 # { $why } is the reason the ceilings could not be read, with what to do.
 auto-volume-kept = The volume stays as it is, because the volume ceilings can't be read. { $why }
 # { $room } is a room name.
@@ -5297,7 +5306,6 @@ window-sleep-fade-now = fading out now
 # Shown in the window when the part that brings soft alarms up crashed. It does not start again until the window is opened again.
 window-soft-climb-stopped = A soft alarm stopped climbing because of a problem inside sonostune. Close and open the window again to start it. Until then a soft alarm rings at its quiet start volume.
 
-
 # The newest-version check (src/app/version.rs, #211). { $current } is the version the person runs and { $latest } the newest published one, like 0.5.0.
 version-newer = A newer version of sonostune is out: { $latest }. You have { $current }.
 # Said when this is the newest version. { $current } is the version, like 0.4.0.
@@ -5649,6 +5657,8 @@ window-phone-replace-question = { $notice } Play { $title } now?
 
 # Said when the rule a person asked to remove is no longer in the list, or has changed since the question.
 auto-rule-changed = That rule is not in the list any more, or it changed, so nothing was removed. Look at the list and try again.
+# Said when a rule could not be added or removed, or the rules not switched on or off: another copy held the file.
+auto-rules-busy = Nothing was changed, because another copy of sonostune was changing the rules just then. Wait a moment and try again.
 
 # The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
 check-file-server-phone = Playing a file from this phone was not tried, because that makes a sound on the speaker.
@@ -5869,6 +5879,9 @@ tray-louder = Louder
 # The menu item that lowers the volume a little.
 tray-softer = Softer
 
+# The volume list in the icon's menu: the level the room is at now, shown but not clickable. { $level } is a number from 0 to 100.
+tray-level-current = { $level } (now)
+
 # The menu part that lists the profiles to apply.
 tray-profiles = Profiles
 
@@ -5926,6 +5939,39 @@ tray-no-tray = Your desktop shows no tray icons. On GNOME, install the AppIndica
 # Printed when the icon could not start. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 tray-cant-show = The icon could not be shown ({ $why }). Check that you are signed in to a desktop, then type { $command } again.
 
+# Said after the small remote was set to start at sign-in. { $command } is a command to type: keep it exactly as it is.
+tray-login-on-done = The small remote will start every time you sign in. It does not start now. To start it now, type: { $command }
+
+# Said when the small remote was set to start at sign-in already.
+tray-login-on-already = The small remote already starts when you sign in, so nothing was changed.
+
+# Said when the sign-in item of the small remote pointed to another copy of sonostune and now points to this one.
+tray-login-on-moved = The sign-in item of the small remote pointed to another copy of sonostune (the app may have moved). It now starts this one.
+
+# Said when the sign-in item of the small remote was there but switched off in the desktop's list of startup programs (Linux only), and is switched on again.
+tray-login-on-repaired = The sign-in item of the small remote was there, but your desktop had it switched off in its list of startup programs. It is switched on again.
+
+# Said after the small remote was set not to start at sign-in. { $command } is a command to type: keep it exactly as it is.
+tray-login-off-done = The small remote does not start at sign-in any more. An icon that is on now stays until you close it. To switch this on again, type: { $command }
+
+# Said when the small remote did not start at sign-in already.
+tray-login-off-none = The small remote did not start at sign-in, so nothing was changed.
+
+# Added when sonostune is in a place that can go away. { $command } is a command to type: keep it exactly as it is.
+tray-login-unsteady = Careful: sonostune is in a place that can go away (a disk image, the Downloads folder or the folder it was built in). Move it somewhere permanent, such as the Applications folder, then type { $command } again.
+
+# What `tray login` says when the small remote does not start at sign-in. { $command } is a command to type: keep it exactly as it is.
+tray-login-status-off = The small remote does not start when you sign in. To start it then, type: { $command }
+
+# What `tray login` says when the small remote starts at sign-in. { $command } is a command to type: keep it exactly as it is.
+tray-login-status-on = The small remote starts when you sign in. To stop that, type: { $command }
+
+# What `tray login` says when the sign-in item starts another copy of sonostune. { $command } is a command to type: keep it exactly as it is.
+tray-login-status-moved = The small remote starts at sign-in, but from another copy of sonostune (the app may have moved). To start this copy instead, type: { $command }
+
+# What `tray login` says when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only). { $command } is a command to type: keep it exactly as it is.
+tray-login-status-idle = The sign-in item of the small remote is there, but your desktop has it switched off in its list of startup programs. To switch it on, type: { $command }
+
 # Printed to the terminal when the Mac could not be told to open the window when sonostune is opened from the Dock or Finder. The icon goes on without it.
 tray-reopen-failed = Opening sonostune from the Dock or Finder will not open the window while only the icon runs.
 
@@ -5940,6 +5986,9 @@ window-more-remote-start = Start the small remote
 
 # Said in the window after the button was pressed.
 window-more-remote-started = The small remote is on. Look for its icon in the menu bar or the tray.
+
+# Window, More tab, on Windows only: said when the icon shows. Windows may put it behind the little arrow in the tray.
+window-more-remote-started-windows = The small remote is on. On Windows its icon may be behind the little arrow in the tray. Drag it onto the bar to keep it in view.
 
 # Said in the window when the small remote was on already.
 window-more-remote-already = The small remote is already on. Look for its icon in the menu bar or the tray.
@@ -5958,6 +6007,30 @@ window-more-remote-ended = The small remote closed again before its icon showed.
 
 # Window, More tab: said when the icon program runs but its icon did not show in a few seconds.
 window-more-remote-slow = The small remote is running but its icon has not shown yet. Wait a moment and look in the menu bar or the tray. If it stays away, press the button again.
+
+# Window, More tab: the switch that makes the small remote start when the person signs in.
+window-more-login = Start the small remote when I sign in
+
+# Window, More tab: under the switch when the sign-in item starts another copy of sonostune.
+window-more-login-moved = The sign-in item starts sonostune from another place. The app may have moved. Press Repair to start this copy instead.
+
+# Window, More tab: under the switch when the sign-in item is there but switched off in the desktop's list of startup programs (Linux only).
+window-more-login-idle = The sign-in item is there, but your desktop has it switched off in its list of startup programs. Press Repair to switch it on.
+
+# Window, More tab: the button that makes a sign-in item that is not right work again.
+window-more-login-repair = Repair
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned on. { $button } is the name of the button that starts it: keep it as the window shows it.
+window-more-login-on-done = The small remote will start every time you sign in. It does not start now. To start it now, press { $button }.
+
+# Window, More tab: said after the switch for starting the small remote at sign-in was turned off.
+window-more-login-off-done = The small remote does not start at sign-in any more. An icon that is on now stays until you close it.
+
+# Window, More tab: added when sonostune is in a place that can go away.
+window-more-login-unsteady = Careful: sonostune is in a place that can go away (a disk image, the Downloads folder or the folder it was built in). Move it somewhere permanent, such as the Applications folder, then switch this off and on again.
+
+# Window, More tab: under the switch when the window could not look at the sign-in item. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
+window-more-login-unknown = The window could not check whether the small remote starts at sign-in ({ $why }). To check it yourself, type: { $command }
 
 # Said when sonostune cannot start another copy of itself. { $why } is the reason.
 launch-cant-find-program = sonostune could not find its own program file ({ $why }). Start it yourself from a terminal.
@@ -5989,3 +6062,129 @@ window-battery-low = battery low: { $words }
 
 # What the pointer rests on when the battery is low and the speaker is not charging.
 window-battery-low-tip = The battery is low and the speaker is not charging. Charge it soon.
+
+# { $text } is what was typed after --length.
+alarm-length-unreadable = Couldn't read "{ $text }" as a length. Use something like 30m, 1h or 1h30m.
+
+# Said for a length of zero after --length.
+alarm-length-zero = An alarm has to ring for at least a minute. Use something like 30m or 1h.
+
+# Said for a length of a whole day or more after --length.
+alarm-length-long = An alarm can ring for less than a day. Use something like 30m or 1h.
+
+# { $text } is what was typed after alarm snooze.
+alarm-snooze-unreadable = Couldn't read "{ $text }" as a snooze time. Use something like 10m, from 1 minute to 1 hour.
+
+# Said for a snooze that is zero or longer than an hour.
+alarm-snooze-range = A snooze can last from 1 minute to 1 hour. Use something like 10m.
+
+# Said when alarm edit names nothing to change. The example is a command: keep it as it is.
+alarm-edit-nothing = Say what to change: a new time, or --days, --volume, --play, --chime, --length, --soft or --with. For example: sonostune alarm edit 14 07:45
+
+# Said when an alarm was removed while a person was changing it.
+alarm-edit-gone = This alarm is gone: it was removed while you were changing it. Nothing was written. Look at the list, and add it again if you still want it.
+
+# Said when an alarm was changed somewhere else (in the Sonos app, say) while a person was changing it.
+alarm-edit-changed = This alarm was changed somewhere else, in the Sonos app for example, while you were changing it. Nothing was written, so that change is not lost. Look at the alarm as it is now, then make your change again.
+
+# { $id } is the number of an alarm. { $summary } says when and what it plays now.
+alarm-edit-edited = Changed alarm { $id }: { $summary }.
+
+# { $id } is the number of an alarm.
+alarm-edit-same = Alarm { $id } is already like that. Nothing was changed.
+
+# Said after a change to an alarm that is switched off. { $command } is a command, shown as it is.
+alarm-edit-is-off = The alarm is off, so it will not ring. Turn it on with: { $command }
+
+# The same, said in the window.
+alarm-edit-is-off-window = The alarm is off, so it will not ring. Switch it on in the list.
+
+# { $level } is the volume the alarm rings at now.
+alarm-edit-not-soft = The alarm no longer starts soft. It rings at volume { $level }.
+
+# { $room } is the room the alarm is in. { $command } is a command, shown as it is.
+alarm-edit-from-its-room = A soft start and other rooms belong to the room the alarm is in, { $room }. Make this change for that room: { $command }
+
+# { $id } is the number of an alarm.
+alarm-edit-move-linked = Alarm { $id } starts soft or rings in other rooms, and that belongs to the room it is in, so it can't be moved. Remove it and add it again in the other room.
+
+# { $id } is the number of an alarm. { $rooms } are the rooms that ring with it. --no-with is an option: keep it as it is.
+alarm-edit-with-once = Alarm { $id } also rings in { $rooms }, and an alarm that rings once, or on days we can't read, can't bring other rooms in. Pick days that repeat, or add --no-with so it rings in this room only.
+
+# Said when a soft start is asked for on an alarm whose volume can't be read. --volume is an option: keep it as it is.
+alarm-edit-soft-needs-volume = The volume of this alarm can't be read, so sonostune can't tell where a soft start should climb to. Add --volume, for example --volume 30.
+
+# { $why } is the reason from the computer.
+alarm-edit-soft-unreadable = Couldn't read the soft alarms ({ $why }), so nothing was changed. Make sure sonostune may read its settings folder, then try again.
+
+# { $why } is the reason from the computer.
+alarm-edit-rules-unreadable = Couldn't read the rules ({ $why }), so nothing was changed: this alarm may ring in other rooms, and their grouping would be left at the old time. Make sure sonostune may read its settings folder, then try again.
+
+# { $why } is the reason from the computer.
+alarm-edit-not-kept = Nothing was changed, because sonostune couldn't keep the soft start or the grouping ({ $why }). Make sure sonostune may write to its settings folder, then try again.
+
+# Said when another sonostune held a list for too long.
+alarm-edit-busy = Nothing was changed, because another copy of sonostune was changing the same list just then. Wait a moment and try again.
+
+# { $id } is the number of an alarm. { $command } is a command, shown as it is.
+alarm-edit-unsure = The speaker did not answer, so we can't tell if it took the change to alarm { $id }. Look with: { $command } Then make the same change again: it also puts the soft start and the other rooms right.
+
+# { $id } is the number of an alarm. { $why } is the reason from the computer. { $command } is a command, shown as it is.
+alarm-edit-out-of-step = The soft start or the grouping of alarm { $id } could not be put back as it was ({ $why }), so they may not match the alarm. Make the same change again when the speaker answers, which puts them right, or look with: { $command }
+
+# Said when the speaker answers no to a snooze.
+alarm-snooze-cant = The speaker said no to the snooze. To quiet the alarm, pause the speaker or run sonostune pause.
+
+# { $room } is the room that was asked.
+alarm-snooze-nothing = No alarm is ringing in { $room } right now, so there is nothing to snooze.
+
+# { $id } is the number of an alarm. { $time } is when it rings. { $length } is how long the snooze lasts, like 10 min.
+alarm-snooze-done = Snoozed alarm { $id } ({ $time }) for { $length }.
+
+# { $length } is how long the snooze lasts, like 10 min.
+alarm-snooze-done-unknown = Snoozed the alarm that was ringing for { $length }.
+
+# { $at } is a time on the speaker's own clock, like 07:19.
+alarm-snooze-again = It rings again at about { $at }, by the speaker's own clock.
+
+# { $start } is the volume a soft alarm starts at.
+alarm-snooze-soft = This is a soft alarm: it may come back at its start volume, { $start }, and it does not climb again, because the climb only follows the first ring. Turn it up by hand if you need to.
+
+# { $rooms } are the rooms that ring with the alarm.
+alarm-snooze-with = { $rooms } joined for this alarm. They stay with it until the time the alarm is set to ring for is over. A snooze that ends after that rings in this room only.
+
+# Window, Alarms: the button that opens the form to change an alarm.
+window-alarm-edit = edit
+
+# Window, Alarms: what the edit button of an alarm does.
+window-alarm-edit-tip = Change the time, days, music or rooms of this alarm.
+
+# Window, Alarms: the heading of the form while an alarm is being changed. { $alarm } is its time and days.
+window-alarm-editing = change the alarm of { $alarm }
+
+# Window, Alarms: the button that writes the changes to the alarm.
+window-alarm-save = save changes
+
+# Window, Alarms: what the save button does.
+window-alarm-save-tip = Changes this alarm on the speaker. It keeps everything you did not change.
+
+# Window, Alarms: the button that closes the form without changing the alarm.
+window-alarm-cancel = cancel
+
+# Window, Alarms: a choice that keeps what the alarm has now, in a menu of days or music. { $what } says what that is.
+window-alarm-keep = as it is now: { $what }
+
+# Window, Alarms: said under the form when the alarm plays something that is not the chime or one of the favourites.
+window-alarm-keep-note = This alarm plays something that is not one of your favourites. It stays as it is unless you pick something else.
+
+# Window, Alarms: the button for the alarm that rings now. { $time } is how long, like 10 min.
+window-alarm-snooze = snooze { $time }
+
+# Window, Alarms: what the snooze button does.
+window-alarm-snooze-tip = Quiets the alarm that is ringing and rings again after a while.
+
+# Window, Alarms: said for the alarm that rings now.
+window-alarm-ringing = ringing now
+
+# Window, Alarms: what a screen reader says for the edit button of an alarm. { $time } is the alarm's time.
+window-alarm-edit-about = Change the alarm at { $time }

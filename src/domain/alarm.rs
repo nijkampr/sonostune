@@ -50,6 +50,30 @@ pub fn parse_volume(text: &str) -> Result<u8, String> {
     }
 }
 
+/// The longest an alarm may ring: a day less a minute, as `HH:MM` can say.
+const LONGEST: u64 = 24 * 60 - 1;
+
+/// What was typed after --length: how long an alarm rings, in whole minutes (`30m`, `1h`, `1h30m` or `90`).
+pub fn parse_length(text: &str) -> Result<u16, String> {
+    let t: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+    match super::sleep::minutes(&t) {
+        None => Err(msg!("alarm-length-unreadable", text = clean_text(text))),
+        Some(0) => Err(msg!("alarm-length-zero")),
+        Some(m) if m > LONGEST => Err(msg!("alarm-length-long")),
+        Some(m) => Ok(m as u16),
+    }
+}
+
+/// What was typed for a snooze: whole minutes, from 1 minute to 1 hour (`10m`, `1h` or `10`).
+pub fn parse_snooze(text: &str) -> Result<u16, String> {
+    let t: String = text.chars().filter(|c| !c.is_whitespace()).collect::<String>().to_lowercase();
+    match super::sleep::minutes(&t) {
+        None => Err(msg!("alarm-snooze-unreadable", text = clean_text(text))),
+        Some(m) if !(1..=60).contains(&m) => Err(msg!("alarm-snooze-range")),
+        Some(m) => Ok(m as u16),
+    }
+}
+
 /// What the speaker's own clock says: the day (counted from 1 January 1970), its day of the week (0 is Sunday, as for an
 /// alarm) and the time.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -389,6 +413,41 @@ impl Alarm {
         Alarm { program_uri: program.uri.clone(), program_meta: program.meta.clone(), ..self.clone() }
     }
 
+    /// The same alarm at another time. Nothing else changes.
+    pub fn with_time(&self, time: TimeOfDay) -> Alarm {
+        Alarm { start: time.for_speaker(), ..self.clone() }
+    }
+
+    /// The same alarm on other days. Nothing else changes.
+    pub fn with_days(&self, days: &Recurrence) -> Alarm {
+        Alarm { recurrence: days.for_speaker(), ..self.clone() }
+    }
+
+    /// The same alarm at another volume (the speaker's own volume for it). Nothing else changes.
+    pub fn with_volume(&self, volume: u8) -> Alarm {
+        Alarm { volume: volume.to_string(), ..self.clone() }
+    }
+
+    /// The same alarm ringing for this many minutes. Nothing else changes.
+    pub fn with_minutes(&self, minutes: u16) -> Alarm {
+        Alarm { duration: format!("{:02}:{:02}:00", minutes / 60, minutes % 60), ..self.clone() }
+    }
+
+    /// The same alarm in another room. Nothing else changes.
+    pub fn with_room(&self, room_uuid: &str) -> Alarm {
+        Alarm { room_uuid: room_uuid.into(), ..self.clone() }
+    }
+
+    /// The same alarm playing the Sonos chime.
+    pub fn with_chime(&self) -> Alarm {
+        Alarm { program_uri: CHIME.into(), program_meta: String::new(), ..self.clone() }
+    }
+
+    /// Does it play what this favourite is (the same address)? The chime is not a favourite.
+    pub fn plays_program(&self, program: &Program) -> bool {
+        !self.program_uri.trim().is_empty() && self.program_uri.trim() == program.uri.trim()
+    }
+
     /// The same alarm with the speaker's "include grouped rooms" switch on or off. Nothing else changes.
     pub fn with_linked(&self, on: bool) -> Alarm {
         Alarm { include_linked: if on { "1" } else { "0" }.into(), ..self.clone() }
@@ -414,7 +473,7 @@ impl Alarm {
     }
 
     /// How long it rings, in minutes, when the speaker's text reads as a length (a new alarm rings for an hour).
-    fn minutes_long(&self) -> Option<u16> {
+    pub fn minutes_long(&self) -> Option<u16> {
         let mut parts = self.duration.trim().split(':').map(|p| p.parse::<u16>().ok());
         let (h, m) = (parts.next()??, parts.next()??);
         (m < 60 && h < 24).then(|| h * 60 + m).filter(|n| *n > 0)
@@ -683,6 +742,23 @@ mod tests {
         for bad in ["", " ", "soon", "mon,", ",mon", "mon,,tue", "mon;tue", "funday", "mon-fri", "1,2"] {
             let e = Recurrence::parse_typed(bad).unwrap_err();
             assert!(e.starts_with("Couldn't read") && e.contains("weekdays") && e.contains("mon,wed,fri"), "{bad:?}: {e}");
+        }
+    }
+
+    #[test]
+    fn lengths_and_snoozes_are_read_with_their_limits() {
+        assert_eq!(parse_length("45m"), Ok(45));
+        assert_eq!(parse_length(" 1H30m "), Ok(90));
+        assert_eq!(parse_length("90"), Ok(90));
+        assert_eq!(parse_length("23h59m"), Ok(1439));
+        for bad in ["", "0", "0m", "24h", "1440", "soon", "-5", "1h-5"] {
+            assert!(parse_length(bad).is_err(), "{bad}");
+        }
+        assert_eq!(parse_snooze("10m"), Ok(10));
+        assert_eq!(parse_snooze("1"), Ok(1));
+        assert_eq!(parse_snooze("1h"), Ok(60));
+        for bad in ["", "0", "61", "1h1m", "2h", "later"] {
+            assert!(parse_snooze(bad).is_err(), "{bad}");
         }
     }
 

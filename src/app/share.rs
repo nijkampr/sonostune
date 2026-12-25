@@ -128,7 +128,7 @@ fn prepare_with(store: &dyn Store, text: &str, name: Option<&str>, over: bool) -
     let name = match name.map(str::trim).filter(|n| !n.is_empty()) {
         Some(n) if over && crate::domain::profile::built_in_key(n).is_some() => crate::domain::profile::built_in_key(n).unwrap_or_default().to_string(),
         Some(n) => {
-            crate::domain::profile::check_name(n)?;
+            crate::domain::profile::check_new_name(n)?;
             n.to_string()
         }
         None => shared.name.clone().ok_or_else(|| msg!("share-needs-name"))?,
@@ -200,6 +200,16 @@ mod tests {
             std::thread::sleep(within);
             Err("no answer".into())
         }
+    }
+
+    #[test]
+    fn an_import_cannot_make_a_profile_named_like_a_windows_device() {
+        let store = MemStore::default();
+        let text = crate::domain::share::encode("aux", &vec![(Setting::Bass, Value::Level(2))]);
+        assert!(prepare(&store, &text, None).is_err(), "the shared name is refused");
+        let e = prepare(&store, &text, Some("nul")).err().unwrap().to_string();
+        assert!(e.contains("Windows keeps"), "{e}");
+        assert!(prepare(&store, &text, Some("auxiliary")).is_ok());
     }
 
     #[test]

@@ -40,7 +40,7 @@ use super::alarm::{Recurrence, TimeOfDay};
 use super::auto::AutoFile;
 use super::channels::{Job, Seat};
 use super::now::clean_text;
-use super::profile::{built_in_key, check_name, Sound};
+use super::profile::{built_in_key, check_stored_name, Sound};
 use super::setting::{Setting, Value};
 use crate::i18n::msg;
 
@@ -435,7 +435,9 @@ fn close(b: &mut Backup, section: Section) -> Result<(), ()> {
         }
         Section::Profile(name, sound) => {
             let name = name.ok_or(())?;
-            if check_name(&name).is_err() || b.profiles.len() >= MAX_PROFILES || b.profiles.iter().any(|(n, _)| *n == name) {
+            // a name Windows keeps for devices is read: a backup from before it was refused may hold one, and a Mac or Linux
+            // can restore it. The restore skips it on Windows.
+            if check_stored_name(&name).is_err() || b.profiles.len() >= MAX_PROFILES || b.profiles.iter().any(|(n, _)| *n == name) {
                 return Err(());
             }
             b.profiles.push((name, sound));
@@ -565,6 +567,17 @@ mod tests {
         assert!(decode(&with("seat = \n")).is_err());
         let many: String = (0..17).map(|i| format!("seat = U{i} sub\n")).collect();
         assert!(decode(&with(&many)).is_err(), "more speakers than a room has");
+    }
+
+    #[test]
+    fn a_profile_named_like_a_windows_device_is_read_from_a_backup() {
+        for name in ["aux", "NUL", "com1"] {
+            let b = decode(&SNAPSHOT.replace("name = evening", &format!("name = {name}"))).unwrap();
+            assert_eq!(b.profiles[0].0, name);
+            assert!(decode(&encode(&b)).is_ok(), "{name} reads back");
+        }
+        assert!(decode(&SNAPSHOT.replace("name = evening", "name = ../aux")).is_err(), "a name that leaves the folder is still damage");
+        assert!(decode(&SNAPSHOT.replace("name = evening", "name = film")).is_err(), "so is a built-in name");
     }
 
     #[test]

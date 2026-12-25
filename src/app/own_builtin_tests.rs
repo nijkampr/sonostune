@@ -143,6 +143,5 @@ fn completion_offers_a_changed_one_to_remove_and_lists_each_name_once() {
 fn the_names_a_person_can_save_keep_the_old_rule_for_new_profiles() {
     for name in ["music", "MUSIC", "Late"] {
         assert!(profile::check_name(name).is_err(), "{name}: a new profile can't take it");
-        assert!(profile::check_file_name(name).is_ok());
     }
 }

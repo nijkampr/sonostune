@@ -373,6 +373,12 @@ pub fn not_for_json(command: &str) -> String {
     )
 }
 
+/// `--json` on a command that ends at once but has no JSON form (it only prints a sentence): the same error code, and no word
+/// about it keeping running.
+pub fn not_for_json_once(command: &str) -> String {
+    error(Code::NotForJson, &msg!("json-refused", command = command), &msg!("json-refused-once-advice", command = command))
+}
+
 #[derive(Serialize)]
 struct Done {
     ok: bool,
@@ -1729,6 +1735,11 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&error_from(Code::NoSuchProfile, "There is no saved profile called 'nothing', so nothing was removed. sonostune profiles lists the ones you saved.")).unwrap();
         assert_eq!(v["error"]["message"], "There is no saved profile called 'nothing', so nothing was removed.");
         assert_eq!(v["error"]["what_to_do"], "sonostune profiles lists the ones you saved.");
+        // Dutch: the same cut, at the first full stop followed by a capital
+        let (first, rest) = split_advice("Er is geen profiel met die naam. Kies een andere naam, bijvoorbeeld: film.");
+        assert_eq!((first.as_str(), rest.as_str()), ("Er is geen profiel met die naam.", "Kies een andere naam, bijvoorbeeld: film."));
+        let (first, rest) = split_advice("Dat lukt niet, bv. nu niet.");
+        assert_eq!((first.as_str(), rest.as_str()), ("Dat lukt niet, bv. nu niet.", "Dat lukt niet, bv. nu niet."), "an abbreviation does not end the sentence");
         // a lower case word that is not the program's name is still no start of a sentence
         let (first, rest) = split_advice("Use a time, e.g. this one or that one.");
         assert_eq!((first.as_str(), rest.as_str()), ("Use a time, e.g. this one or that one.", "Use a time, e.g. this one or that one."));
@@ -2171,7 +2182,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         let mut l = alarms::list(&sp, sp.player()).unwrap();
         let a = Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Weekdays, &sp.player().uuid, 20).with_linked(true);
-        l.rows.push(alarms::Row { alarm: a, room: None, with: vec!["Kitchen".into(), "Office".into()] });
+        l.rows.push(alarms::Row { alarm: a, room: None, with: vec!["Kitchen".into(), "Office".into()], soft: None });
         let out = alarms(&l, sp.player());
         assert!(out.contains(r#""include_grouped":true,"also_in":["Kitchen","Office"]"#), "{out}");
     }

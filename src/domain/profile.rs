@@ -44,29 +44,45 @@ pub fn about(name: &str) -> Option<String> {
 
 /// The names Windows keeps for devices (`nul`, `con`, `com1`, ...): a file with one of them as its name, with any ending,
 /// can't be made there.
-fn is_device_name(name: &str) -> bool {
+pub fn is_device_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
     matches!(n.as_str(), "nul" | "con" | "aux" | "prn") || (n.len() == 4 && (n.starts_with("com") || n.starts_with("lpt")) && matches!(n.as_bytes()[3], b'1'..=b'9'))
 }
 
-/// A name that is safe as a file name on every system and can't be mistaken
-/// for a built-in. For a profile that is new: the four built-in names are not new, they are changed (see [check_file_name]).
-pub fn check_name(name: &str) -> Result<(), String> {
-    check_file_name(name)?;
-    if built_in_key(name).is_some() {
-        return Err(msg!("profile-name-built-in", name = name));
-    }
-    Ok(())
+/// Can a profile with this name exist on this computer? Only Windows can't hold a file named like a device.
+pub fn can_exist_here(name: &str) -> bool {
+    !cfg!(windows) || !is_device_name(name)
 }
 
-/// The same without the built-in rule: a name any profile file may have, one of the four included.
-pub fn check_file_name(name: &str) -> Result<(), String> {
+/// A name that is safe as a file name here and can't be mistaken for a built-in. For a profile that may already exist:
+/// loading it, removing it, a rule that uses it, saving over it. A name Windows keeps for devices is still fine on a
+/// Mac or Linux, where such a profile may already be, and is refused on Windows, where it could open a device.
+pub fn check_name(name: &str) -> Result<(), String> {
+    check_name_on(name, cfg!(windows))
+}
+
+/// The same, for a name read from a file that may come from any system (a backup): only the checks against leaving the
+/// folder and against a built-in. Whether this computer can hold it is [can_exist_here].
+pub fn check_stored_name(name: &str) -> Result<(), String> {
+    check_name_on(name, false)
+}
+
+/// The same, for a name that is made now (a new profile, a shared one): a name Windows keeps for devices is refused on
+/// every system, so a profile made here can always be moved to a Windows computer.
+pub fn check_new_name(name: &str) -> Result<(), String> {
+    check_name_on(name, true)
+}
+
+fn check_name_on(name: &str, windows: bool) -> Result<(), String> {
     let ok_chars = name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '));
     if name.trim().is_empty() || name.len() > 40 || !ok_chars || name.starts_with(' ') || name.ends_with(' ') {
         return Err(msg!("profile-name-bad", name = name));
     }
-    if is_device_name(name) {
+    if windows && is_device_name(name) {
         return Err(msg!("profile-name-device", name = name));
+    }
+    if built_in_key(name).is_some() {
+        return Err(msg!("profile-name-built-in", name = name));
     }
     Ok(())
 }
@@ -80,13 +96,11 @@ mod tests {
         for name in ["music", "Music", "MUSIC", "mUsIc"] {
             assert_eq!(built_in_key(name), Some("music"), "{name}");
             assert!(check_name(name).is_err(), "{name} is not a new name");
-            assert!(check_file_name(name).is_ok(), "{name} may have a file");
         }
         assert_eq!(built_in_key("Film"), Some("film"));
         for other in ["musicc", " music", "music ", "my music", ""] {
             assert_eq!(built_in_key(other), None, "{other:?}");
         }
-        assert!(check_file_name("../music").is_err() && check_file_name("nul").is_err());
     }
 
     #[test]
@@ -105,12 +119,21 @@ mod tests {
         for bad in ["../evil", "a/b", "a\\b", "", " ", ".hidden", "x".repeat(41).as_str(), "Film"] {
             assert!(check_name(bad).is_err(), "{bad:?} should be refused");
         }
-        // Windows keeps these for devices, whatever follows the name
+        // Windows keeps these for devices, whatever follows the name: refused for a new profile everywhere, and for an
+        // existing one only where it can't exist
         for device in ["nul", "NUL", "con", "Aux", "prn", "com1", "COM9", "lpt1", "lpt9"] {
-            assert!(check_name(device).is_err(), "{device:?} should be refused");
+            assert!(check_new_name(device).is_err(), "{device:?} should be refused as a new name");
+            assert!(check_name_on(device, true).is_err(), "{device:?} should be refused on Windows");
+            assert_eq!(check_name_on(device, false), Ok(()), "{device:?} already exists on a Mac or Linux and must keep working");
+            assert_eq!(check_name(device).is_ok(), !cfg!(windows));
+            assert_eq!(can_exist_here(device), !cfg!(windows));
+        }
+        // the checks against leaving the folder stay everywhere
+        for bad in ["../aux", "a/nul", "", "Film"] {
+            assert!(check_name_on(bad, false).is_err() && check_new_name(bad).is_err(), "{bad:?}");
         }
         for good in ["com", "com10", "lpt0", "nulls", "console", "pre-trueplay", "Movie night", "late_2"] {
-            assert!(check_name(good).is_ok(), "{good:?} should be fine");
+            assert!(check_name(good).is_ok() && check_new_name(good).is_ok(), "{good:?} should be fine");
         }
     }
 }
