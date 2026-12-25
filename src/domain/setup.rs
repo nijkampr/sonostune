@@ -3,7 +3,8 @@
 //!
 //! Rooms are told apart by their unit id, so two rooms with one name are two rooms. The unit id holds the speaker's
 //! hardware address, so it is never kept as it is: only `unit_key`, a fingerprint of it, goes in the note, with the
-//! room's name and its masked address (the same ones the report shows). Nothing else the speaker says goes in: no
+//! room's name and its masked address (the same ones the report shows). The report only gives the last number back when two
+//! rooms have one name and a line has to say which of them it means (`compare`; the troubleshooting page says so). Nothing else the speaker says goes in: no
 //! network name, no account detail.
 //!
 //! The room of a stereo pair is the unit the check lists, the main one, so its id is the room's. A speaker that is

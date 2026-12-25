@@ -2,7 +2,7 @@
 //! value. The text carries the name and sound settings and nothing else (no volume, light or button lock, and
 //! nothing from the speaker's account), and a damaged copy is noticed before anything is saved.
 
-use super::profile::{check_name, Sound};
+use super::profile::{check_new_name, Sound};
 use super::setting::Setting;
 use crate::i18n::msg;
 
@@ -56,7 +56,7 @@ pub fn decode(text: &str) -> Result<Shared, String> {
     }
     let body = String::from_utf8(body).map_err(|_| damaged())?;
     let mut lines = body.lines();
-    let name = lines.next().map(str::trim).filter(|n| check_name(n).is_ok()).map(str::to_string);
+    let name = lines.next().map(str::trim).filter(|n| check_new_name(n).is_ok()).map(str::to_string);
     let mut sound: Sound = Vec::new();
     for line in lines {
         // a key this version doesn't know, or a setting that is not shared, is left out
@@ -142,6 +142,12 @@ mod tests {
         let text = encode("Movie night", &sample());
         assert!(text.starts_with("sonostune1:") && text.len() < 200, "{text}");
         assert_eq!(decode(&text), Ok(Shared { name: Some("Movie night".into()), sound: sample() }));
+    }
+
+    #[test]
+    fn a_shared_profile_named_like_a_windows_device_has_no_name() {
+        assert_eq!(decode(&encode("aux", &sample())).unwrap().name, None);
+        assert_eq!(decode(&encode("auxiliary", &sample())).unwrap().name, Some("auxiliary".into()));
     }
 
     #[test]
