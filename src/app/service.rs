@@ -119,10 +119,7 @@ pub trait LoginItem: Send + Sync {
 /// one that is there but not loaded is loaded.
 pub fn install(item: &dyn LoginItem, exe: &Path) -> R<String> {
     let command = "sonostune service remove";
-    // a path with a line break or another control character can't be written into the login item safely
-    if exe.to_string_lossy().chars().any(char::is_control) {
-        return Err(msg!("service-bad-path").into());
-    }
+    safe_path(exe)?;
     let said = install_item(item, exe, command)?;
     let command = "sonostune service install";
     Ok(match unsteady_place(exe) {
@@ -131,6 +128,14 @@ pub fn install(item: &dyn LoginItem, exe: &Path) -> R<String> {
         Some(Unsteady::Build) => format!("{} {}", crate::i18n::sentence(&said), msg!("service-install-unsteady-build", command = command)),
         None => said,
     })
+}
+
+/// A path with a line break or another control character can't be written into a login item safely.
+pub fn safe_path(exe: &Path) -> R<()> {
+    if exe.to_string_lossy().chars().any(char::is_control) {
+        return Err(msg!("service-bad-path").into());
+    }
+    Ok(())
 }
 
 /// Where a program sits that can go away.

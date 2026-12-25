@@ -4,13 +4,25 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Alarms
+
+- **You can change an alarm without removing it.** `sonostune alarm edit 14 07:45` takes the options of `alarm add` (`--days`, `--volume`, `--play`, `--chime`, `--soft`, `--no-soft`, `--with`, `--no-with`) and `--length` (how long it plays) and `--in` (the room). Only what you name changes. Everything else goes back to the speaker as it was, also what sonostune has no word for: an alarm made in the Sonos app on a streaming service keeps its service when you change its time. `--json` works too.
+- **In the window and on the phone, each alarm has Edit.** It opens the form for a new alarm, filled in with what the alarm has. Music or days it can't name show as **as it is now** and stay. If the alarm changed elsewhere while the form was open, or is gone, nothing is written and the window says so.
+- **An alarm with more rooms or a soft start is changed together with them.** If the speaker says no, the rule and the soft list go back as they were. If something can't be put back, the answer says what is out of step and how to fix it.
+- **`alarm snooze` snoozes the alarm that rings now,** for 10 minutes or as long as you say (`alarm snooze 5m`). The window shows **Snooze 10 min** on the alarm that rings. Nothing ringing is a plain answer. The answer says what a snooze means for a soft alarm and for rooms that ring with it.
+- **Not tried on a real speaker yet.** A room change through `UpdateAlarm`, the snooze, and what the speaker answers when nothing rings are tested on a fake speaker only.
+
 ### The small remote
 
 - **A small icon in the menu bar on a Mac, and in the tray on Windows and Linux.** `sonostune tray` shows what plays in the room, and has play or pause, louder and softer, your profiles, a choice of room when you have more than one, and a button that opens the window. It works with the window closed. Close it from its menu and nothing changes: the music and the rules carry on. More in [The small remote](docs/tray.md).
 - **A button for it on More,** under **Small remote**, for anyone who never uses a terminal. A second start does not give a second icon.
 - **When the speaker does not answer, the menu says so** and what to check, and looks again by itself.
 - **On GNOME the tray needs an extension.** Without one, `sonostune tray` says so and what to install. The other Linux desktops need nothing.
-- Not in this part: media keys and starting at sign-in.
+- **A list of volume levels.** The volume line in the menu, "Volume: 33", opens levels near the present one in steps of 5, up to 20 away. The present level can't be picked, and no level goes above the limit or below 0. A fixed volume stays plain text.
+- **Start at sign-in, if you want it.** `sonostune tray login on` (or the switch **Start the small remote when I sign in** on More, next to the button) makes the icon start every time you sign in. It is off until you turn it on, and `tray login off` takes it away and leaves a running icon alone. It has its own item next to the background service's and never touches it. On Linux it is an autostart entry of the desktop (`~/.config/autostart/sonostune-tray.desktop`), so it starts with the desktop in its own environment; the service stays a systemd unit. A window the icon opened stays when the icon ends, except on a Linux desktop that starts autostart entries through systemd 246 to 249 (Ubuntu 22.04): there it closes with the icon. It does not come back after a crash, and a Linux desktop that is slow to show its tray gets 2 minutes. The switch shows what is really there and offers **Repair** when the item points to a moved app, or, on Linux, is switched off in the desktop's list of startup programs.
+- **On Windows the message after starting** says the icon may be behind the little arrow.
+- **The small remote's Dutch lines fit the menu.** One Dutch line was too long.
+- Not in this part: media keys and keyboard shortcuts.
 
 ### Battery
 

@@ -1,4 +1,4 @@
-//! Alarms: list them, make one, turn one on or off, remove one.
+//! Alarms: list them, make one, change one, turn one on or off, snooze the one that rings, remove one.
 //!
 //! The speaker's own alarms are used, so the Sonos app shows the same ones.
 //! Times are the speaker's own clock; nothing here reads this computer's.
@@ -17,6 +17,9 @@ use crate::i18n::{list_and, list_comma, msg, sentence};
 use crate::R;
 
 use super::ports::change_auto;
+
+mod edit;
+pub use edit::{edit_under, snooze, Change};
 
 /// What a person is told when the speaker answers no to the list.
 pub fn cant_list() -> String {
@@ -39,6 +42,9 @@ pub struct Row {
     pub room: Option<String>,
     /// The rooms the rules group with this alarm's room for it, by name. Empty when there are no such rules.
     pub with: Vec<String>,
+    /// The soft start of this alarm (how loud it climbs to, and over how long), when it is one of ours that is still at its
+    /// start volume. Only known for an alarm in this room, and only in `list_with`.
+    pub soft: Option<crate::domain::soft::Soft>,
 }
 
 impl Row {
@@ -68,6 +74,8 @@ pub struct Listing {
     pub unreadable: usize,
     /// The other rooms, by name, for choosing which ring with a new alarm. Empty when they can't be told.
     pub rooms: Vec<String>,
+    /// The number of the alarm that rings in this room right now, in `list_with`. None when none does, or the speaker can't say.
+    pub ringing: Option<String>,
 }
 
 pub fn list(ac: &dyn AlarmClock, me: &Player) -> R<Listing> {
@@ -82,14 +90,14 @@ pub fn list(ac: &dyn AlarmClock, me: &Player) -> R<Listing> {
                 Some(p) if !clean_text(&p.room).is_empty() => clean_text(&p.room),
                 _ => other_room(),
             });
-            Row { alarm, room, with: Vec::new() }
+            Row { alarm, room, with: Vec::new(), soft: None }
         })
         .collect();
     rows.sort_by_cached_key(|r| (r.room.is_some(), r.room.clone(), r.alarm.start.clone(), r.alarm.id.parse::<u64>().unwrap_or(u64::MAX), r.alarm.id.clone()));
     let mut names: Vec<String> = rooms.iter().filter(|p| p.uuid != me.uuid).map(|p| clean_text(&p.room)).filter(|n| !n.is_empty()).collect();
     names.sort_by_key(|n| n.to_lowercase());
     names.dedup_by(|a, b| same(a, b));
-    Ok(Listing { rows, unreadable: found.unreadable, rooms: names })
+    Ok(Listing { rows, unreadable: found.unreadable, rooms: names, ringing: None })
 }
 
 /// `list`, and for each alarm in this room that rings with other rooms, which rooms the rules group with it. A rules
@@ -101,6 +109,13 @@ pub fn list_with(ac: &dyn AlarmClock, store: &dyn Store, me: &Player) -> R<Listi
             r.with = r.alarm.rooms_with(&file.rules);
         }
     }
+    if let Ok(entries) = store.load_soft() {
+        for r in l.rows.iter_mut().filter(|r| r.room.is_none()) {
+            r.soft = entries.iter().find(|s| s.id == r.alarm.id && s.room == r.alarm.room_uuid && crate::domain::soft::is_ours(&r.alarm, s.to)).cloned();
+        }
+    }
+    // one cheap question: a failure only means there is no Snooze to offer
+    l.ringing = ac.running_alarm().ok().flatten().filter(|id| l.rows.iter().any(|r| r.room.is_none() && r.alarm.id == *id));
     Ok(l)
 }
 
@@ -165,7 +180,7 @@ pub(super) fn make(ac: &dyn AlarmClock, me: &Player, time: TimeOfDay, days: &Rec
     }
     alarm.id = ac.create(&alarm).map_err(|e| next_step(e))?;
     let id = alarm.id.clone();
-    let row = Row { alarm, room: Some(clean_text(&me.room)), with: Vec::new() };
+    let row = Row { alarm, room: Some(clean_text(&me.room)), with: Vec::new(), soft: None };
     let plays = match program {
         Some(p) if !p.title.is_empty() => p.title.clone(),
         Some(_) => msg!("alarm-plays-chosen"),
@@ -270,13 +285,21 @@ fn add_grouped(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOf
             return Err(if gone && busy { msg!("alarm-with-list-busy") } else if gone { msg!("alarm-with-not-kept", why = e.to_string()) } else { msg!("alarm-with-not-kept-alarm-stays", why = e.to_string(), command = "sonostune alarm list") }.into());
         }
     };
-    said.push(msg!("alarm-with-added", rooms = list_and(&rooms), room = clean_text(&me.room), minutes = i64::from(GROUP_BEFORE)));
-    said.push(msg!("alarm-with-runs", command = format!("sonostune --room {} auto", regroup::shell_word(&clean_text(&me.room)))));
-    said.push(msg!("alarm-with-service", room = clean_text(&me.room)));
+    said.extend(with_notes(me, &rooms, hidden));
+    Ok(said.join(" "))
+}
+
+/// What a person is told about the rooms that ring with an alarm: which, when they join, and what has to keep running.
+fn with_notes(me: &Player, rooms: &[String], hidden: bool) -> Vec<String> {
+    let mut said = vec![
+        msg!("alarm-with-added", rooms = list_and(rooms), room = clean_text(&me.room), minutes = i64::from(GROUP_BEFORE)),
+        msg!("alarm-with-runs", command = format!("sonostune --room {} auto", regroup::shell_word(&clean_text(&me.room)))),
+        msg!("alarm-with-service", room = clean_text(&me.room)),
+    ];
     if hidden {
         said.push(msg!("alarm-with-hidden", command = "sonostune auto list"));
     }
-    Ok(said.join(" "))
+    said
 }
 
 /// Turn an alarm on or off and leave everything else about it as it was.
