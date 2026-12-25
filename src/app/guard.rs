@@ -232,7 +232,7 @@ mod tests {
         "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "set_room_mute", "set_group_mute", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media", "set_play_mode", "set_crossfade",
         "create", "update", "destroy",
     ];
-    const READS: [&str; 23] = [
+    const READS: [&str; 24] = [
         "player", "read", "software", "input_format", "has_line_in", "battery", "has_fixed_volume", "last_known_fixed", "media", "transport", "now_playing", "grouped_with",
         "coordinator_of", "channels", "layout_rooms", "identify", "identity", "room_volume", "room_has_fixed_volume", "room_last_known_fixed", "group_volume", "sleep_timer", "browse", "play_modes",
     ];
