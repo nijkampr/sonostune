@@ -585,7 +585,7 @@ impl Auto {
 
     fn switch_profile(&mut self, sp: &dyn Speaker, store: &dyn Store, st: &State, rule: &Rule, name: Option<&str>, now: Duration) -> R<Option<String>> {
         let profile = match name {
-            Some(name) => control::profile_sound(store, name).map_err(|why| CantSwitch { profile: name.to_string(), why }),
+            Some(name) => control::profile_sound(store, name).map_err(|why| CantSwitch { profile: name.to_string(), why, hold: self.holding }),
             None => Ok(Vec::new()),
         };
         let mut profile: Sound = match profile {
@@ -1127,12 +1127,19 @@ fn set_by_hand(old: &Sound) -> String {
 pub struct CantSwitch {
     pub profile: String,
     pub why: Box<dyn std::error::Error + Send + Sync>,
+    /// A profile held from the window, not a rule: there is no rule to remove.
+    pub hold: bool,
 }
 
 impl CantSwitch {
     /// The same message, with the reason as `why` says it.
     pub fn said_with(&self, why: &str) -> String {
-        msg!("auto-cant-switch", profile = self.profile.as_str(), why = crate::i18n::sentence(why))
+        let why = crate::i18n::sentence(why);
+        if self.hold {
+            msg!("auto-cant-hold", profile = self.profile.as_str(), why = why)
+        } else {
+            msg!("auto-cant-switch", profile = self.profile.as_str(), why = why)
+        }
     }
 }
 
@@ -1457,7 +1464,7 @@ impl Handle {
         Handle::spawn(sp, store, say, after, quiet, move |sp, store, stop, on_air, say, lease| {
             let env = Env { sp, store, wall: &*wall, clock: &SystemClock, stop, tick: Duration::from_millis(250), gated: true, window: matches!(quiet, Quiet::Here), switched: Some(on_air), lease: Some(lease) };
             if let Err(e) = run(&env, &mut *wake, say) {
-                say(Told::News(e.to_string()));
+                say(Told::News(if env.window { control::window_text(&*e) } else { e.to_string() }));
             }
         })
     }
@@ -1468,7 +1475,8 @@ impl Handle {
         Handle::spawn(sp, store, say, after, Quiet::No, move |sp, store, stop, on_air, say, _lease| {
             let env = super::hold::Env { sp, store, clock: &SystemClock, stop, tick: Duration::from_millis(250), switched: Some(on_air) };
             if let Err(e) = super::hold::run(&env, &profile, length, &mut super::hold::Nap, say) {
-                say(Told::News(e.to_string()));
+                // a hold is the window's: it says a trouble with its button, not with commands
+                say(Told::News(control::window_text(&*e)));
             }
         })
     }
@@ -3858,6 +3866,43 @@ mod tests {
                 assert!(said.contains(&msg!("window-builtin-original-back")) && !said.contains("sonostune") && !said.contains("own-profiles"), "{said}");
             }
         }
+    }
+
+    /// What the loop said about a rule for a damaged own "film", started the way the window or the service starts it.
+    type Starter = fn(Arc<dyn Speaker>, Arc<dyn Store>, Box<dyn Wake + Send>, Arc<dyn Wall>, Box<dyn FnMut(Told) + Send>, Option<Receiver<()>>) -> Handle;
+    fn said_by_loop_for_damaged_film(start: Starter) -> String {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        sp.edit(|s| s.format = AudioFormat(59));
+        store.damage_own_profile("film");
+        with_rules(&store, &["tv film"]);
+        let (_tx, rx) = channel();
+        let (said_tx, said_rx) = channel();
+        let h = start(sp, store, Box::new(Channel::new(rx, Pace::default())), Arc::new(FixedWall::at(MIN)), Box::new(move |m| drop(said_tx.send(m.text().to_string()))), None);
+        let said = said_rx.recv_timeout(Duration::from_secs(5)).expect("the trouble is said");
+        drop(h);
+        said
+    }
+
+    #[test]
+    fn the_windows_loop_says_a_damaged_own_sound_with_the_button_and_the_service_s_with_the_commands() {
+        let window = said_by_loop_for_damaged_film(Handle::start);
+        assert!(window.contains(&msg!("window-builtin-original-back")) && !window.contains("sonostune") && !window.contains("own-profiles"), "{window}");
+        let service = said_by_loop_for_damaged_film(Handle::start_silent);
+        assert!(service.contains("sonostune remove film"), "{service}");
+    }
+
+    #[test]
+    fn a_profile_held_in_the_window_with_a_damaged_own_sound_says_the_button_and_no_rule() {
+        let (sp, store) = (Arc::new(FakeSpeaker::new()), Arc::new(MemStore::default()));
+        store.damage_own_profile("late");
+        let (said_tx, said_rx) = channel();
+        let h = Handle::start_hold(sp.clone(), store, "late".into(), Duration::from_secs(600), Box::new(move |m| drop(said_tx.send(m.text().to_string()))), None);
+        let said = said_rx.recv_timeout(Duration::from_secs(5)).expect("the trouble is said");
+        drop(h);
+        assert!(said.contains("Can't switch to 'late'"), "{said}");
+        assert!(said.contains(&msg!("window-builtin-original-back")), "{said}");
+        assert!(!said.contains("sonostune") && !said.contains("own-profiles") && !said.contains("rule"), "{said}");
+        assert!(sp.writes().is_empty(), "nothing was changed on the speaker");
     }
 
     #[test]

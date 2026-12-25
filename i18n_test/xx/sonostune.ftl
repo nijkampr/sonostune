@@ -391,6 +391,8 @@ window-builtin-save-title = xx: Change { $name }?
 window-builtin-save-question = xx: Change { $name } to the sound you have now? What { $name } gives now is replaced. You can put the original back later.
 # { $name } is one of the four built-in profiles. Asked before a shared sound replaces the one it has now.
 window-builtin-import-question = xx: Change { $name } to the sound you were sent? What { $name } gives now is replaced. You can put the original back later.
+# Shown when a profile was shared (a link or a scan) while the Import box held text the person typed. The typed text stays.
+window-import-shared-not-kept = xx: The Import box already has text you typed, so the profile you were sent was not kept. Clear that box, then open the link or scan the code again.
 # The answer that goes ahead with the change.
 window-builtin-change-it = xx: Change it
 # { $name } is one of the four built-in profiles.
@@ -1091,6 +1093,7 @@ auto-no-rule-fits = xx: No rule fits any more.
 auto-off-now = xx: Automatic profiles are off.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = xx: Can't switch to '{ $profile }': { $why } Remove that rule, or save a profile with that name.
+auto-cant-hold = xx: Can't switch to '{ $profile }': { $why }
 auto-switch-failed = xx: Couldn't switch to '{ $profile }': the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 auto-set-failed = xx: Couldn't change the status light or the buttons: the speaker didn't take it. Check that it is on and on the same Wi-Fi.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".

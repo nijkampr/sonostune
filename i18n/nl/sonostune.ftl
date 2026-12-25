@@ -390,6 +390,8 @@ window-builtin-save-title = { $name } veranderen?
 window-builtin-save-question = { $name } veranderen in het geluid dat je nu hebt? Wat { $name } nu geeft, wordt vervangen. Het origineel kun je later terugzetten.
 # { $name } is one of the four built-in profiles. Asked before a shared sound replaces the one it has now.
 window-builtin-import-question = { $name } veranderen in het geluid dat je kreeg? Wat { $name } nu geeft, wordt vervangen. Het origineel kun je later terugzetten.
+# Shown when a profile was shared (a link or a scan) while the Import box held text the person typed. The typed text stays.
+window-import-shared-not-kept = In het vak Importeren staat al tekst die je zelf typte, dus het profiel dat je kreeg is niet bewaard. Maak dat vak leeg en open de link of scan de code opnieuw.
 # The answer that goes ahead with the change.
 window-builtin-change-it = Veranderen
 # { $name } is one of the four built-in profiles.
@@ -1091,6 +1093,7 @@ auto-no-rule-fits = Geen enkele regel past nog.
 auto-off-now = De automatische profielen staan uit.
 # { $profile } is the name of a profile. { $why } is the reason.
 auto-cant-switch = Kan niet wisselen naar '{ $profile }': { $why } Verwijder die regel of bewaar een profiel met die naam.
+auto-cant-hold = Kan niet wisselen naar '{ $profile }': { $why }
 auto-switch-failed = Kon niet wisselen naar '{ $profile }': de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 auto-set-failed = Kon het statuslampje of het aanraakslot niet veranderen: de speaker nam het niet aan. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit.
 # { $because } says why, for example "the TV is on, between 22:00 and 07:00".
