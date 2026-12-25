@@ -1248,6 +1248,33 @@ mod tests {
     }
 
     #[test]
+    fn a_restore_writes_the_pins_and_puts_them_back_only_with_their_lock() {
+        let (b, _) = made();
+        let (l, k, store) = wrecked();
+        store.save_pins(&["Den".to_string()]).unwrap();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        // another program is changing the pins and does not let go
+        let held = match store.lock_raw(super::super::rooms::PINS).unwrap() {
+            crate::app::ports::LockOutcome::Got(lock) => lock,
+            _ => panic!("the lock should be free"),
+        };
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok() && report.failed.is_some(), "{}", report.text());
+        assert_eq!(store.load_pins().unwrap(), ["Den"], "nothing is written over the other program's list");
+        // the same for the way back: it is not done, and that is said
+        let mut report = Report::default();
+        roll_back(&mut report, vec![("the pins".into(), Undo::Pins(vec!["Attic".into()]))], &rooms, &l, &store);
+        assert_eq!((report.stuck.len(), report.put_back.len()), (1, 0), "{report:?}");
+        assert_eq!(store.load_pins().unwrap(), ["Den"]);
+        drop(held);
+        let mut report = Report::default();
+        roll_back(&mut report, vec![("the pins".into(), Undo::Pins(vec!["Attic".into()]))], &rooms, &l, &store);
+        assert_eq!((report.stuck.len(), report.put_back.len()), (0, 1), "{report:?}");
+        assert_eq!(store.load_pins().unwrap(), ["Attic"]);
+    }
+
+    #[test]
     fn an_alarm_refused_by_the_speaker_stops_the_restore_and_puts_the_settings_back() {
         let (b, _) = made();
         let (l, k, store) = wrecked();

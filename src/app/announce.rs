@@ -476,11 +476,17 @@ fn put_back(sp: &dyn QueueSpeaker, store: &dyn Store, limits: &[ceiling::Ceiling
             Ok(v) if v == achieved[i] && v != back => {
                 let _ = retry(|| sp.set_room_volume(&x.room, back));
                 match sp.room_volume(&x.room) {
-                    Ok(v) if v == back => {}
+                    Ok(v) if v == back => {
+                        // it is not back at what it was: say why, or a quieter room looks like a fault
+                        if back < x.was {
+                            r.notes.push(msg!("announce-volume-limited", room = name.as_str(), level = back, was = x.was));
+                        }
+                    }
                     Ok(v) => r.problems.push(msg!("announce-not-back-volume", room = name.as_str(), got = v, want = back)),
                     Err(_) => r.problems.push(msg!("announce-cant-check-volume", room = name.as_str())),
                 }
             }
+            Ok(v) if v == back && back < x.was => r.notes.push(msg!("announce-volume-limited", room = name.as_str(), level = back, was = x.was)),
             Ok(v) if v == back || v == x.was => {}
             Ok(v) => r.notes.push(msg!("announce-volume-theirs", room = name.as_str(), got = v)),
             Err(_) => r.problems.push(msg!("announce-cant-check-volume", room = name.as_str())),
@@ -1073,6 +1079,7 @@ mod tests {
         assert!(during.lock().unwrap().iter().all(|v| *v == 12), "{:?}", during.lock().unwrap());
         assert!(r.notes.iter().any(|n| n.contains("Fake Room") && n.contains("12")), "{}", r.text());
         assert_eq!(sp.state().volume, 12, "and it is back, but never above its ceiling");
+        assert!(r.notes.iter().any(|n| n.contains("Fake Room is at volume 12 now, not 20")), "{}", r.text());
         // a room under its ceiling is left alone
         store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid: sp.player().uuid.clone(), room: "Fake Room".into(), level: 50 }]).unwrap();
         let writes = sp.writes().len();
@@ -1110,9 +1117,11 @@ mod tests {
             store.save_ceilings(&[crate::domain::ceiling::Ceiling { uuid, room: "Fake Room".into(), level: 10 }]).unwrap();
         });
         assert_eq!((volume, failed, notes), (10, false, 0), "{said}");
+        assert!(said.contains("Fake Room is at volume 10 now, not 20"), "{said}");
         // the file can't be read at the end: it goes back to 20 (the ceiling seen at the start was 50)
         let (volume, said, failed, notes) = run("ceiling-unread-end.mp3", |store| store.fail_ceiling_loads.store(true, Ordering::SeqCst));
         assert_eq!((volume, failed, notes), (20, false, 0), "{said}");
+        assert!(!said.contains("is at volume"), "{said}");
     }
 
     #[test]
