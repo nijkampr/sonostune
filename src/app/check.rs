@@ -135,10 +135,12 @@ pub fn check_against(survey: &dyn Survey, events: EventsFor, reach_wait: Duratio
                 s.not_compared = Some(NotCompared::new(Why::NoCommands, a.backup.created, a.offset, a.file));
             }
         }
-        // a speaker that answers, in a room the backup has but without a layout: nothing was compared for it, and it says so
+        // a speaker that answers, but was not compared: its room has no layout in the backup, or is not in the backup at all
         for s in speakers.iter_mut().filter(|s| s.control == Control::Answers && s.compared.is_none() && !s.unit_key.0.is_empty()) {
-            if a.backup.rooms.iter().any(|r| setup::unit_key(&r.id) == s.unit_key.0 && r.layout.is_empty()) {
-                s.not_compared = Some(NotCompared::new(Why::NoLayout, a.backup.created, a.offset, a.file));
+            match a.backup.rooms.iter().find(|r| setup::unit_key(&r.id) == s.unit_key.0) {
+                Some(r) if r.layout.is_empty() => s.not_compared = Some(NotCompared::new(Why::NoLayout, a.backup.created, a.offset, a.file)),
+                Some(_) => {}
+                None => s.not_compared = Some(NotCompared::new(Why::NotInBackup, a.backup.created, a.offset, a.file)),
             }
         }
     }
