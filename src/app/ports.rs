@@ -255,6 +255,36 @@ pub fn locked_change<T>(store: &dyn Store, name: &str, f: impl FnOnce() -> R<T>)
     }
 }
 
+/// The name of the lock that every change to the rules file works under, between reading it and writing it.
+pub(crate) const AUTO_LIST: &str = "auto-list";
+
+/// Read the rules file, change it and write it again, with the file's lock held, so that two sonostune programs (the
+/// window and a terminal, the service) never write over each other's change. This is the only way to write the rules file:
+/// a test (`only_change_auto_saves_the_rules_file`) fails for a writer that goes round it.
+/// `f` changes the file and says whether it must be written (`true`) and what to hand back. Nothing in `f` may ask the
+/// speaker anything or take this lock again: the lock is held for a few milliseconds, and not twice by one thread.
+/// A file that can't be read is not changed (it is never taken for an empty one): the error says why.
+pub fn change_auto<T>(store: &dyn Store, f: impl FnOnce(&mut AutoFile) -> R<(T, bool)>) -> R<T> {
+    change_auto_from(store, None, f)
+}
+
+/// [change_auto], for a change that must go through even when the file can't be read: `unreadable` is what `f` sees then. For
+/// putting back a whole file (a restore, and its undo), where the old file is what is wanted.
+pub fn change_auto_from<T>(store: &dyn Store, unreadable: Option<AutoFile>, f: impl FnOnce(&mut AutoFile) -> R<(T, bool)>) -> R<T> {
+    locked_change(store, AUTO_LIST, || {
+        let mut file = match (store.load_auto(), unreadable) {
+            (Ok(file), _) => file,
+            (Err(_), Some(fallback)) => fallback,
+            (Err(e), None) => return Err(e),
+        };
+        let (out, changed) = f(&mut file)?;
+        if changed {
+            store.save_auto(&file)?;
+        }
+        Ok(out)
+    })
+}
+
 /// Who answers at a speaker's address.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Identity {
@@ -1104,5 +1134,50 @@ pub trait Microphone {
     fn capture_or_stop(&mut self, secs: f64, cancel: &std::sync::atomic::AtomicBool) -> Vec<f32> {
         let _ = cancel;
         self.capture(secs)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// Every `save_auto(` in the program's own code, as `file:line`, outside the files that may have one: this file (the
+    /// helper), the stores that implement it, and code that only tests use.
+    fn writers_of_the_rules_file() -> Vec<String> {
+        fn walk(dir: &std::path::Path, out: &mut Vec<std::path::PathBuf>) {
+            for e in std::fs::read_dir(dir).unwrap().flatten() {
+                let p = e.path();
+                if p.is_dir() {
+                    walk(&p, out);
+                } else if p.extension().is_some_and(|x| x == "rs") {
+                    out.push(p);
+                }
+            }
+        }
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut files = Vec::new();
+        walk(&root, &mut files);
+        let mut found = Vec::new();
+        for f in files {
+            let name = f.strip_prefix(&root).unwrap().to_string_lossy().replace('\\', "/");
+            // the port and its helper, the stores behind it, and files that are only built for tests
+            if ["app/ports.rs", "app/fakes.rs", "app/language_tests.rs", "adapters/store.rs", "adapters/demo.rs", "ui/gui/fit.rs"].contains(&name.as_str()) || name.ends_with("/tests.rs") {
+                continue;
+            }
+            let text = std::fs::read_to_string(&f).unwrap();
+            for (i, line) in text.lines().enumerate() {
+                // from the test module on, the file is test code
+                if line.starts_with("#[cfg(test)]") || line.starts_with("mod tests") {
+                    break;
+                }
+                if line.contains("save_auto(") && !line.trim_start().starts_with("//") {
+                    found.push(format!("{name}:{}", i + 1));
+                }
+            }
+        }
+        found
+    }
+
+    #[test]
+    fn only_change_auto_saves_the_rules_file() {
+        assert_eq!(writers_of_the_rules_file(), Vec::<String>::new(), "write the rules file through ports::change_auto, which takes its lock");
     }
 }

@@ -207,7 +207,9 @@ fn go(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, ending_only: b
                     return Outcome::Problem(said(m, warn));
                 }
                 Recovery::Done(Some(m)) => m,
-                Recovery::Done(None) | Recovery::Nothing => msg!("auto-put-back-done"),
+                Recovery::Done(None) => msg!("auto-put-back-done"),
+                // no note, so nothing was put back: not said as if it had been
+                Recovery::Nothing => msg!("auto-put-back-nothing"),
             };
             file.holding = None;
             file.missed.retain(|m| !m.end);
@@ -394,6 +396,34 @@ mod tests {
         }
         assert!(sp.writes().is_empty());
         assert!(matches!(apply_due(&sp, &store, at(7, 0), now()), Outcome::PutBack(_)));
+    }
+
+    #[test]
+    fn a_start_whose_note_cannot_be_kept_changes_nothing_holds_nothing_and_is_tried_again() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        let before = sp.state().sound();
+        store.fail_note_saves.store(true, std::sync::atomic::Ordering::SeqCst);
+        let out = apply_due(&sp, &store, at(21, 0), now());
+        assert!(matches!(&out, Outcome::Problem(m) if m.contains("nothing was changed")), "{out:?}");
+        assert_eq!(sp.state().sound(), before);
+        assert!(store.load_clock().unwrap().holding.is_none(), "nothing held, so the end has nothing to claim");
+        store.fail_note_saves.store(false, std::sync::atomic::Ordering::SeqCst);
+        assert!(matches!(apply_due(&sp, &store, at(21, 15), now()), Outcome::Switched(_)));
+        assert!(sp.state().night);
+    }
+
+    #[test]
+    fn the_end_of_a_rule_that_left_no_note_does_not_say_it_put_anything_back() {
+        let (sp, store) = rig(&["any 21:00-23:00 late"]);
+        apply_due(&sp, &store, at(21, 0), now());
+        // the note is gone (a person deleted it, or the folder was cleaned)
+        store.clear_note(&room(&sp)).unwrap();
+        let out = apply_due(&sp, &store, at(23, 0), now());
+        match out {
+            Outcome::PutBack(m) => assert!(!m.contains("Put the sound back") && m.contains("nothing was put back"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        assert!(sp.state().night, "and it did not touch the speaker");
     }
 
     #[test]

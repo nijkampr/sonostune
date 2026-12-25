@@ -353,21 +353,33 @@ pub fn measure_staged(
     // Saved before the put-back writes, for every run that changes a setting: the setting is then ours whatever the volume
     // and the source say, so a kill after some of the writes (or a read that fails at the end) can't leave a note that
     // reads the setting as the person's choice. A normal finish still clears the note below.
+    let mut marked = true;
     if !o.null {
         if let Job::Measure(m) = &mut note.job {
             m.open_setting = true;
         }
         if let Err(e) = notes.save_note(&note) {
             log(&msg!("measure-log-open-mark", why = e.to_string()));
+            marked = false;
         }
     }
     stage(Stage::PuttingBack);
-    // volume first: that's the one that matters if the speaker stops answering
     let _ = sp.stop();
-    let _ = retry(|| sp.write(Setting::Volume, Value::Level(before.volume)));
     // a test without a change wrote nothing to it, so there is nothing to write back
-    if !o.null {
-        let _ = retry(|| sp.write(setting, was));
+    let put_setting_back = || {
+        if !o.null {
+            let _ = retry(|| sp.write(setting, was));
+        }
+    };
+    // Without the mark the setting goes first: a kill after the volume and the source were back would leave a note that
+    // reads the setting as the person's choice, and the next start would leave it switched. With the mark, the volume goes
+    // first: that's the one that matters if the speaker stops answering.
+    if !marked {
+        put_setting_back();
+    }
+    let _ = retry(|| sp.write(Setting::Volume, Value::Level(before.volume)));
+    if marked {
+        put_setting_back();
     }
     // what played before is said again at the end, with what to do: only the TV starts by itself
     let (was_kind, was_name) = source_kind(&prev.uri);
@@ -3750,6 +3762,27 @@ mod tests {
         let m = said(recover::recover_locked(&dead, &store));
         assert!(m.contains("Trueplay off"), "{m}");
         assert_eq!((dead.state().volume, dead.state().trueplay, store.note_count()), (45, Trueplay::Off, 0));
+    }
+
+    #[test]
+    fn the_setting_goes_back_before_the_volume_when_its_open_mark_could_not_be_saved() {
+        // the saves of a run: the note before the source, before the first change, and the open mark before the put-back
+        let put_back = |fail_from: usize| {
+            let (sp, store) = (tuned_off(60), MemStore::default());
+            store.fail_note_saves_from.store(fail_from, Ordering::SeqCst);
+            let mut m = mic;
+            let at = Cell::new(None);
+            let _ = measure_staged(&sp, &FakeHost::default(), &store, &mut m, &quick(), &AtomicBool::new(false), &mut |_| {}, &mut |st| {
+                if matches!(st, Stage::PuttingBack) {
+                    at.set(Some(sp.writes().len()));
+                }
+            });
+            at.get().map(|n| sp.writes()[n..].to_vec())
+        };
+        assert_eq!(put_back(0), Some(vec![Setting::Volume, Setting::Trueplay]), "with the mark kept, the volume stays first");
+        // a run whose first saves worked and whose last one (the mark) did not
+        let lost = (1..=6).filter(|from| put_back(*from) == Some(vec![Setting::Trueplay, Setting::Volume])).count();
+        assert!(lost >= 1, "with the mark lost, the setting goes first: a kill after the volume and the source would leave it unclaimed");
     }
 
     #[test]
