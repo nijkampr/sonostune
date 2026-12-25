@@ -170,6 +170,8 @@ window-check-measuring = Check the volume, the sound settings and what was playi
 window-check-sound = Check the volume, bass, treble and the other sound settings in the Sonos app.
 window-check-restoring = Check the sound settings, groups and alarms of your rooms in the Sonos app, because a backup was being put back.
 window-check-rooms = Check in the Sonos app which rooms play together and what each room plays. Check the volume too.
+# A command on other rooms failed after the person chose another room. { $room } is the room it was given in. { $said } is whole sentences saying what went wrong.
+window-left-said = About { $room }, the room you left: { $said }
 window-quit-title = the speaker isn't back yet
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = Close anyway? { $check }

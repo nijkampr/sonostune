@@ -1220,12 +1220,13 @@ pub fn left_said() -> Vec<String> {
     LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// The answer of a command goes to the room's status line. When that room is gone, a failure of a command on other rooms (`rooms_work`) is kept for the
-/// next one: a person who chose another room still has to hear that the rooms were not changed. A success says nothing to nobody.
-fn say_to_window(tx: &Sender<Result<String, String>>, said: Result<String, String>, rooms_work: bool) {
+/// The answer of a command goes to the room's status line. When that room is gone, a failure of a command on other rooms is kept for the
+/// next one, with the name of the room it was for: a person who chose another room still has to hear that the rooms were not changed. A success
+/// says nothing to nobody. `rooms_work` is the room the command was given in, for a command on other rooms.
+fn say_to_window(tx: &Sender<Result<String, String>>, said: Result<String, String>, rooms_work: Option<&str>) {
     if let Err(std::sync::mpsc::SendError(Err(failed))) = tx.send(said) {
-        if rooms_work {
-            LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()).push(failed);
+        if let Some(room) = rooms_work {
+            LEFT_SAID.lock().unwrap_or_else(|e| e.into_inner()).push(msg!("window-left-said", room = clean_text(room), said = failed));
         }
     }
 }
@@ -1596,6 +1597,8 @@ impl Session {
             thread::spawn(move || {
                 // a worker that ends (or panics) with a command still in its queue leaves nothing to wait for
                 let _nothing_left = busy.worker_done();
+                // ends before the guard: a command sent in between is refused, not counted by nobody
+                let cmd_rx = cmd_rx;
                 let store = store();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
@@ -1805,7 +1808,7 @@ impl Session {
                         (Ok(said), Some(name)) => {
                             let _ = profile_tx.send((name, said, made, step_made));
                         }
-                        (res, _) => say_to_window(&status_tx, res.map_err(|e| control::window_text(&*e)), rooms_key.is_some()),
+                        (res, _) => say_to_window(&status_tx, res.map_err(|e| control::window_text(&*e)), rooms_key.is_some().then(|| sp.player().room.as_str())),
                     }
                     ctx.request_repaint();
                 }
@@ -7413,17 +7416,85 @@ mod tests {
         let _turn = endings_turn();
         take_left_said();
         let (tx, rx) = channel();
-        say_to_window(&tx, Err("Look at these rooms".into()), true);
+        say_to_window(&tx, Err("Look at these rooms".into()), Some("Kitchen"));
         assert_eq!(rx.try_recv().unwrap(), Err("Look at these rooms".to_string()), "a room that is there is told, and only it");
         assert!(left_said().is_empty());
         drop(rx);
-        say_to_window(&tx, Ok("Grouped".into()), true);
-        say_to_window(&tx, Err("not ours".into()), false);
+        say_to_window(&tx, Ok("Grouped".into()), Some("Kitchen"));
+        say_to_window(&tx, Err("not ours".into()), None);
         assert!(left_said().is_empty(), "a success says nothing to nobody, and a failure of something else is not kept");
-        say_to_window(&tx, Err("Look at these rooms".into()), true);
-        assert_eq!(left_said(), ["Look at these rooms"], "seen without being taken");
-        assert_eq!(take_left_said(), ["Look at these rooms"]);
+        say_to_window(&tx, Err("Look at these rooms".into()), Some("Kitchen"));
+        assert_eq!(left_said(), ["About Kitchen, the room you left: Look at these rooms"], "seen without being taken");
+        assert_eq!(take_left_said().len(), 1);
         assert!(take_left_said().is_empty(), "said once");
+    }
+
+    /// A session with the real worker on a fake speaker that plays with the Kitchen. `at_leave` runs on the worker in the middle of leaving that
+    /// group, and after it the speaker no longer says who it plays with, so the command ends as a failure.
+    fn session_that_cannot_leave(at_leave: impl Fn() + Send + 'static) -> Session {
+        let sp = Arc::new(crate::app::fakes::FakeSpeaker::new());
+        sp.edit(|s| s.grouped_with = vec!["Kitchen".into()]);
+        let speaker = Arc::downgrade(&sp);
+        sp.after_step(move |step| {
+            if step == "leave" {
+                at_leave();
+                speaker.upgrade().unwrap().fail_group_check(true);
+            }
+        });
+        let player = crate::app::ports::Speaker::player(&*sp).clone();
+        Session::start_with(&egui::Context::default(), player, sp, Arc::new(crate::adapters::demo::DemoEvents))
+    }
+
+    fn over_within(busy: &Busy, limit: Duration) -> bool {
+        let until = Instant::now() + limit;
+        while busy.moving() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        !busy.moving()
+    }
+
+    /// The whole way: a command runs, the person chooses another room, the command fails, and the next room can say so.
+    #[test]
+    fn a_command_that_fails_after_its_room_was_left_is_kept_by_the_real_worker() {
+        let _turn = endings_turn();
+        take_left_said();
+        let (go, gate) = channel::<()>();
+        let (started_tx, started) = channel::<()>();
+        let mut session = session_that_cannot_leave(move || {
+            let _ = started_tx.send(());
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+        });
+        let room = session.sp.player().room.clone();
+        let busy = LeftCommand(session.busy.clone());
+        assert!(session.dispatch(Cmd::Ungroup).is_none());
+        started.recv_timeout(Duration::from_secs(20)).expect("the worker is in the middle of it");
+        drop(session);
+        assert!(busy.0.moving() && left_said().is_empty(), "still running, nothing to say yet");
+        go.send(()).unwrap();
+        assert!(over_within(&busy.0, Duration::from_secs(20)));
+        let said = take_left_said();
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].starts_with(&format!("About {room}, the room you left: ")) && said[0].len() > 60, "{said:?}");
+    }
+
+    /// A worker that panics takes the commands behind it with it: the window does not wait for what will never run.
+    #[test]
+    fn a_worker_that_panics_with_commands_behind_it_leaves_nothing_to_wait_for() {
+        let _turn = endings_turn();
+        let (go, gate) = channel::<()>();
+        let mut session = session_that_cannot_leave(move || {
+            let _ = gate.recv_timeout(Duration::from_secs(20));
+            panic!("a made-up fault in the middle of a command");
+        });
+        for _ in 0..3 {
+            assert!(session.dispatch(Cmd::Ungroup).is_none());
+        }
+        assert!(session.busy.moving());
+        go.send(()).unwrap();
+        assert!(over_within(&session.busy, Duration::from_secs(10)), "nothing is left to wait for");
+        assert!(!told_to_leave(&session.busy));
+        // it really ended: the next command finds nobody, and is not counted either
+        assert!(session.dispatch(Cmd::Ungroup).is_some() && !session.busy.moving());
     }
 
     #[test]

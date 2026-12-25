@@ -1504,6 +1504,7 @@ impl Speaker for FakeSpeaker {
                 }
             }
         }
+        self.stepped("leave");
         Ok(())
     }
     fn hand_over(&self, lead: &Player, new_lead_uuid: &str) -> R<()> {

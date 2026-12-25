@@ -716,8 +716,9 @@ impl App {
                 s.tell(n);
             }
             // a command on other rooms that failed after its room was left
-            for said in panel::take_left_said() {
-                s.tell(said);
+            let said = panel::take_left_said();
+            if !said.is_empty() {
+                s.tell(said.join("\n"));
             }
         }
         // the person allowed the home network while the window said it found nothing: look again, as the button does
