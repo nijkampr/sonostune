@@ -3437,6 +3437,8 @@ playmode-bad-repeat = xx: Couldn't read "{ $word }". Type off, all or one, for e
 # { $room } is a room name.
 playmode-not-back = xx: { $room } is back on its queue, but shuffle, repeat or crossfade may not be as they were. Check them and set them again.
 
+playmode-move-check = xx: Shuffle, repeat or crossfade may have changed during the move. When the rooms are right again, check them and set them again.
+
 playmode-recover-check = xx: Shuffle, repeat and crossfade may be different from before. Check them and set them again.
 
 events-closed = xx: closed while subscribing

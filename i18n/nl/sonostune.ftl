@@ -3434,6 +3434,8 @@ playmode-bad-repeat = "{ $word }" is niet te lezen. Typ off, all of one, bijvoor
 # { $room } is een kamernaam.
 playmode-not-back = { $room } speelt weer de wachtrij, maar shuffle, herhalen of crossfade staan misschien niet meer zoals ze waren. Controleer ze en zet ze opnieuw.
 
+playmode-move-check = Shuffle, herhalen of crossfade zijn tijdens het verplaatsen misschien veranderd. Als de kamers weer goed staan, controleer ze en zet ze opnieuw.
+
 playmode-recover-check = Shuffle, herhalen en crossfade staan misschien anders dan voorheen. Controleer ze en zet ze opnieuw.
 
 events-closed = gesloten tijdens het aanmelden

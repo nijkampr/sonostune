@@ -177,7 +177,9 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
             let said = msg!("move-failed-back", other = theirs.as_str(), why = why);
             if undo.modes_lost { format!("{said} {}", msg!("playmode-not-back", room = mine.as_str())).into() } else { said.into() }
         } else {
-            let stuck = msg!("move-failed-stuck", room = mine.as_str(), other = theirs.as_str(), why = why);
+            let mut stuck = msg!("move-failed-stuck", room = mine.as_str(), other = theirs.as_str(), why = why);
+            // modes are only saved right before the hand-over, so having them means it was tried and may have dropped them
+            if undo.modes.is_some() { stuck = format!("{stuck} {}", msg!("playmode-move-check")); }
             // only said when it is still turned down: a volume that is back needs no word
             if undo.restore_volume.is_some() { format!("{stuck} {}", msg!("move-turned-down", room = mine.as_str(), other = theirs.as_str())).into() } else { stuck.into() }
         }
@@ -675,6 +677,38 @@ mod tests {
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
         assert!(e.contains("couldn't put the rooms back as they were") && e.contains("Check the Sonos app"), "{e}");
         assert!(!e.contains("Both rooms are as they were"), "{e}");
+        assert!(!e.contains(&msg!("playmode-move-check")), "no modes were saved, so none are mentioned: {e}");
+    }
+
+    #[test]
+    fn when_the_rooms_do_not_come_back_the_play_modes_are_not_written_and_the_person_is_told_to_check_them() {
+        let sp = queue_with_modes();
+        sp.fail_hand_over(true);
+        sp.fail_leave_room(true);
+        let e = go(&sp, "Kitchen").unwrap_err().to_string();
+        assert!(e.contains("couldn't put the rooms back as they were") && e.contains(&msg!("playmode-move-check")), "{e}");
+        assert!(sp.mode_log().is_empty(), "{:?}", sp.mode_log());
+    }
+
+    #[test]
+    fn the_play_modes_wait_until_the_rooms_are_back() {
+        // the lead stays with the other room: the speaker here no longer holds the queue, so nothing may be written to it
+        let sp = queue_with_modes();
+        let (me, to) = (sp.player(), kitchen());
+        let was = sp.modes_now();
+        sp.have_modes("NORMAL", false);
+        sp.fail_hand_over(true);
+        let mut undo = undo_for(&sp, me, &to, None, true, true);
+        undo.modes = Some(was);
+        assert!(!undo.put_back());
+        assert!(sp.mode_log().is_empty(), "{:?}", sp.mode_log());
+        assert!(!undo.modes_lost);
+        // and once the rooms are back, the same difference is written
+        sp.fail_hand_over(false);
+        let mut undo = undo_for(&sp, me, &to, None, true, true);
+        undo.modes = Some(crate::domain::playmode::Modes { mode: crate::domain::playmode::Mode::from_speaker("SHUFFLE_REPEAT_ONE"), crossfade: true });
+        assert!(undo.put_back());
+        assert_eq!(sp.mode_log(), ["mode SHUFFLE_REPEAT_ONE", "crossfade true"]);
     }
 
     #[test]
