@@ -8,6 +8,7 @@ use super::xml::{attr, escape, tag};
 use crate::app::alarms::{cant_change, cant_list};
 use crate::app::ports::{AlarmClock, SaidNo, Speaker};
 use crate::domain::alarm::{Alarm, AlarmList};
+use crate::domain::now::clean_text;
 use crate::domain::Player;
 use crate::i18n::msg;
 use crate::R;
@@ -66,12 +67,16 @@ fn alarm_elements(xml: &str) -> Vec<Option<&str>> {
     out
 }
 
+/// The number of an alarm, as the speaker says it. None when there is none, or when it holds characters a person can't see (a code
+/// for the terminal, a line break): it is printed in commands to paste, and without them it could be the number of another alarm.
+fn number(id: &str) -> Option<String> {
+    let id = id.trim();
+    (!id.is_empty() && clean_text(id) == id).then(|| id.to_string())
+}
+
 /// One alarm; None when it has no number (nothing could be done with it).
 fn alarm_of(el: &str) -> Option<Alarm> {
-    let id = attr(el, "ID")?.trim().to_string();
-    if id.is_empty() {
-        return None;
-    }
+    let id = number(&attr(el, "ID")?)?;
     let text = |name: &str| attr(el, name).unwrap_or_default();
     Some(Alarm {
         id,
@@ -146,7 +151,7 @@ impl AlarmClock for UpnpSpeaker {
 
     fn create(&self, alarm: &Alarm) -> R<String> {
         let reply = soap(&self.player().address, ALARM, "CreateAlarm", &args(&Alarm { id: String::new(), ..alarm.clone() })).map_err(|e| said_no(e, &cant_change()))?;
-        Ok(tag(&reply, "AssignedID").map(|i| i.trim().to_string()).unwrap_or_default())
+        Ok(tag(&reply, "AssignedID").and_then(|i| number(&i)).unwrap_or_default())
     }
 
     fn update(&self, alarm: &Alarm) -> R<()> {
@@ -330,6 +335,18 @@ mod tests {
         assert_eq!(a.recurrence, "ON_9", "kept as it came");
         assert_eq!(l.alarms[2].program_meta, "a > b");
         assert_eq!(l.alarms[2].volume, "5", "a value after a '>' in a quoted value is still read");
+    }
+
+    #[test]
+    fn a_number_with_characters_a_person_cannot_see_is_no_number() {
+        assert_eq!(number(" 12 ").as_deref(), Some("12"));
+        assert_eq!(number("9; x").as_deref(), Some("9; x"), "odd, but it can be seen and is quoted");
+        for bad in ["", " ", "1\u{1b}[2K2", "1\r2", "1\n2", "1\u{202e}2"] {
+            assert_eq!(number(bad), None, "{bad:?}");
+        }
+        let hidden = CHIME.replacen(" ID=\"", " ID=\"1\u{202e}", 1);
+        assert_ne!(hidden, CHIME);
+        assert!(alarm_of(&hidden).is_none() && alarm_of(CHIME).is_some());
     }
 
     #[test]

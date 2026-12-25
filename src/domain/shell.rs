@@ -17,9 +17,11 @@ pub fn shell_word(name: &str) -> String {
 
 /// A word for a command line a person pastes: as it is when a shell reads it as one plain word, else quoted the way
 /// `shell_word` does for this system (names and ids can hold quotes, `$`, `&` and spaces). A word that starts with `=` is quoted
-/// too: zsh, the shell of a Mac, reads `=x` as "where is the program x".
+/// too: zsh, the shell of a Mac, reads `=x` as "where is the program x". So is a word with a `,` or an `@` (PowerShell makes
+/// two words of `9,--days`, and `@` starts a list there) or, on Windows, a `%` (cmd.exe fills in `%NAME%`,
+/// which can hold a space).
 pub fn quoted(s: &str) -> String {
-    if !s.is_empty() && !s.starts_with('=') && s.chars().all(|c| c.is_alphanumeric() || "-_./:%+=@,".contains(c)) { s.to_string() } else { shell_word(s) }
+    if !s.is_empty() && !s.starts_with('=') && s.chars().all(|c| c.is_alphanumeric() || "-_./:+=".contains(c) || c == '%' && !cfg!(windows)) { s.to_string() } else { shell_word(s) }
 }
 
 fn single_quoted(name: &str) -> String {
@@ -105,6 +107,10 @@ mod tests {
         assert_eq!(quoted("Living room"), shell_word("Living room"));
         assert_eq!(quoted(""), shell_word(""));
         assert_eq!(quoted("=x"), shell_word("=x"));
+        for more in ["9,--days", "9,07:45", "@x"] {
+            assert_eq!(quoted(more), shell_word(more), "PowerShell makes more of it than one plain word");
+        }
+        assert_eq!(quoted("%ProgramFiles%"), if cfg!(windows) { "\"%ProgramFiles%\"" } else { "%ProgramFiles%" });
     }
 
     /// Not our own reading of the rules but the shells themselves, those that are on this computer.
@@ -166,12 +172,14 @@ mod tests {
                 assert!(power(&bare(name)).contains("42"), "{name}");
             }
             for quote in [quoted as fn(&str) -> String, shell_word] {
-                for name in in_power.into_iter().chain([in_cmd, "x\\\" & set /a 6*7 & \"", "`$(6*7)", "$$(6*7)", "$`(6*7)", "x\r\nset /a 6*7", "x\u{2028}6*7", "a&b", "Den\\", "Tom's Den", "Living Room"]) {
+                for name in in_power.into_iter().chain([in_cmd, "x\\\" & set /a 6*7 & \"", "`$(6*7)", "$$(6*7)", "$`(6*7)", "x\r\nset /a 6*7", "x\u{2028}6*7", "a&b", "9,--days", "@(6*7)", "Den\\", "Tom's Den", "Living Room"]) {
                     let (c, p) = (cmd(&quote(name)), power(&quote(name)));
                     assert!(!c.contains("42") && c.trim().lines().count() == 1, "cmd, {name}: {c}");
                     assert!(!p.contains("42") && p.trim().lines().count() == 1, "{shell}, {name}: {p}");
                 }
                 assert_eq!(power(&quote("Tom's & Den")).trim(), "Tom's & Den");
+                // Write-Output says each word on a line of its own, so one line is one word
+                assert_eq!(power(&quote("9,--days")).trim(), "9,--days");
             }
         }
     }
