@@ -155,10 +155,13 @@ pub fn refuses_whole(server: &Server, id: &str) -> bool {
 pub fn too_much(server: &Server, id: &str) -> Box<dyn std::error::Error + Send + Sync> {
     let name = clean_text(&server.name);
     let command = format!("sonostune library {}", shell_word(&name));
+    // a search is the way to a smaller list: a group is named by its number in the top list, which holds in every language
+    let at = |c: Category| Category::ALL.iter().position(|x| *x == c).map_or(1, |n| n + 1);
+    let search = |c: Category| format!("{command} {} --search abbey", at(c));
     match (Category::of(id), search_words(id)) {
-        (Some(c), _) => msg!("speakerlib-too-much", title = c.shown(), command = command),
+        (Some(c), _) => msg!("speakerlib-too-much", title = c.shown(), command = search(c)),
         (None, Some(words)) => msg!("speakerlib-too-much-search", folder = name_of_id(id), words = clean_text(&words), command = command),
-        (None, None) => msg!("speakerlib-too-much", title = name, command = command),
+        (None, None) => msg!("speakerlib-too-much", title = name, command = search(Category::Albums)),
     }
     .into()
 }
@@ -374,5 +377,15 @@ mod tests {
         assert!(search.contains("\"abbey road\"") && search.contains("Albums") && search.contains("far too many"), "{search}");
         assert!(!search.contains("A:ALBUM") && !group.contains("A:ALBUM"));
         assert!(too_much(&server, "0").to_string().contains("\"Sonos library on Kitchen\""));
+    }
+
+    #[test]
+    fn what_is_too_much_shows_a_search_as_the_way_to_a_smaller_list() {
+        let server = Server { name: "Sonos library on Kitchen".into(), ..Default::default() };
+        let name = shell_word("Sonos library on Kitchen");
+        // the group's own number in the top list, not its name, so it works in every language
+        assert!(too_much(&server, "A:ALBUM").to_string().contains(&format!("sonostune library {name} 3 --search abbey")));
+        assert!(too_much(&server, "A:TRACKS").to_string().contains(&format!("sonostune library {name} 6 --search abbey")));
+        assert!(too_much(&server, "0").to_string().contains(&format!("sonostune library {name} 3 --search abbey")), "the top has no search, so it points at a group");
     }
 }

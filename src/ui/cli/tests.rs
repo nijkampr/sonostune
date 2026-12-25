@@ -1091,7 +1091,7 @@ fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
     assert_eq!(lines[0], "  1  radio     Radio 2           TuneIn");
     assert_eq!(lines[1], "  2  playlist  Today's Top Hits");
     assert_eq!(lines[2], "  3  album     Kind of Blue      Spotify");
-    assert!(t.contains("sonostune play --favourite 1") && t.contains("--favourite \"Radio 2\""), "{t}");
+    assert!(t.contains("sonostune play --favourite 1") && t.contains(&format!("--favourite {}", crate::app::regroup::shell_word("Radio 2"))), "{t}");
     let none = library_table(&[], false);
     let none_fav = library_table(&[], true);
     assert!(none_fav.contains("favourites yet") && none_fav.contains("sonostune favourites") && !none.contains("favourites"), "{none_fav}");
@@ -1103,6 +1103,52 @@ fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
     let many: Vec<Entry> = (0..10).map(|i| e(&format!("S{i}"), Kind::Radio, "")).collect();
     let t = library_table(&many, true);
     assert!(t.lines().next().unwrap().starts_with("   1  ") && t.lines().nth(9).unwrap().starts_with("  10  "), "{t}");
+}
+
+#[test]
+fn the_play_hint_for_a_favourite_parses_back_to_that_favourite_whatever_its_name() {
+    use crate::domain::library::Kind;
+    let e = |title: &str| Entry { title: title.into(), kind: Kind::Radio, ..Default::default() };
+    for title in ["Radio 2", "Today's Top Hits", "Say \"hi\"", "$HOME & more", "-Late Night", "--play", "-"] {
+        for favourites in [true, false] {
+            let t = library_table(&[e(title)], favourites);
+            let line = commands_in(&t).into_iter().find(|l| !l.ends_with(" 1")).unwrap_or_else(|| panic!("no named command in {t}"));
+            let cli = Cli::try_parse_from(shell_split(&line)).unwrap_or_else(|err| panic!("`{line}` does not parse: {err}"));
+            let Some(Cmd::More(MoreCmd::Play { favourite, playlist, .. })) = cli.command else { panic!("`{line}` is not play") };
+            assert_eq!(favourite.or(playlist).as_deref(), Some(title), "{line}");
+        }
+    }
+}
+
+#[test]
+fn a_printed_library_command_with_a_name_or_id_that_starts_with_a_dash_is_not_read_as_an_option() {
+    use crate::domain::musicserver::{Folder, FolderKind, Track};
+    let server = crate::domain::musicserver::Server { name: "-Dad's NAS".into(), address: "192.0.2.50:8200".into(), id: "uuid:-1".into(), control: "/c".into(), service: "urn:schemas-upnp-org:service:ContentDirectory:1".into() };
+    let folder = |id: &str| Node::Folder(Folder { id: id.into(), title: "Blue".into(), kind: FolderKind::Album, count: Some(4), art: None });
+    let track = |id: &str| Node::Track(Track { id: id.into(), title: "One".into(), ..Default::default() });
+    let listing = |nodes: Vec<Node>| music::View::Folder { id: "-f".into(), title: "Group".into(), children: music::Children { total: nodes.len(), nodes, ..Default::default() } };
+    let song = || music::View::Song(Track { id: "-9".into(), title: "One".into(), ..Default::default() });
+    // each listing, and the (path, id) every command it prints must come back as
+    type Back<'a> = (Option<&'a str>, Option<&'a str>);
+    let mut texts: Vec<(String, Vec<Back>)> = vec![
+        (music_table(&server, "-Music/Blue", &listing(vec![folder("-5")])), vec![(Some("-Music/Blue/1"), None), (Some("-Music/Blue"), None)]),
+        (music_table(&server, "", &listing(vec![folder("-5")])), vec![(Some("1"), None)]),
+        (music_table(&server, "-Music", &song()), vec![(Some("-Music"), None)]),
+        (music_table(&server, "", &song()), vec![(None, Some("-9"))]),
+    ];
+    let search_server = crate::domain::musicserver::Server { name: "Sonos library on Den".into(), id: "sonos-library:RINCON_1".into(), ..server.clone() };
+    texts.push((music_table(&search_server, "", &music::View::Folder { id: "A:ALBUM:abbey".into(), title: "x".into(), children: music::Children { nodes: vec![track("-7")], total: 1, ..Default::default() } }), vec![(None, Some("-7"))]));
+    let mut parsed = 0;
+    for (text, allowed) in texts {
+        for line in commands_in(&text) {
+            let cli = Cli::try_parse_from(shell_split(&line)).unwrap_or_else(|e| panic!("`{line}` does not parse: {e}\n{text}"));
+            let Some(Cmd::More(MoreCmd::Library { server: Some(s), path, id, .. })) = cli.command else { panic!("`{line}` is not a library command") };
+            assert!(s == "-Dad's NAS" || s == "Sonos library on Den", "{line}: {s}");
+            assert!(allowed.contains(&(path.as_deref(), id.as_deref())), "{line} came back as {path:?} {id:?}");
+            parsed += 1;
+        }
+    }
+    assert!(parsed >= 7, "{parsed} commands were checked");
 }
 
 #[test]

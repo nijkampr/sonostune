@@ -5,7 +5,7 @@
 //! sonostune can be closed once the songs are in the speaker's queue. Nothing here signs in
 //! anywhere: a server that asks for a password isn't one we can read.
 
-use super::ports::{MediaServer, QueueSpeaker, SaidNo, Servers};
+use super::ports::{MediaServer, NoSound, QueueSpeaker, SaidNo, Servers};
 use super::queue::{self, Mode, Replacing};
 use crate::domain::library::pick_by;
 use crate::domain::musicserver::{self, elsewhere_note, Node, Server, Track, Whole};
@@ -72,15 +72,16 @@ pub struct Children {
 /// library that is too big or too slow to read in `LIST_LIMIT` is cut there and said to be (`truncated`), with what was read
 /// so far. A music server on the network has no time limit here, as before: its list is only cut at `MOST`.
 pub fn children(ms: &dyn MediaServer, id: &str) -> R<Children> {
-    match list_limit(ms) {
-        Some(limit) => children_within(ms, id, limit),
-        None => children_page(ms, id, None, true),
-    }
+    children_limited(ms, id, LIST_LIMIT)
 }
 
-/// The time reading one list of `ms` may take: only the speaker's own library has a limit.
-fn list_limit(ms: &dyn MediaServer) -> Option<Duration> {
-    ms.is_speakers_library().then_some(LIST_LIMIT)
+/// `children` with the time `limit` for the speaker's own library (a music server on the network has none).
+fn children_limited(ms: &dyn MediaServer, id: &str, limit: Duration) -> R<Children> {
+    if ms.is_speakers_library() {
+        children_within(ms, id, limit)
+    } else {
+        children_page(ms, id, None, true)
+    }
 }
 
 /// The most time reading one list of a speaker's library may take before it is cut.
@@ -419,9 +420,16 @@ pub fn start(sp: &dyn QueueSpeaker, what: &Playable, mode: Mode, agreed: bool) -
         Some(w) => sp.add_item_to_queue(&w.media),
         None => sp.add_media_to_queue(&items),
     }
-    .map_err(|e| match mode {
+    .map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
+        // the demo refuses without touching anything: its own words, not "the queue was emptied" or "part of it was added"
+        if e.downcast_ref::<NoSound>().is_some() {
+            return e;
+        }
+        match mode {
         Mode::Replace => msg!("library-queue-emptied", title = name.as_str(), room = room.as_str(), why = sentence(&*e)),
         Mode::Add => msg!("library-add-partial", title = name.as_str(), room = room.as_str(), why = sentence(&*e)),
+        }
+        .into()
     })?;
     if mode == Mode::Replace {
         sp.play_queue().map_err(|e| msg!("favourite-wont-start", title = name.as_str(), room = room.as_str(), why = sentence(&*e)))?;
@@ -934,9 +942,27 @@ mod tests {
 
     #[test]
     fn a_nas_is_read_by_children_without_a_time_limit_and_the_speakers_library_with_one() {
+        let long = |s: &FakeMediaServer| {
+            s.put("0", album(250));
+            s.list_at_most(100);
+        };
         let nas = FakeMediaServer::new("NAS");
-        assert_eq!(list_limit(&nas), None, "a music server on the network has no time limit");
-        assert_eq!(list_limit(&shelf()), Some(LIST_LIMIT));
+        long(&nas);
+        let c = children_limited(&nas, "0", Duration::ZERO).unwrap();
+        assert_eq!((c.nodes.len(), c.truncated), (250, false), "a music server on the network has no time limit");
+        let own = shelf();
+        long(&own.0);
+        let c = children_limited(&own, "0", Duration::ZERO).unwrap();
+        assert_eq!((c.nodes.len(), c.truncated), (100, true), "the speaker's own library is cut at the limit");
+    }
+
+    #[test]
+    fn children_gives_the_speakers_library_the_limit_of_thirty_seconds() {
+        assert_eq!(LIST_LIMIT, Duration::from_secs(30));
+        let own = shelf();
+        own.0.put("0", album(250));
+        own.0.list_at_most(100);
+        assert_eq!(children(&own, "0").unwrap().nodes.len(), 250, "inside the limit, the whole list is read");
     }
 
     #[test]

@@ -13,7 +13,7 @@ use std::sync::mpsc::{channel, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
-use crate::app::ports::{AlarmClock, EventService, Events, GroupStep, LockOutcome, Network, QueuePage, QueueSpeaker, Refused, SaidNo, Speaker, Store, Subscription};
+use crate::app::ports::{AlarmClock, EventService, Events, GroupStep, LockOutcome, Network, QueuePage, NoSound, QueueSpeaker, Refused, SaidNo, Speaker, Store, Subscription};
 use crate::domain::alarm::{Alarm, AlarmList};
 use crate::domain::auto::AutoFile;
 use crate::domain::clock::ClockFile;
@@ -753,7 +753,7 @@ impl QueueSpeaker for DemoSpeaker {
         Err(no(msg!("demo-no-sound")))
     }
     fn add_item_to_queue(&self, _item: &Media) -> R<()> {
-        Err(no(msg!("demo-no-sound")))
+        Err(Box::new(NoSound(msg!("demo-no-sound"))))
     }
     fn play_queue(&self) -> R<()> {
         let mut p = self.playing();
@@ -828,7 +828,7 @@ impl QueueSpeaker for DemoSpeaker {
         Err(no(msg!("demo-no-sound")))
     }
     fn add_media_to_queue(&self, _items: &[Media]) -> R<()> {
-        Err(no(msg!("demo-no-sound")))
+        Err(Box::new(NoSound(msg!("demo-no-sound"))))
     }
 }
 
