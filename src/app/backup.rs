@@ -1403,6 +1403,8 @@ mod tests {
         let before = Stopper::default();
         assert_eq!(before.press(), Press::Stopping);
         assert_eq!(before.press(), Press::Leave, "nothing was written: leaving loses nothing");
+        // so the first press must not promise a wait that only comes once something is written
+        assert!(crate::i18n::msg!("cli-restore-stopping").contains("while things are being put back"));
         let writing = Stopper::default();
         assert!(!writing.has_written());
         writing.note_write();

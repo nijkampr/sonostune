@@ -4229,7 +4229,7 @@ cli-remove-ask = Het profiel '{ $name }' verwijderen? Dit kun je niet terugdraai
 cli-remove-cancelled = Er is niets veranderd.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = Kon Ctrl-C niet instellen, dus terugzetten kon niet beloven dingen terug te zetten als je stopte en is niet gestart ({ $why }). Probeer het opnieuw, of gebruik het venster.
-cli-restore-stopping = Stoppen. Wat geschreven was, wordt teruggezet. Druk je nu nog eens op Ctrl-C, dan wacht het tot alles terug is, zodat de kamers niet half veranderd blijven.
+cli-restore-stopping = Stoppen. Wat al geschreven is, wordt teruggezet. Druk je nog eens op Ctrl-C terwijl er wordt teruggezet, dan wacht het tot alles terug is, zodat de kamers niet half veranderd blijven.
 cli-restore-still-putting-back = Er wordt nog teruggezet. Wacht even: nu weggaan zou de kamers half veranderd achterlaten.
 cli-backup-and-room = Een back-up omvat elke kamer, dus --room kan er niet bij. Laat het weg.
 

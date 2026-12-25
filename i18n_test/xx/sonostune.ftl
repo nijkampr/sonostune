@@ -4222,7 +4222,7 @@ cli-remove-ask = xx: Remove the profile '{ $name }'? You can't get it back. Type
 cli-remove-cancelled = xx: Nothing was changed.
 # { $why } is the reason from the computer.
 cli-restore-no-ctrlc = xx: Couldn't set up Ctrl-C, so a restore couldn't promise to put things back if you stopped it, and didn't start ({ $why }). Try again, or use the window.
-cli-restore-stopping = xx: Stopping. What was written is being put back. If you press Ctrl-C again now, it waits until everything is put back, so the rooms are not left half changed.
+cli-restore-stopping = xx: Stopping. Anything already written is put back. If you press Ctrl-C again while things are being put back, it waits until they are all back, so the rooms are not left half changed.
 cli-restore-still-putting-back = xx: Still putting things back. Please wait: leaving now would leave the rooms half changed.
 cli-backup-and-room = xx: A backup covers every room, so --room can't be used with it. Leave it out.
 
