@@ -209,7 +209,8 @@ pub fn measure_staged(
     let before = sp.read()?;
     let room = &sp.player().room;
     // a measurement raises the volume to its own level: never above the room's ceiling, and said before any noise
-    if let Some(ceiling) = super::ceiling::standing(notes, &sp.player().uuid)? {
+    let ceiling_seen = super::ceiling::standing(notes, &sp.player().uuid)?;
+    if let Some(ceiling) = ceiling_seen {
         let volume = measurement_volume(o.vol, before.volume);
         if volume > ceiling {
             return Err(msg!("measure-over-ceiling", room = clean_text(room), ceiling = ceiling, volume = volume, command = "sonostune ceiling off").into());
@@ -377,7 +378,9 @@ pub fn measure_staged(
     if !marked {
         put_setting_back();
     }
-    let _ = retry(|| sp.write(Setting::Volume, Value::Level(before.volume)));
+    // the volume goes back under the ceiling as it stands now, one set or lowered during the run counts
+    let back_to = crate::domain::ceiling::capped(before.volume, super::ceiling::at_the_end(notes, &sp.player().uuid, ceiling_seen));
+    let _ = retry(|| sp.write(Setting::Volume, Value::Level(back_to)));
     if marked {
         put_setting_back();
     }
@@ -428,7 +431,7 @@ pub fn measure_staged(
     };
     let shown = |s: Setting, v: Value| s.shown(v);
     let tp = check(setting.name(), shown(setting, was), after.as_ref().and_then(|a| a.value(setting)).map(|v| shown(setting, v)), &|got, want| msg!("measure-setting-differs", name = setting.name(), got = got, want = want));
-    let vol = check(Setting::Volume.name(), before.volume.to_string(), after.as_ref().map(|a| a.volume.to_string()), &|got, want| msg!("measure-volume-differs", got = got, want = want));
+    let vol = check(Setting::Volume.name(), back_to.to_string(), after.as_ref().map(|a| a.volume.to_string()), &|got, want| msg!("measure-volume-differs", got = got, want = want));
     if after.is_none() {
         problems.push(msg!("measure-cant-read-after", name = setting.name()));
     }
@@ -1143,6 +1146,35 @@ mod tests {
         assert_eq!(sp.state().transport, "PLAYING", "nothing was stopped or started");
         assert_eq!(sp.media().unwrap().uri, uri, "the source was not touched");
         assert_eq!(store.curve_count(), 0);
+    }
+
+    #[test]
+    fn a_ceiling_lowered_during_a_measurement_holds_the_volume_that_is_put_back() {
+        let run = |at_pass_1: &dyn Fn(&MemStore, &FakeSpeaker)| {
+            let (sp, store, host) = (FakeSpeaker::new(), MemStore::default(), FakeHost::default());
+            sp.edit(|s| s.volume = 30);
+            store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(50))).unwrap();
+            let mut mic = mic;
+            let mut lines = Vec::new();
+            measure(&sp, &host, &store, &mut mic, &quick(), &AtomicBool::new(false), &mut |l| {
+                if l.starts_with("pass 1/") {
+                    at_pass_1(&store, &sp);
+                }
+                lines.push(l.to_string());
+            })
+            .unwrap();
+            (sp.state().volume, store.note_count(), lines.join(" "))
+        };
+        // lowered to 20 while it ran: back at 20, not at 30, and nothing says it is back at 30
+        let (volume, notes, said) = run(&|store, sp| store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(20))).unwrap());
+        assert_eq!((volume, notes), (20, 0), "{said}");
+        assert!(!said.contains("differs"), "{said}");
+        // a ceiling above the volume changes nothing
+        let (volume, _, said) = run(&|store, sp| store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(80))).unwrap());
+        assert_eq!(volume, 30, "{said}");
+        // the file can't be read at the end: it still goes back, to the volume it had under the ceiling seen at the start
+        let (volume, notes, said) = run(&|store, _| store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst));
+        assert_eq!((volume, notes), (30, 0), "{said}");
     }
 
     #[test]

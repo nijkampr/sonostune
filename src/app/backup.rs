@@ -899,7 +899,8 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     Ok(Some(Undo::Profile { name: name.clone(), old: old.clone() }))
                 }
                 Step::Pins { to, old } => {
-                    store.save_pins(to)?;
+                    // under the same lock as a pin or unpin, so a restore never lands in the middle of one
+                    super::ports::locked_change(store, super::rooms::PINS, || store.save_pins(to))?;
                     Ok(Some(Undo::Pins(old.clone())))
                 }
                 Step::Rules { to, old } => {
@@ -969,7 +970,7 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
             Undo::Profile { old: None, name } if crate::domain::profile::built_in_key(&name).is_some() => store.remove_profile(&name).map(|_| true),
             // a profile that was new is left: it is harmless, and `remove` takes it away when the person wants
             Undo::Profile { old: None, .. } => Ok(false),
-            Undo::Pins(old) => store.save_pins(&old).map(|_| true),
+            Undo::Pins(old) => super::ports::locked_change(store, super::rooms::PINS, || store.save_pins(&old)).map(|_| true),
             Undo::Rules(old) => super::ports::change_auto_from(store, Some(old.clone()), |file| {
                 *file = old;
                 Ok(((), true))

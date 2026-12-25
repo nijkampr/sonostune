@@ -295,6 +295,9 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     // music that the fade started and that may still play: the volume stays where it is and the note stays, so the next
     // start pauses it and then puts the volume back (the same as `recover`)
     let music_left = pause_started && still_playing;
+    // the volume that goes back is held under the ceiling as it stands now: one set or lowered while the fade ran counts
+    // (a file that can't be read keeps the ceiling seen at the start, which `was` is already under)
+    let was = crate::domain::ceiling::capped(was, super::ceiling::at_the_end(store, &uuid, cap));
     // where the volume should be now; None leaves it alone
     let want = match (&ended, o.way) {
         (Ended::ByHand, _) => None,
@@ -1089,5 +1092,51 @@ mod tests {
         store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(fade(&sp, &store, &opts(Way::Out, 10, None), &script(&on), &mut |_| {}).is_err());
         assert!(sp.volumes_written().is_empty() && store.note_count() == 0);
+    }
+
+    #[test]
+    fn a_ceiling_lowered_while_a_fade_runs_holds_the_volume_that_is_put_back_and_the_words_say_so() {
+        let lower = |sp: &FakeSpeaker, store: &MemStore, level: i64| {
+            store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(level))).unwrap();
+        };
+        // a fade out that gets to the end: the volume goes back to what it was, but not above the ceiling set meanwhile
+        let (sp, store) = room(30, true);
+        let d = run(&sp, &store, opts(Way::Out, 10, None), &|n| {
+            if n == 2 {
+                lower(&sp, &store, 12);
+            }
+            true
+        });
+        assert_eq!((d.ended, sp.state().volume, store.note_count()), (Ended::Finished, 12, 0), "{}", d.said);
+        assert!(d.said.contains("back at 12") && !d.said.contains("30"), "{}", d.said);
+        // a fade that is stopped: the same
+        let (sp, store) = room(30, true);
+        let d = run(&sp, &store, opts(Way::Out, 10, None), &|n| {
+            if n == 2 {
+                lower(&sp, &store, 12);
+            }
+            n < 3
+        });
+        assert_eq!((d.ended, sp.state().volume), (Ended::Stopped, 12), "{}", d.said);
+        assert!(d.said.contains("12") && !d.said.contains("30"), "{}", d.said);
+        // a ceiling above where it goes back to changes nothing
+        let (sp, store) = room(30, true);
+        let d = run(&sp, &store, opts(Way::Out, 10, None), &|n| {
+            if n == 2 {
+                lower(&sp, &store, 50);
+            }
+            true
+        });
+        assert_eq!(sp.state().volume, 30, "{}", d.said);
+        // a ceiling that can't be read at the end does not stop the put-back: it goes back, under the ceiling seen at the start
+        let (sp, store) = room(30, true);
+        lower(&sp, &store, 20);
+        let d = run(&sp, &store, opts(Way::Out, 10, None), &|n| {
+            if n == 2 {
+                store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+            }
+            true
+        });
+        assert_eq!((d.ended, sp.state().volume, store.note_count()), (Ended::Finished, 20, 0), "{}", d.said);
     }
 }

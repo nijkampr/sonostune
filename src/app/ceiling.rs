@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use super::auto::{Wake, FAST};
 use super::lease::{Lease, Lent};
-use super::ports::{Speaker, Store};
+use super::ports::{locked_change, Speaker, Store};
 use super::recover::Told;
 use crate::domain::ceiling::{self, Ceiling};
 use crate::domain::now::clean_text;
@@ -18,6 +18,9 @@ use crate::R;
 
 /// What a person types to keep the ceilings: with no window open, this keeps running and holds them.
 const WATCH: &str = "sonostune ceiling watch";
+
+/// The name of the lock that keeps two programs from changing the ceilings at the same moment.
+const LIST: &str = "ceilings";
 
 /// Who is asking, so the message says the right way to keep the ceiling.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -39,13 +42,17 @@ pub fn set(sp: &dyn Speaker, store: &dyn Store, level: Option<i64>, via: Via) ->
     if level.is_some() && sp.has_fixed_volume() == Some(true) {
         return Err(Box::new(VolumeFixed { room: room.clone() }));
     }
-    let kept = store.load_ceilings()?;
-    // a ceiling that would not fit is said, never dropped after "ceiling set"
-    if level.is_some() && ceiling::full_for(&kept, &me.uuid) {
-        return Err(msg!("ceiling-too-many", room = room.as_str(), max = (ceiling::MAX_KEPT as i64), list_command = "sonostune ceiling", command = "sonostune ceiling off").into());
-    }
-    let had = ceiling::of(&kept, &me.uuid).is_some();
-    store.save_ceilings(&ceiling::with(&kept, &me.uuid, &me.room, level))?;
+    // read, changed and written under the file's lock, so that two programs never write over each other's change
+    let had = locked_change(store, LIST, || {
+        let kept = store.load_ceilings()?;
+        // a ceiling that would not fit is said, never dropped after "ceiling set"
+        if level.is_some() && ceiling::full_for(&kept, &me.uuid) {
+            return Err(msg!("ceiling-too-many", room = room.as_str(), max = (ceiling::MAX_KEPT as i64), list_command = "sonostune ceiling", command = "sonostune ceiling off").into());
+        }
+        let had = ceiling::of(&kept, &me.uuid).is_some();
+        store.save_ceilings(&ceiling::with(&kept, &me.uuid, &me.room, level))?;
+        Ok(had)
+    })?;
     Ok(match level {
         Some(level) => {
             let said = match via {
@@ -82,6 +89,13 @@ pub fn show(store: &dyn Store) -> R<String> {
 /// (never "no ceiling"): what writes a volume under it must stop rather than guess.
 pub fn standing(store: &dyn Store, uuid: &str) -> R<Option<i64>> {
     Ok(ceiling::of(&store.load_ceilings()?, uuid))
+}
+
+/// The ceiling that holds a volume a job puts back at its end: the one that stands now, so a ceiling set or lowered
+/// while the job ran counts. A file that can't be read does not stop the put-back (that matters more, as for a note in
+/// `recover`): the ceiling the job saw at its start (`seen`) holds then.
+pub fn at_the_end(store: &dyn Store, uuid: &str, seen: Option<i64>) -> Option<i64> {
+    standing(store, uuid).unwrap_or(seen)
 }
 
 /// A sound that is about to be written, with the volume in it held under `limit`. Anything else is left alone.
@@ -302,6 +316,32 @@ mod tests {
         assert!(again.contains("had no ceiling"), "{again}");
         assert!(Guard::default().look(&sp, &store, None).is_empty());
         assert_eq!(sp.state().volume, 55, "no ceiling, no pulling");
+    }
+
+    #[test]
+    fn a_ceiling_changed_by_another_program_between_the_read_and_the_write_is_not_lost() {
+        let (sp, store, rooms) = trio();
+        let held = match store.lock_raw(LIST).unwrap() {
+            crate::app::ports::LockOutcome::Got(lock) => lock,
+            _ => panic!("the lock should be free"),
+        };
+        std::thread::scope(|s| {
+            let ours = s.spawn(|| set(&sp, &store, Some(15), Via::Terminal).unwrap());
+            std::thread::sleep(Duration::from_millis(150));
+            store.save_ceilings(&ceiling::with(&[], &rooms[2].uuid, &rooms[2].room, Some(25))).unwrap();
+            drop(held);
+            ours.join().unwrap();
+        });
+        assert_eq!(standing(&store, &rooms[0].uuid).unwrap(), Some(15));
+        assert_eq!(standing(&store, &rooms[2].uuid).unwrap(), Some(25), "the other program's ceiling is kept");
+    }
+
+    #[test]
+    fn a_ceiling_that_cannot_get_the_lock_is_not_saved() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.fail_locks.store(true, Ordering::SeqCst);
+        assert!(set(&sp, &store, Some(40), Via::Terminal).is_err());
+        assert!(store.load_ceilings().unwrap().is_empty());
     }
 
     #[test]
