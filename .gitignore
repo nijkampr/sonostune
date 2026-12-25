@@ -1,5 +1,9 @@
 /target
 __pycache__/
+# a signing key never goes into git
+*.p12
+*.jks
+*.keystore
 CLAUDE.local.md
 PROGRESS.md
 settings.local.json
