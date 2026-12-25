@@ -631,6 +631,8 @@ pub struct DeskRow<'a> {
     pub action: &'a str,
     pub about: &'a str,
     pub dim: bool,
+    /// Draw the hairline under the row. A list that puts more under a row draws it itself, below that (see [row_end]).
+    pub line: bool,
 }
 
 /// One row of a list on the computer: everything on one line with a hairline under it (see [DeskRow]). Returns the switch's response (when
@@ -683,8 +685,16 @@ pub fn desk_row(ui: &mut egui::Ui, row: &DeskRow) -> (Option<Response>, Response
     focus_ring(ui, &remove, hit);
     let enabled = ui.is_enabled();
     remove.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, row.about));
-    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    if row.line {
+        ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
+    }
     (switched, remove)
+}
+
+/// The hairline under a [desk_row] that has more below it (a button, an open form), so what is below still reads as part of that row.
+pub fn row_end(ui: &mut egui::Ui) {
+    let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 9.0), Sense::hover());
+    ui.painter().hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, LINE));
 }
 
 /// The colour of the switch's knob when the switch is `along` of the way from off (0) to on (1): grey on the dark track, dark on the white

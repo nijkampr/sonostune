@@ -272,6 +272,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             match action.unwrap_or(AlarmCmd::List) {
                 AlarmCmd::List => json::alarms(&alarms::list_with(&sp, &store, sp.player())?, sp.player()),
                 AlarmCmd::Add { time, days, volume, play, soft, with } => json::ok(&alarm_add(&sp, &time, &days, &volume, play.as_deref(), soft.as_deref(), &with)?),
+                AlarmCmd::Edit { id, time, days, volume, play, chime, length, soft, no_soft, with, no_with, in_room } => json::ok(&alarm_edit(&sp, &id, time.as_deref(), days.as_deref(), volume.as_deref(), play.as_deref(), chime, length.as_deref(), soft.as_deref(), no_soft, &with, no_with, in_room.as_deref())?),
+                AlarmCmd::Snooze { length } => json::ok(&alarm_snooze(&sp, length.as_deref())?),
                 AlarmCmd::On { id } => json::ok(&alarms::set_enabled_under(&sp, &store, sp.player(), &id, true)?),
                 AlarmCmd::Off { id } => json::ok(&alarms::set_enabled_under(&sp, &store, sp.player(), &id, false)?),
                 AlarmCmd::Remove { id } => json::ok(&crate::app::soft::remove(&sp, &store, sp.player(), &id)?),

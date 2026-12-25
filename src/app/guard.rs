@@ -204,6 +204,8 @@ impl AlarmClock for Guarded {
     fn update(&self, alarm: &Alarm) -> R<()> { self.may_write()?; self.inner.update(alarm) }
     fn destroy(&self, id: &str) -> R<()> { self.may_write()?; self.inner.destroy(id) }
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> { self.may_read()?; self.inner.time_now() }
+    fn running_alarm(&self) -> R<Option<String>> { self.may_read()?; self.inner.running_alarm() }
+    fn snooze(&self, minutes: u16) -> R<()> { self.may_write()?; self.inner.snooze(minutes) }
 }
 
 #[cfg(test)]

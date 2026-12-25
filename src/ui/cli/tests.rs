@@ -991,6 +991,30 @@ fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
 }
 
 #[test]
+fn alarm_edit_and_snooze_parse() {
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    match p(&["alarm", "edit", "14", "07:45", "--days", "weekdays", "--volume", "-3", "--length", "45m", "--in", "Kitchen"]).unwrap() {
+        Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Edit { id, time, days, volume, length, in_room, play, chime, soft, no_soft, with, no_with }) })) => {
+            assert_eq!((id.as_str(), time.as_deref(), days.as_deref(), volume.as_deref(), length.as_deref(), in_room.as_deref()), ("14", Some("07:45"), Some("weekdays"), Some("-3"), Some("45m"), Some("Kitchen")));
+            assert!(play.is_none() && !chime && soft.is_none() && !no_soft && with.is_empty() && !no_with);
+        }
+        _ => panic!("not an edit"),
+    }
+    // only the number: nothing is named, and the use case says so
+    assert!(matches!(p(&["alarm", "edit", "14"]).unwrap(), Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Edit { time: None, .. }) }))));
+    match p(&["alarm", "edit", "14", "--with", "Kitchen,", "Office"]).unwrap() {
+        Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Edit { with, .. }) })) => assert_eq!(with, ["Kitchen,", "Office"]),
+        _ => panic!("not an edit"),
+    }
+    for bad in [&["alarm", "edit"][..], &["alarm", "edit", "1", "--play", "A", "--chime"], &["alarm", "edit", "1", "--soft", "5m", "--no-soft"], &["alarm", "edit", "1", "--with", "A", "--no-with"], &["alarm", "edit", "1", "--link", "x"]] {
+        assert!(p(bad).is_err(), "{bad:?}");
+    }
+    assert!(matches!(p(&["alarm", "snooze"]).unwrap(), Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Snooze { length: None }) }))));
+    assert!(matches!(p(&["alarm", "snooze", "5m"]).unwrap(), Some(Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Snooze { length: Some(ref l) }) })) if l == "5m"));
+    assert!(p(&["alarm", "snooze", "5m", "6m"]).is_err());
+}
+
+#[test]
 fn alarm_commands_parse() {
     use clap::CommandFactory;
     Cli::command().debug_assert();
@@ -1027,11 +1051,13 @@ fn the_alarm_list_reads_as_a_table() {
         alarm: Alarm { id: id.into(), ..Alarm::new(TimeOfDay { hour: h, minute: 30 }, &days, "RINCON_A", 25).with_enabled(on) },
         room: room.map(Into::into),
         with: Vec::new(),
+        soft: None,
     };
     let l = alarms::Listing {
         rows: vec![mk("4", 7, true, Recurrence::Weekdays, None), mk("12", 9, false, Recurrence::Once, Some("Kitchen"))],
         unreadable: 0,
         rooms: Vec::new(),
+        ringing: None,
     };
     let want = [
         "   4  on   07:30  Mon to Fri  the Sonos chime, volume 25",
@@ -1047,10 +1073,10 @@ fn the_alarm_list_reads_as_a_table() {
 fn the_alarm_list_says_which_other_rooms_an_alarm_rings_in() {
     use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
     let base = Alarm { id: "4".into(), ..Alarm::new(TimeOfDay { hour: 7, minute: 0 }, &Recurrence::Weekdays, "RINCON_A", 25) };
-    let named = alarms::Row { alarm: base.with_linked(true), room: None, with: vec!["Kitchen".into(), "Office".into()] };
-    let app = alarms::Row { alarm: base.with_linked(true), room: None, with: Vec::new() };
-    let plain = alarms::Row { alarm: base.clone(), room: None, with: Vec::new() };
-    let table = |row: alarms::Row| alarm_table(&alarms::Listing { rows: vec![row], unreadable: 0, rooms: vec![] });
+    let named = alarms::Row { alarm: base.with_linked(true), room: None, with: vec!["Kitchen".into(), "Office".into()], soft: None };
+    let app = alarms::Row { alarm: base.with_linked(true), room: None, with: Vec::new(), soft: None };
+    let plain = alarms::Row { alarm: base.clone(), room: None, with: Vec::new(), soft: None };
+    let table = |row: alarms::Row| alarm_table(&alarms::Listing { rows: vec![row], unreadable: 0, rooms: vec![], ringing: None });
     assert!(table(named).contains("the Sonos chime, volume 25   also in Kitchen and Office\n"), "named rooms");
     assert!(table(app).contains("the Sonos chime, volume 25   also in the rooms grouped with it\n"), "the switch alone");
     assert!(table(plain).contains("the Sonos chime, volume 25\n"), "nothing said when it rings in its own room");
@@ -1060,9 +1086,9 @@ fn the_alarm_list_says_which_other_rooms_an_alarm_rings_in() {
 fn an_empty_list_says_how_to_add_one_and_unreadable_ones_are_counted() {
     let t = alarm_table(&alarms::Listing::default());
     assert_eq!(t, "No alarms.\nAdd one with: sonostune alarm add 07:30 --days weekdays\n");
-    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 2, rooms: vec![] });
+    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 2, rooms: vec![], ringing: None });
     assert!(t.contains("2 alarms couldn't be read here. Use the Sonos app to see them."), "{t}");
-    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1, rooms: vec![] });
+    let t = alarm_table(&alarms::Listing { rows: vec![], unreadable: 1, rooms: vec![], ringing: None });
     assert!(t.contains("1 alarm couldn't be read here. Use the Sonos app to see it."), "{t}");
 }
 

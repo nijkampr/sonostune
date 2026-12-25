@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 use super::grouping::names;
 use super::playback;
 use super::play::firewall_text;
+use super::playlist::{same_address, LAG_POLLS};
 use super::ports::{LockOutcome, MediaHost, QueueSpeaker, Served, Speaker, Store, Voice};
 use super::recover::{self, Recovery};
 use super::regroup;
@@ -176,9 +177,13 @@ enum Ended {
     Taken,
 }
 
-/// Is this the announcement: our file's address, or any address of our own file server?
+/// Is this the announcement: our file's address, or any address of our own file server? A speaker may show our
+/// http address with another scheme (x-rincon-mp3radio://...), which is still our file.
 fn is_ours(uri: &str, url: &str, ours: Option<&str>) -> bool {
-    uri == url || ours.is_some_and(|o| !o.is_empty() && uri.starts_with(o))
+    fn after_scheme(s: &str) -> &str {
+        s.split_once("://").map_or(s, |(_, rest)| rest)
+    }
+    uri == url || same_address(uri, url) || ours.is_some_and(|o| !o.is_empty() && (uri.starts_with(o) || after_scheme(uri).starts_with(after_scheme(o))))
 }
 
 fn one(sp: &dyn QueueSpeaker, host: &dyn MediaHost, store: &dyn Store, file: &Path, o: &Options) -> Report {
@@ -380,18 +385,30 @@ fn play(sp: &dyn QueueSpeaker, served: &dyn Served, title: &str, room: &str, rai
     sp.play_url(served.url(), title).map_err(|e| msg!("announce-refused", room = room, why = e.to_string()))?;
     let t0 = Instant::now();
     let mut started = false;
+    // right after the start a speaker may still show the old source for a moment: that is not someone else
+    let (mut seen_ours, mut foreign_polls) = (false, 0);
     loop {
         if o.stop.load(Ordering::SeqCst) {
             return Ok(Ended::Stopped);
         }
+        let mut old_source = false;
         // someone started something else (from the Sonos app, say): it is theirs, and we stop waiting
-        if sp.media().is_ok_and(|m| !m.uri.is_empty() && !is_ours(&m.uri, served.url(), ours)) {
-            return Ok(Ended::Taken);
+        if let Ok(m) = sp.media() {
+            if m.uri.is_empty() {
+            } else if is_ours(&m.uri, served.url(), ours) {
+                (seen_ours, foreign_polls) = (true, 0);
+            } else if seen_ours || foreign_polls >= LAG_POLLS {
+                return Ok(Ended::Taken);
+            } else {
+                foreign_polls += 1;
+                old_source = true;
+            }
         }
         let state = sp.transport().unwrap_or_default();
         // the speaker asked for the file: it played, even if it was over between two looks
         started |= served.first_fetch_ms() > 0;
-        let over = matches!(state.as_str(), "STOPPED" | "PAUSED_PLAYBACK" | "NO_MEDIA_PRESENT");
+        // while it still shows the old source, its state and its place are those of the old source too
+        let over = !old_source && matches!(state.as_str(), "STOPPED" | "PAUSED_PLAYBACK" | "NO_MEDIA_PRESENT");
         // or the place in it moved
         if !started && over && sp.now_playing().is_ok_and(|n| n.position.is_some_and(|p| !p.is_zero())) {
             started = true;
@@ -898,6 +915,78 @@ mod tests {
         assert_eq!(sp.media().unwrap(), other);
         assert_eq!(sp.transport().unwrap(), "PLAYING", "their stream was not stopped");
         assert_eq!(sp.state().volume, 20, "the volume still goes back");
+    }
+
+    #[test]
+    fn a_speaker_that_shows_our_address_with_another_scheme_is_still_ours() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.rewrite_urls(true);
+        let song = song("scheme.mp3");
+        let r = announce(&rooms(&sp), &ends_when_asked_twice(&sp), &store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed() && !r.notes.iter().any(|n| n.contains("left it alone")), "{}", r.text());
+        assert_eq!(r.heard, ["Fake Room"]);
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn a_speaker_slow_to_show_the_announcement_is_not_taken_for_someone_else_starting_something() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.lag_after_play_url(2);
+        let early_stops = Arc::new(Mutex::new(Vec::new()));
+        let host = {
+            let (sp, early_stops) = (sp.clone(), early_stops.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                early_stops.lock().unwrap().push(sp.actions().contains(&"stop".to_string()));
+                if n >= 2 {
+                    sp.stop().unwrap();
+                }
+            }), silent: false }
+        };
+        let song = song("lag.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        let early_stops = early_stops.lock().unwrap();
+        assert!(early_stops.len() >= 2 && early_stops.iter().all(|stopped| !stopped), "the speech was not cut while the speaker caught up: {early_stops:?}");
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn the_old_source_that_still_shows_as_stopped_does_not_end_the_announcement() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        sp.lag_after_play_url(2);
+        let asked = Arc::new(AtomicUsize::new(0));
+        let host = {
+            let (sp, asked) = (sp.clone(), asked.clone());
+            Hooked { hook: Arc::new(move |_, n| {
+                asked.store(n, Ordering::SeqCst);
+                // this runs at the end of a look, so it sets what the next look sees. The second look sees the old source, and
+                // that one stands still. The third sees the announcement play, and the fourth sees it over.
+                let state = if n == 2 { "PLAYING" } else { "STOPPED" };
+                sp.edit(|s| s.transport = state.into());
+            }), silent: false }
+        };
+        let song = song("lag-stopped.mp3");
+        let r = announce(&rooms(&sp), &host, &store, &song, &quick(Some(50), &stop));
+        let _ = std::fs::remove_file(&song);
+        assert!(!r.any_failed(), "{}", r.text());
+        assert!(asked.load(Ordering::SeqCst) >= 4, "it was cut after {} looks", asked.load(Ordering::SeqCst));
+        back_on_the_music(&sp, &store);
+    }
+
+    #[test]
+    fn a_speaker_that_never_shows_the_announcement_ends_the_wait_after_a_few_looks() {
+        let (sp, store, stop) = (music(), MemStore::default(), AtomicBool::new(false));
+        // the speaker never shows our address: the wait ends after a few looks
+        sp.lag_after_play_url(1000);
+        let song = song("never.mp3");
+        let t0 = Instant::now();
+        let o = Options { longest: Duration::from_secs(60), ..quick(Some(60), &stop) };
+        let r = announce(&rooms(&sp), &Hooked { hook: Arc::new(|_, _| {}), silent: false }, &store, &song, &o);
+        let _ = std::fs::remove_file(&song);
+        assert!(t0.elapsed() < Duration::from_secs(5), "the wait still ends");
+        assert!(!r.any_failed(), "{}", r.text());
     }
 
     #[test]

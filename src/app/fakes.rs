@@ -171,6 +171,12 @@ pub struct FakeSpeaker {
     refuse_alarm_destroy: AtomicBool,
     cut_alarms: AtomicBool,
     fail_alarm_rooms: AtomicBool,
+    /// The alarm that rings now, and the snoozes that were asked for (in minutes).
+    ringing_alarm: Mutex<Option<String>>,
+    snoozes: Mutex<Vec<u16>>,
+    refuse_snooze: AtomicBool,
+    /// An update is applied, and then the answer is lost (a timeout after the speaker took it).
+    lose_update_answer: AtomicBool,
     /// What the speaker lists under each id ("FV:2", "SQ:").
     library: Mutex<BTreeMap<String, Vec<crate::domain::library::Entry>>>,
     /// Items added to the queue with their own metadata.
@@ -218,6 +224,12 @@ pub struct FakeSpeaker {
     fail_volume_reads: AtomicBool,
     /// Setting a room's volume says yes and changes nothing.
     volume_stuck: AtomicBool,
+    /// play_url shows the address as x-rincon-mp3radio://..., like a speaker that rewrites the scheme.
+    rewrite_urls: AtomicBool,
+    /// After play_url, this many reads of the source still show the old one (a speaker slow to update).
+    lag_reads: AtomicUsize,
+    lag_left: AtomicUsize,
+    lag_media: Mutex<Media>,
 }
 
 /// A volume change that is running. It takes the speaker's delay, and counts as running until it is dropped.
@@ -397,6 +409,10 @@ impl FakeSpeaker {
             refuse_alarm_destroy: AtomicBool::new(false),
             cut_alarms: AtomicBool::new(false),
             fail_alarm_rooms: AtomicBool::new(false),
+            ringing_alarm: Mutex::new(None),
+            snoozes: Mutex::new(Vec::new()),
+            refuse_snooze: AtomicBool::new(false),
+            lose_update_answer: AtomicBool::new(false),
             library: Mutex::new(BTreeMap::new()),
             items: Mutex::new(Vec::new()),
             page_limit: Mutex::new(usize::MAX),
@@ -424,6 +440,10 @@ impl FakeSpeaker {
             volume_panics: AtomicBool::new(false),
             fail_volume_reads: AtomicBool::new(false),
             volume_stuck: AtomicBool::new(false),
+            rewrite_urls: AtomicBool::new(false),
+            lag_reads: AtomicUsize::new(0),
+            lag_left: AtomicUsize::new(0),
+            lag_media: Mutex::new(Media::default()),
         }
     }
     /// No device answers at any address.
@@ -584,6 +604,14 @@ impl FakeSpeaker {
     /// Setting a room's volume says yes and changes nothing.
     pub fn stick_volume(&self, on: bool) {
         self.volume_stuck.store(on, Ordering::SeqCst);
+    }
+    /// play_url shows the address with another scheme (x-rincon-mp3radio://), like some speakers do.
+    pub fn rewrite_urls(&self, on: bool) {
+        self.rewrite_urls.store(on, Ordering::SeqCst);
+    }
+    /// After a play_url, the next `n` reads of the source still show the old one.
+    pub fn lag_after_play_url(&self, n: usize) {
+        self.lag_reads.store(n, Ordering::SeqCst);
     }
     pub fn fail_volume_reads(&self, on: bool) {
         self.fail_volume_reads.store(on, Ordering::SeqCst);
@@ -811,6 +839,22 @@ impl FakeSpeaker {
     }
     pub fn refuse_sleep(&self, on: bool) {
         self.refuse_sleep.store(on, Ordering::SeqCst)
+    }
+    /// The alarm that rings in this room now (None: none does).
+    pub fn set_ringing(&self, id: Option<&str>) {
+        *self.ringing_alarm.lock().unwrap() = id.map(String::from);
+    }
+    /// The snoozes the speaker was asked for, in minutes.
+    pub fn snoozes(&self) -> Vec<u16> {
+        self.snoozes.lock().unwrap().clone()
+    }
+    /// The speaker applies the next updates but its answer is lost.
+    pub fn lose_update_answer(&self, on: bool) {
+        self.lose_update_answer.store(on, Ordering::SeqCst)
+    }
+    /// The speaker answers no to a snooze.
+    pub fn refuse_snooze(&self, on: bool) {
+        self.refuse_snooze.store(on, Ordering::SeqCst)
     }
     /// An alarm the speaker already had (made in the Sonos app, say).
     pub fn put_alarm(&self, alarm: crate::domain::alarm::Alarm) {
@@ -1170,6 +1214,9 @@ impl Speaker for FakeSpeaker {
         if self.fail_media.load(Ordering::SeqCst) {
             return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
         }
+        if self.lag_left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {
+            return Ok(self.lag_media.lock().unwrap().clone());
+        }
         Ok(self.media.lock().unwrap().clone())
     }
     fn set_media(&self, media: &Media) -> R<()> {
@@ -1196,7 +1243,10 @@ impl Speaker for FakeSpeaker {
         Ok(())
     }
     fn play_url(&self, url: &str, title: &str) -> R<()> {
-        *self.media.lock().unwrap() = Media { uri: url.into(), meta: title.into() };
+        let uri = if self.rewrite_urls.load(Ordering::SeqCst) { url.replacen("http://", "x-rincon-mp3radio://", 1) } else { url.to_string() };
+        *self.lag_media.lock().unwrap() = self.media.lock().unwrap().clone();
+        self.lag_left.store(self.lag_reads.load(Ordering::SeqCst), Ordering::SeqCst);
+        *self.media.lock().unwrap() = Media { uri, meta: title.into() };
         self.play()
     }
     fn play_web(&self, uri: &str, title: &str, live: bool) -> R<()> {
@@ -1747,6 +1797,12 @@ impl AlarmClock for Racing<'_> {
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
         self.inner.time_now()
     }
+    fn running_alarm(&self) -> R<Option<String>> {
+        self.inner.running_alarm()
+    }
+    fn snooze(&self, minutes: u16) -> R<()> {
+        self.inner.snooze(minutes)
+    }
 }
 
 impl AlarmClock for FakeSpeaker {
@@ -1778,11 +1834,26 @@ impl AlarmClock for FakeSpeaker {
         let slot = all.iter_mut().find(|a| a.id == alarm.id).ok_or("UpdateAlarm failed (HTTP 500, UPnP 804)")?;
         *slot = alarm.clone();
         self.alarm_calls.lock().unwrap().push(format!("update {}", alarm.id));
+        if self.lose_update_answer.load(Ordering::SeqCst) {
+            return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
+        }
         Ok(())
     }
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
         self.alarms_reachable()?;
         Ok(*self.clock.lock().unwrap())
+    }
+    fn running_alarm(&self) -> R<Option<String>> {
+        self.alarms_reachable()?;
+        Ok(self.ringing_alarm.lock().unwrap().clone())
+    }
+    fn snooze(&self, minutes: u16) -> R<()> {
+        self.alarms_reachable()?;
+        if self.refuse_snooze.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo(crate::i18n::msg!("alarm-snooze-cant"))));
+        }
+        self.snoozes.lock().unwrap().push(minutes);
+        Ok(())
     }
     fn destroy(&self, id: &str) -> R<()> {
         self.alarm_change_allowed()?;

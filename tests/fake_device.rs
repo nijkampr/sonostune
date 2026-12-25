@@ -775,6 +775,16 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             list.replace_range(a..b, "");
             put(s, "Alarms", list)
         }
+        // the alarm that rings now, when a test said one does; a speaker with nothing ringing answers with a fault
+        "GetRunningAlarmProperties" => match s.get("Ringing") {
+            Some(id) => format!("<AlarmID>{id}</AlarmID><GroupID>RINCON_FAKE01400:1</GroupID><LoggedStartTime>2026-12-24T07:00:00</LoggedStartTime>"),
+            None => return Err(701),
+        },
+        "SnoozeAlarm" if s.contains_key("refuse:SnoozeAlarm") => return Err(701),
+        "SnoozeAlarm" => {
+            s.insert("body:SnoozeAlarm".into(), body.to_string());
+            String::new()
+        }
         "GetGroupVolume" | "SnapshotGroupVolume" | "SetGroupVolume" | "SetRelativeGroupVolume" => group_volume(action, body, s)?,
         "SetMute" => put(s, "Mute", arg("DesiredMute")?),
         // like the speaker: only the room that leads has a group mute, and it sets every room of the group
@@ -2284,6 +2294,47 @@ fn turning_an_alarm_off_sends_everything_else_back_as_it_was() {
     assert!(f.get("req:UpdateAlarm").starts_with("POST /AlarmClock/Control HTTP/1.1"));
     assert_eq!(alarms::set_enabled(&sp, "3", true).unwrap(), "alarm 3 (06:45, Mon to Fri) is now on.");
     assert_eq!(f.get("Alarms"), list, "on again is exactly what it was");
+}
+
+#[test]
+fn a_new_time_goes_to_the_speaker_with_everything_else_as_it_was_and_the_rest_of_the_list_untouched() {
+    let f = Fake::start();
+    f.set("Layout", &grouped_layout(&f.addr));
+    let (list, meta) = app_alarms();
+    f.set("Alarms", &list);
+    let sp = f.speaker();
+    let store = store("edit-time");
+    let change = alarms::Change { time: Some(sonostune::domain::alarm::TimeOfDay { hour: 7, minute: 5 }), ..Default::default() };
+    let said = alarms::edit_under(&sp, &*store, sp.player(), "3", None, &change, sonostune::app::soft::Where::Command).unwrap();
+    assert!(said.starts_with("Changed alarm 3") && said.contains("07:05"), "{said}");
+    let body = f.get("body:UpdateAlarm");
+    assert_eq!(inner(&body, "StartLocalTime").as_deref(), Some("07:05:00"));
+    assert_eq!(unescape(&inner(&body, "ProgramMetaData").unwrap()), meta, "the metadata comes back byte for byte");
+    assert_eq!(inner(&body, "ProgramURI").as_deref(), Some("x-rincon-cpcontainer:1006206cplaylist%3a3"));
+    assert_eq!(inner(&body, "Recurrence").as_deref(), Some("ON_12345"));
+    assert_eq!(inner(&body, "Duration").as_deref(), Some("00:30:00"));
+    assert_eq!(inner(&body, "IncludeLinkedZones").as_deref(), Some("1"));
+    assert_eq!(inner(&body, "Enabled").as_deref(), Some("1"));
+    assert_eq!(f.get("Alarms"), list.replacen(r#"ID="3" StartTime="06:45:00""#, r#"ID="3" StartTime="07:05:00""#, 1), "only the time of alarm 3 differs");
+}
+
+#[test]
+fn a_snooze_goes_to_the_speaker_as_a_duration_and_nothing_ringing_is_a_plain_answer() {
+    let f = Fake::start();
+    f.set("Alarms", &app_alarms().0);
+    let sp = f.speaker();
+    let store = store("snooze");
+    let said = alarms::snooze(&sp, &*store, sp.player(), 10).unwrap();
+    assert!(said.contains("No alarm is ringing"), "{said}");
+    assert_eq!(f.get("body:SnoozeAlarm"), "", "nothing was asked of the speaker");
+    f.set("Ringing", "14");
+    let said = alarms::snooze(&sp, &*store, sp.player(), 10).unwrap();
+    assert!(said.contains("Snoozed alarm 14"), "{said}");
+    let body = f.get("body:SnoozeAlarm");
+    assert_eq!(inner(&body, "Duration").as_deref(), Some("00:10:00"));
+    assert_eq!(inner(&body, "InstanceID").as_deref(), Some("0"));
+    f.set("refuse:SnoozeAlarm", "1");
+    assert!(alarms::snooze(&sp, &*store, sp.player(), 10).unwrap_err().to_string().contains("said no to the snooze"));
 }
 
 #[test]

@@ -133,7 +133,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let lead = sp.coordinator_of(&me.uuid).map_err(|_| cant())?;
     if lead != me.uuid {
         let lead_room = rooms.iter().find(|p| p.uuid == lead).map(|p| clean_text(&p.room)).unwrap_or_default();
-        let command = format!("sonostune --room \"{lead_room}\" move \"{theirs}\"");
+        let command = format!("sonostune --room {} move {}", super::regroup::shell_word(&lead_room), super::regroup::shell_word(theirs.as_str()));
         return Err(msg!("move-follows", room = mine.as_str(), lead = lead_room.as_str(), command = command).into());
     }
 
@@ -153,7 +153,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let was_with_us = their_lead == me.uuid;
     if !was_with_us {
         if their_lead != to.uuid || leads_others(sp, rooms, &to, &me.uuid).map_err(|_| cant_theirs())? {
-            let command = format!("sonostune --room \"{theirs}\" ungroup");
+            let command = format!("sonostune --room {} ungroup", super::regroup::shell_word(theirs.as_str()));
             return Err(msg!("move-target-grouped", other = theirs.as_str(), command = command).into());
         }
         let busy = playback::now(&*open(to.clone()), None).map_err(|_| cant_theirs())?;
@@ -241,7 +241,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
     let said = match unset {
         None => msg!("move-done", room = mine.as_str(), other = theirs.as_str(), volume = now_at),
         Some(why) => {
-            let command = format!("sonostune --room \"{theirs}\" volume {level}");
+            let command = format!("sonostune --room {} volume {level}", super::regroup::shell_word(theirs.as_str()));
             msg!("move-done-volume", room = mine.as_str(), other = theirs.as_str(), volume = now_at, why = why, command = command)
         }
     };
@@ -640,13 +640,27 @@ mod tests {
     }
 
     #[test]
+    fn a_room_name_with_quotes_is_quoted_for_the_shell_in_the_hint() {
+        let sp = house(Source::Queue);
+        let den = p("Kids \"Den\" $HOME", "RINCON_K");
+        sp.join_room(&den, "RINCON_O").unwrap();
+        let all = vec![p("Fake Room", ME), den.clone(), p("Office", "RINCON_O")];
+        let e = move_with(&sp, &all, &|_| None, &quiet, "Kids \"Den\" $HOME", &MemStore::default(), fast(17), false).unwrap_err().to_string();
+        let word = crate::app::regroup::shell_word(&den.room);
+        assert!(e.contains(&format!("sonostune --room {word} ungroup")), "{e}");
+        if !cfg!(windows) {
+            assert!(e.contains("sonostune --room 'Kids \"Den\" $HOME' ungroup"), "{e}");
+        }
+    }
+
+    #[test]
     fn a_room_in_another_group_is_left_alone() {
         let sp = house(Source::Queue);
         sp.join_room(&kitchen(), "RINCON_O").unwrap();
         let before = sp.changes();
         // Kitchen follows Office
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
-        assert!(e.contains("Kitchen plays together with other rooms") && e.contains("sonostune --room \"Kitchen\" ungroup"), "{e}");
+        assert!(e.contains("Kitchen plays together with other rooms") && e.contains(&format!("sonostune --room {} ungroup", crate::app::regroup::shell_word("Kitchen"))), "{e}");
         // Office leads Kitchen
         let e = go(&sp, "Office").unwrap_err().to_string();
         assert!(e.contains("Office plays together with other rooms"), "{e}");
@@ -721,7 +735,7 @@ mod tests {
         sp.join("RINCON_O").unwrap();
         let before = sp.changes();
         let e = go(&sp, "Kitchen").unwrap_err().to_string();
-        assert!(e.contains("Fake Room plays together with Office") && e.contains("sonostune --room \"Office\" move \"Kitchen\""), "{e}");
+        assert!(e.contains("Fake Room plays together with Office") && e.contains(&format!("sonostune --room {} move {}", crate::app::regroup::shell_word("Office"), crate::app::regroup::shell_word("Kitchen"))), "{e}");
         assert_eq!(sp.changes(), before);
     }
 
@@ -755,7 +769,7 @@ mod tests {
         sp.fail_volume_of("RINCON_K");
         let said = go(&sp, "Kitchen").unwrap();
         assert!(said.contains("The music moved from Fake Room to Kitchen") && said.contains("volume didn't change") && said.contains("plays at volume 10"), "{said}");
-        assert!(said.contains("sonostune --room \"Kitchen\" volume 30"), "{said}");
+        assert!(said.contains(&format!("sonostune --room {} volume 30", crate::app::regroup::shell_word("Kitchen"))), "{said}");
         assert_eq!(lead_of(&sp, "RINCON_K"), "RINCON_K");
     }
 
