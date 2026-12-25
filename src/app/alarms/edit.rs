@@ -272,11 +272,10 @@ pub fn edit_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &str,
         }
     }
     if rules_write {
-        let kept = crate::app::ports::locked_change(store, AUTO_LIST, || {
-            let mut file = store.load_auto()?;
+        let kept = change_auto(store, |file| {
             let before: Vec<(usize, Rule)> = file.rules.iter().cloned().enumerate().filter(|(_, r)| old.owns(r)).collect();
             file.rules = rules_after(&file.rules, &new, rule.clone()).0;
-            store.save_auto(&file).map(|()| before)
+            Ok((before, true))
         });
         match kept {
             Ok(before) => undo.rules = Some(before),
@@ -365,13 +364,12 @@ pub fn edit_under(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, id: &str,
 fn undo_files(store: &dyn Store, alarm: &Alarm, undo: &Undo) -> R<()> {
     let mut failed: Option<Box<dyn std::error::Error + Send + Sync>> = None;
     if let Some(before) = &undo.rules {
-        let put = crate::app::ports::locked_change(store, AUTO_LIST, || {
-            let mut file = store.load_auto()?;
+        let put = change_auto(store, |file| {
             file.rules.retain(|r| !alarm.owns(r));
             for (at, rule) in before {
                 file.rules.insert((*at).min(file.rules.len()), rule.clone());
             }
-            store.save_auto(&file)
+            Ok(((), true))
         });
         failed = put.err();
     }

@@ -42,6 +42,16 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A music server whose name was slow to look up is asked again** instead of being counted as another machine for the rest of the session.
 - **Album art, speaker addresses with IPv6, name lookups and a few network edge cases** no longer wait longer than they should or lose what they received.
 
+### Safer rules and holds
+
+- **An automatic profile, a hold (`--for`), a start volume, a rule that groups rooms or a rule that starts music no longer change the speaker when sonostune can't save its note.** Without the note, a crash or a closed program would leave the change on the speaker with nothing to put it back. It now says why once, with what to check. A rule tries again at the next look; a hold is refused, so you can start it again.
+- **The clock rules on the phone no longer say "Put the sound back" when nothing was put back.** If the rule left no note, the end says so.
+- **A list of rooms the service could not put back is no longer written over when it can't be read.** If the file is damaged or locked, it stays as it is, nothing new is added to it or taken out, and sonostune says what to check and tries again later.
+- **Two sonostune programs can no longer undo each other's change to the rules.** Turning automatic profiles off in the window while a rule is added in a terminal could bring the switch back on. Every change to the rules (add, remove, the switch, an alarm's rule, restoring a backup) now waits its turn. If the file stays in use, it says so and changes nothing.
+- **A rule's music is no longer lost when the speaker did not answer in the minute it should start.** It starts when the speaker answers again, up to 5 minutes after the start (07:05 for a start at 07:00; later, there is no music that day), and never twice. This holds only for a rule that was already in the list, switched on and unchanged a moment before, in a sonostune that kept running. Nothing starts when the computer slept for more than about 3 minutes, when the rule was added, changed, restored or switched on after its start time, when the rules were switched off and on, or when the clock jumped (including the night the clocks go forward, when a start at 02:30 does not exist).
+- **A measurement that could not save its last mark puts Trueplay back first.** Before, a crash right then could leave Trueplay switched on and the next start would take it for your own choice.
+- **A volume ceiling that does not fit is said, not dropped.** sonostune keeps 64 ceilings. A 65th used to be reported as set and then lost. It now says it was not set, how to see which rooms have a ceiling and how to take one away, and a ceilings file with more than 64 rooms is reported instead of cut.
+
 ### On the computer
 
 - **A picture that could not be saved no longer leaves a half file behind.** If the disk fills up while a measurement picture is written, the broken file is removed.
