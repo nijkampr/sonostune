@@ -9,7 +9,7 @@ From 900 points wide the player is a column on the left, 304 points wide. In a n
 - **The room's name,** with a menu under it: **Switch room**, **Rooms and groups** (opens that tab), **Pause everywhere** and, while some rooms wait for it, **Resume what I paused**. Pause everywhere pauses every playing room except the TV and line-in. The demo has one room and no pause everywhere.
 - **What plays:** the cover, the title and artist, where it comes from, whether Trueplay is on, and the time with a progress bar you can drag when the source allows it. The buttons are previous, pause and next, only those the source supports. With the TV as the source it shows the TV's audio format (Dolby Atmos, Dolby or PCM), and on an Atmos speaker, when the TV sends something lesser, a short line says why and what to check.
 - **Volume,** with minus and plus (on a muted room, plus and the slider turn the sound back on at the volume you ask for, and minus changes the volume and leaves it muted; the word **muted** is a button that turns the sound back on; there is no button to mute, use `sonostune mute`). For a group of rooms the slider is the group's.
-- **The four built-in profiles and your own,** one tap each. A profile that was switched on says what it changed, with **Undo**.
+- **The four built-in profiles and your own,** one tap each. You can give one of the four your own sound on Sound, after a question, and put the original back. A profile that was switched on says what it changed, with **Undo**.
 - **The line for what the last action did** is at the bottom of the window, under every tab.
 
 After a click on a button or a tab, Space presses that one. Space plays and pauses when nothing has the keyboard.

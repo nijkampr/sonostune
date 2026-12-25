@@ -181,12 +181,13 @@ fn removing_a_profile_says_everything_in_the_language() {
         store.save_profile("mine", &vec![]).unwrap();
         store.save_profile("used", &vec![]).unwrap();
         crate::app::auto::add(&store, &["tv", "used"]).unwrap();
-        for name in ["film", "nothing", "used"] {
+        for name in ["nothing", "used"] {
             assert!(marked(&remove_profile(&store, name).unwrap_err().to_string()), "{name}");
         }
         crate::app::auto::add(&store, &["music", "used"]).unwrap();
         assert!(marked(&remove_profile(&store, "used").unwrap_err().to_string()), "the plural form");
         assert!(marked(&remove_profile(&store, "mine").unwrap()));
+        assert!(marked(&remove_profile(&store, "film").unwrap()), "the four, unchanged");
         store.fail_profile_removes.store(true, std::sync::atomic::Ordering::SeqCst);
         store.save_profile("again", &vec![]).unwrap();
         assert!(marked(&remove_profile(&store, "again").unwrap_err().to_string()));
