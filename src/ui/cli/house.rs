@@ -3,7 +3,7 @@
 use super::*;
 
 /// `backup`: save every room to a new file.
-pub(super) fn back_up(room: Option<&str>, file: Option<PathBuf>, store: &dyn Store) -> R<String> {
+pub(super) fn back_up(room: Option<&str>, file: Option<PathBuf>) -> R<String> {
     if room.is_some() {
         return Err(msg!("cli-backup-and-room").into());
     }
@@ -12,16 +12,7 @@ pub(super) fn back_up(room: Option<&str>, file: Option<PathBuf>, store: &dyn Sto
     if path.exists() {
         return Err(msg!("backup-file-exists", file = path.display().to_string()).into());
     }
-    let said = House::new(found_rooms()?).back_up(&path)?;
-    Ok(with_scenes_note(said, store))
-}
-
-/// Scenes live in their own file and are not in the backup: say so, but only to a person who has some.
-pub(super) fn with_scenes_note(said: String, store: &dyn Store) -> String {
-    match store.load_scenes() {
-        Ok(scenes) if !scenes.is_empty() => format!("{said}\n{}", msg!("cli-backup-scenes", count = (scenes.len() as i64), command = "sonostune paths")),
-        _ => said,
-    }
+    House::new(found_rooms()?).back_up(&path)
 }
 
 /// `restore`: show what would change, ask, then write it.
