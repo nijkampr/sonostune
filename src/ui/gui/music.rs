@@ -343,7 +343,7 @@ impl Music {
         let speakers = crate::domain::speakerlib::is_speakers(&server.id);
         let mut find = None;
         // a list of search results has the box too, with the words in it: a new search looks in the same group again, not in the results
-        let in_results = here_id.get(2..).is_some_and(|r| r.contains(':'));
+        let in_results = crate::domain::speakerlib::is_search(&here_id);
         let group_id = group_of(&here_id);
         if speakers && (in_results || crate::domain::speakerlib::Category::of(&here_id).is_some()) {
             ui.horizontal(|ui| {

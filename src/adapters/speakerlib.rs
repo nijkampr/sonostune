@@ -15,10 +15,11 @@ use std::time::Duration;
 /// A way to open the library of `player`'s speaker, as the demo or the real one.
 pub fn opener(player: Player) -> Opener {
     Arc::new(move || -> Box<dyn MediaServer> {
+        // the library answers only for its own ids (see `app::speakerlib::guarded`), real or demo
         if super::demo::active() {
-            Box::new(DemoLibrary::new(player.clone()))
+            crate::app::speakerlib::guarded(Box::new(DemoLibrary::new(player.clone())))
         } else {
-            Box::new(UpnpSpeakerLibrary::new(player.clone()))
+            crate::app::speakerlib::guarded(Box::new(UpnpSpeakerLibrary::new(player.clone())))
         }
     })
 }
@@ -207,6 +208,30 @@ mod tests {
         assert_eq!(w.title, "Blue Room");
         assert!(w.media.uri.starts_with("x-rincon-playlist:RINCON_DEMO") && w.media.uri.ends_with("#A:ALBUM/Blue%20Room"), "{}", w.media.uri);
         assert!(l.whole("A:TRACKS").is_err() && l.whole("0").is_err());
+    }
+
+    #[test]
+    fn a_name_with_a_colon_in_it_is_a_real_entry_and_plays_as_one() {
+        let l = lib();
+        let w = l.whole("A:ALBUM/Vol.%201: Intro").unwrap().unwrap();
+        assert_eq!(w.title, "Vol. 1: Intro");
+        assert!(l.whole("A:ALBUM:vol").is_err(), "a search is still told apart");
+    }
+
+    #[test]
+    fn a_whole_folder_is_queued_by_the_room_that_was_browsed() {
+        // any player of the household can serve its library to the queue of the room that plays, so the unit is the one browsed
+        let p = Player::new("192.0.2.10", "RINCON_BROWSED01400", "Hall");
+        let w = DemoLibrary::new(p).whole("A:ALBUM/Blue%20Room").unwrap().unwrap();
+        assert!(w.media.uri.starts_with("x-rincon-playlist:RINCON_BROWSED01400#"), "{}", w.media.uri);
+    }
+
+    #[test]
+    fn only_its_own_ids_get_through_the_opener() {
+        let open = opener(crate::adapters::demo::player());
+        let lib = open();
+        // refused before any question is asked, so no connection is made
+        assert!(lib.browse("R:0/0/1", 0, 10).is_err() && lib.whole("Q:0").is_err());
     }
 
     #[test]

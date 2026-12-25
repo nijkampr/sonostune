@@ -2060,7 +2060,7 @@ library-done-replaced = { $count ->
 library-done-added = { $count ->
     [one] { $count } nummer
    *[other] { $count } nummers
-  } uit "{ $title }" achteraan de wachtrij in { $room } toegevoegd. Wat speelde, gaat door.
+  } uit "{ $title }" achteraan de wachtrij in { $room } toegevoegd. Wat er speelt, gaat door.
 
 # { $count } is a whole number.
 library-left-out = Weggelaten: { $count ->
@@ -2114,7 +2114,7 @@ speakerlib-missing = { $room } heeft geen muziekbibliotheek ingesteld. Voeg er e
 speakerlib-updating = { $room } is nog bezig met het inlezen van de muziekbibliotheek, dus de lijsten zijn nu misschien kort. Probeer het over een paar minuten opnieuw.
 
 # { $command } is a command to type.
-speakerlib-search-here = Zoeken kan binnen één groep, zoals Albums, niet bovenaan. Open eerst een groep, bijvoorbeeld: { $command }
+speakerlib-search-here = Zoeken kan vanuit een groep, zoals Albums. Bovenaan of in één album of bij één artiest kan het niet. Open eerst een groep, bijvoorbeeld: { $command }
 
 # { $command } is a command to type.
 speakerlib-search-empty = Zeg wat je zoekt, bijvoorbeeld: { $command }
@@ -2133,11 +2133,17 @@ speakerlib-search-title = { $folder }: resultaten voor "{ $words }"
 # { $title } is the name of a group of the music library. { $command } is a command to type.
 speakerlib-too-much = "{ $title }" is de hele lijst, veel te veel om in één keer af te spelen. Open de lijst en kies er één uit, of zoek erin, bijvoorbeeld: { $command }
 
+# { $folder } is the name of a group of the music library. { $words } is what was searched for. { $command } is a command to type.
+speakerlib-too-much-search = De resultaten voor "{ $words }" in { $folder } zijn veel te veel om in één keer af te spelen. Open de lijst en kies er één uit, bijvoorbeeld: { $command }
+
+# { $server } is the name of a music server. { $command } is a command to type.
+speakerlib-not-library = Dat staat niet in de muziekbibliotheek van { $server }. Kies er een uit de lijst, bijvoorbeeld: { $command }
+
 # { $title } is the name of a folder. { $room } is a room name.
 library-done-replaced-whole = "{ $title }" in de wachtrij in { $room } gezet en gestart.
 
 # { $title } is the name of a folder. { $room } is a room name.
-library-done-added-whole = "{ $title }" achteraan de wachtrij in { $room } toegevoegd. Wat speelde, gaat door.
+library-done-added-whole = "{ $title }" achteraan de wachtrij in { $room } toegevoegd. Wat er speelt, gaat door.
 
 playback-cant-reach = Kon de speaker niet bereiken. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit en probeer het opnieuw.
 
@@ -2314,7 +2320,7 @@ load-started-replace = { $count ->
 load-started-add = { $count ->
     [one] { $count } nummer
    *[other] { $count } nummers
-  } achteraan de wachtrij in { $room } toegevoegd. Wat speelde, gaat door.
+  } achteraan de wachtrij in { $room } toegevoegd. Wat er speelt, gaat door.
 
 # { $why } is the reason from the computer.
 load-lost = het contact met de speaker verbroken ({ $why }). Controleer of hij aanstaat en op hetzelfde netwerk zit en voer het commando opnieuw uit. De nummers spelen pas als je dat doet.
@@ -3063,7 +3069,7 @@ cli-items-count = { $count ->
 cli-music-truncated = De eerste { $shown } van { $total } worden getoond.
 
 # { $command } is a command to type.
-cli-music-try-search = Er zijn er meer dan we inlezen. Zoek in de lijst om er één te vinden, bijvoorbeeld: { $command }
+cli-music-try-search = De lijst is langer dan wat hier staat. Zoek erin om er één te vinden, bijvoorbeeld: { $command }
 
 # { $command } is a command to type.
 cli-music-search-open = Open er een met zijn id: { $command }

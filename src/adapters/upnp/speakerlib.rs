@@ -271,9 +271,11 @@ mod tests {
     #[test]
     fn the_groups_are_too_much_to_queue_as_one_and_say_what_to_do() {
         let lib = UpnpSpeakerLibrary::new(Player::new("192.0.2.10", "RINCON_AB01400", "Kitchen"));
-        for id in ["0", "A:ALBUM", "A:TRACKS", "A:ALBUM:abbey"] {
+        for id in ["0", "A:ALBUM", "A:TRACKS"] {
             let e = lib.whole(id).unwrap_err().to_string();
-            assert!(e.contains("far too much") && e.contains("sonostune library \"Sonos library on Kitchen\""), "{id}: {e}");
+            assert!(e.contains("far too much") && e.contains("sonostune library \"Sonos library on Kitchen\"") && !e.contains("A:"), "{id}: {e}");
         }
+        let e = lib.whole("A:ALBUM:abbey").unwrap_err().to_string();
+        assert!(e.contains("far too many") && e.contains("\"abbey\"") && !e.contains("A:ALBUM"), "{e}");
     }
 }

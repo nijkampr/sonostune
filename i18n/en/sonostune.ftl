@@ -2116,7 +2116,7 @@ speakerlib-missing = { $room } has no music library set up. To add one, open the
 speakerlib-updating = { $room } is still reading its music library, so the lists can be short for now. Try again in a few minutes.
 
 # { $command } is a command to type.
-speakerlib-search-here = Searching works inside one group, such as Albums, not at the top. Open a group first, for example: { $command }
+speakerlib-search-here = Searching works from a group, such as Albums. It does not work at the top or inside one album or artist. Open a group first, for example: { $command }
 
 # { $command } is a command to type.
 speakerlib-search-empty = Say what to look for, for example: { $command }
@@ -2134,6 +2134,12 @@ speakerlib-search-title = { $folder }: results for "{ $words }"
 
 # { $title } is the name of a group of the music library. { $command } is a command to type.
 speakerlib-too-much = "{ $title }" is the whole list, far too much to play at once. Open it and pick one thing, or search it, for example: { $command }
+
+# { $folder } is the name of a group of the music library. { $words } is what was searched for. { $command } is a command to type.
+speakerlib-too-much-search = The results for "{ $words }" in { $folder } are far too many to play at once. Open the list and pick one thing, for example: { $command }
+
+# { $server } is the name of a music server. { $command } is a command to type.
+speakerlib-not-library = That isn't something in the music library of { $server }. Pick one from its list instead, for example: { $command }
 
 # { $title } is the name of a folder. { $room } is a room name.
 library-done-replaced-whole = Put "{ $title }" in the queue in { $room } and started it.
@@ -3068,7 +3074,7 @@ cli-items-count = { $count ->
 cli-music-truncated = Showing the first { $shown } of { $total }.
 
 # { $command } is a command to type.
-cli-music-try-search = There are more than we read. To find one thing, search the list, for example: { $command }
+cli-music-try-search = The list is longer than what is shown here. To find one thing, search it, for example: { $command }
 
 # { $command } is a command to type.
 cli-music-search-open = Open one by its id: { $command }

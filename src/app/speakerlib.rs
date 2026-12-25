@@ -5,10 +5,10 @@
 //! work the same. What differs is told by the library itself (see `MediaServer::whole`, `share` and `search_id`):
 //! it queues an album or an artist as one thing, it can be searched, and it can be still reading or not set up.
 
-use super::ports::{MediaServer, Servers};
+use super::ports::{MediaServer, SaidNo, Servers};
 use crate::domain::musicserver::{Server, Share};
 use crate::domain::now::clean_text;
-use crate::domain::speakerlib::{is_speakers, Category};
+use crate::domain::speakerlib::{is_library_id, is_search, is_speakers, name_of_id, search_words, Category};
 use crate::i18n::msg;
 use crate::R;
 use std::sync::{Arc, Mutex};
@@ -74,28 +74,70 @@ impl Servers for WithSpeaker<'_> {
 
     fn open(&self, server: &Server) -> Box<dyn MediaServer> {
         match (&self.open_library, is_speakers(&server.id)) {
-            (Some(open), true) => open(),
+            (Some(open), true) => guarded(open()),
             _ => self.servers.open(server),
         }
+    }
+}
+
+/// A speaker's library that only answers for what belongs to it: the top and ids inside the library (`A:`). Anything
+/// else (`R:0/0/1`, `Q:0`, a share) is refused before the speaker is asked, whoever typed it, so `--id` can't be used
+/// to read or queue the speaker's other lists. This is the one place for that rule: every way in goes through `open`.
+struct OnlyLibrary(Box<dyn MediaServer>);
+
+/// `lib` wrapped so that it only answers for its own library (see `OnlyLibrary`).
+pub fn guarded(lib: Box<dyn MediaServer>) -> Box<dyn MediaServer> {
+    Box::new(OnlyLibrary(lib))
+}
+
+impl OnlyLibrary {
+    fn check(&self, id: &str) -> R<()> {
+        if is_library_id(id) {
+            return Ok(());
+        }
+        let name = clean_text(&self.0.server().name);
+        let command = format!("sonostune library {}", if name.contains(' ') { format!("\"{name}\"") } else { name.clone() });
+        Err(Box::new(SaidNo(msg!("speakerlib-not-library", server = name.as_str(), command = command))))
+    }
+}
+
+impl MediaServer for OnlyLibrary {
+    fn server(&self) -> &Server {
+        self.0.server()
+    }
+    fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::musicserver::Listing> {
+        self.check(id)?;
+        self.0.browse(id, start, count)
+    }
+    fn share(&self) -> R<Share> {
+        self.0.share()
+    }
+    fn whole(&self, id: &str) -> R<Option<crate::domain::musicserver::Whole>> {
+        self.check(id)?;
+        self.0.whole(id)
+    }
+    fn search_id(&self, id: &str, words: &str) -> Option<Result<String, crate::domain::speakerlib::Cant>> {
+        self.0.search_id(id, words)
     }
 }
 
 /// Whether a folder of the library is too much to queue as one thing: the top, a whole group, or a list of search
 /// results. The speaker would be asked for a good part of the library at once.
 pub fn is_too_much(id: &str) -> bool {
-    id == "0" || Category::of(id).is_some() || id.get(2..).is_some_and(|rest| rest.contains(':'))
+    id == "0" || Category::of(id).is_some() || is_search(id)
 }
 
-/// The answer to playing something that `is_too_much`: what it is and what to do instead.
+/// The answer to playing something that `is_too_much`: what it is and what to do instead. It names the group or the
+/// search words, never the id.
 pub fn too_much(server: &Server, id: &str) -> Box<dyn std::error::Error + Send + Sync> {
     let name = clean_text(&server.name);
-    let title = match Category::of(id) {
-        Some(c) => c.shown(),
-        None if id == "0" => name.clone(),
-        None => clean_text(id),
-    };
-    let command = format!("sonostune library {}", if name.contains(' ') { format!("\"{name}\"") } else { name });
-    msg!("speakerlib-too-much", title = title, command = command).into()
+    let command = format!("sonostune library {}", if name.contains(' ') { format!("\"{name}\"") } else { name.clone() });
+    match (Category::of(id), search_words(id)) {
+        (Some(c), _) => msg!("speakerlib-too-much", title = c.shown(), command = command),
+        (None, Some(words)) => msg!("speakerlib-too-much-search", folder = name_of_id(id), words = clean_text(&words), command = command),
+        (None, None) => msg!("speakerlib-too-much", title = name, command = command),
+    }
+    .into()
 }
 
 #[cfg(test)]
@@ -103,12 +145,13 @@ mod tests {
     use super::*;
     use crate::app::fakes::{FakeMediaServer, FakeServers};
     use crate::domain::musicserver::{Listing, Whole};
-    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::atomic::{AtomicU8, AtomicUsize, Ordering};
 
-    /// A library that answers `share` as told and lists nothing.
+    /// A library that answers `share` as told and lists nothing. `asked` counts the questions to it.
     struct Lib {
         server: Server,
         share: Arc<AtomicU8>,
+        asked: Arc<AtomicUsize>,
     }
 
     impl MediaServer for Lib {
@@ -116,6 +159,7 @@ mod tests {
             &self.server
         }
         fn browse(&self, _id: &str, _start: usize, _count: usize) -> R<Listing> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
             Ok(Listing::default())
         }
         fn share(&self) -> R<Share> {
@@ -127,15 +171,22 @@ mod tests {
             }
         }
         fn whole(&self, _id: &str) -> R<Option<Whole>> {
+            self.asked.fetch_add(1, Ordering::SeqCst);
             Ok(None)
         }
     }
 
     fn library(share: u8) -> (Opener, Arc<AtomicU8>) {
+        let (open, share, _) = counted(share);
+        (open, share)
+    }
+
+    fn counted(share: u8) -> (Opener, Arc<AtomicU8>, Arc<AtomicUsize>) {
         let share = Arc::new(AtomicU8::new(share));
-        let s = share.clone();
+        let asked = Arc::new(AtomicUsize::new(0));
+        let (s, a) = (share.clone(), asked.clone());
         let server = Server { name: "Sonos library on Kitchen".into(), address: "192.0.2.10".into(), id: format!("{}RINCON_X", crate::domain::speakerlib::ID_PREFIX), ..Default::default() };
-        (Arc::new(move || Box::new(Lib { server: server.clone(), share: s.clone() })), share)
+        (Arc::new(move || Box::new(Lib { server: server.clone(), share: s.clone(), asked: a.clone() })), share, asked)
     }
 
     fn nas() -> FakeServers {
@@ -211,5 +262,51 @@ mod tests {
         let list = with.find().unwrap();
         assert!(with.open(&list[0]).server().name.starts_with("Sonos library"));
         assert_eq!(with.open(&list[1]).server().name, "Synology");
+    }
+
+    #[test]
+    fn only_ids_of_the_library_get_through_to_the_speaker_and_the_refusal_names_no_id() {
+        let (open, _, asked) = counted(0);
+        let net = nas();
+        let with = WithSpeaker::new(&net, Some(open), "Kitchen");
+        let list = with.find().unwrap();
+        let lib = with.open(&list[0]);
+        for id in ["0", "A:ALBUM", "A:ALBUM/Abbey%20Road", "A:ALBUM/Vol.%201: Intro"] {
+            lib.browse(id, 0, 10).unwrap();
+            lib.whole(id).unwrap();
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 8);
+        for id in ["R:0/0/1", "Q:0", "FV:2", "SQ:", "S://nas/music/a.mp3", "", "A:", "A:ALBUM/a\u{7}b"] {
+            for e in [lib.browse(id, 0, 10).unwrap_err(), lib.whole(id).unwrap_err()] {
+                assert!(e.downcast_ref::<SaidNo>().is_some(), "{id:?}");
+                let text = e.to_string();
+                assert!(text.contains("music library of Sonos library on Kitchen") && text.contains("sonostune library \"Sonos library on Kitchen\""), "{text}");
+                assert!(id.is_empty() || !text.contains(id), "the id is not shown: {text}");
+            }
+        }
+        assert_eq!(asked.load(Ordering::SeqCst), 8, "nothing refused reached the speaker");
+    }
+
+    #[test]
+    fn a_real_entry_with_a_colon_in_its_name_can_be_queued_and_a_search_cannot() {
+        let (open, _, asked) = counted(0);
+        let net = nas();
+        let with = WithSpeaker::new(&net, Some(open), "Kitchen");
+        let lib = with.open(&with.find().unwrap()[0]);
+        assert!(!is_too_much("A:ALBUM/Vol.%201: Intro") && !is_too_much("A:ARTIST/AC:DC/Back%20in%20Black"));
+        assert!(lib.whole("A:ALBUM/Vol.%201: Intro").is_ok());
+        assert_eq!(asked.load(Ordering::SeqCst), 1);
+        assert!(is_too_much("A:ALBUM:abbey") && is_too_much("A:ALBUM") && is_too_much("0"));
+    }
+
+    #[test]
+    fn what_is_too_much_is_said_by_name_or_search_words_never_by_id() {
+        let server = Server { name: "Sonos library on Kitchen".into(), ..Default::default() };
+        let group = too_much(&server, "A:ALBUM").to_string();
+        assert!(group.starts_with("\"Albums\" is the whole list"), "{group}");
+        let search = too_much(&server, "A:ALBUM:abbey%20road").to_string();
+        assert!(search.contains("\"abbey road\"") && search.contains("Albums") && search.contains("far too many"), "{search}");
+        assert!(!search.contains("A:ALBUM") && !group.contains("A:ALBUM"));
+        assert!(too_much(&server, "0").to_string().contains("\"Sonos library on Kitchen\""));
     }
 }

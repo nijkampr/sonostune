@@ -1219,3 +1219,71 @@ fn every_room_that_plays_a_session_is_named_when_nobody_can_be_asked() {
     let said = e.to_string();
     assert!(said.contains("Spotify in Den and Spotify in Kitchen") && said.contains("--anyway"), "{said}");
 }
+
+/// The words of a shell line: split on blanks, double quotes group, a `#` outside quotes starts a comment.
+fn shell_words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            '#' if !quoted && !any && word.is_empty() => break,
+            c if c.is_whitespace() && !quoted => {
+                if any || !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => word.push(c),
+        }
+    }
+    if any || !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// Every `sonostune ...` line in the code blocks of a document, as the words after the program name.
+fn example_commands(doc: &str) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for line in doc.lines() {
+        if line.trim_start().starts_with("```") {
+            in_block = !in_block;
+            continue;
+        }
+        let Some(rest) = line.trim_start().strip_prefix("sonostune ").filter(|_| in_block) else { continue };
+        let words = shell_words(rest);
+        // a line that is a pattern to fill in (SERVER, <room>) or says "..." is not a command to run
+        if words.iter().any(|w| w.contains(['<', '>', '[', ']', '|', '…']) || w == "..." || w.chars().all(|c| c.is_ascii_uppercase())) {
+            continue;
+        }
+        out.push((line.trim().to_string(), words));
+    }
+    out
+}
+
+#[test]
+fn every_library_example_in_the_music_docs_is_one_the_parser_takes() {
+    let mut checked = 0;
+    for (line, words) in example_commands(include_str!("../../../docs/music.md")) {
+        if words.first().is_none_or(|w| w != "library") {
+            continue;
+        }
+        let args = std::iter::once("sonostune".to_string()).chain(words.iter().cloned());
+        if let Err(e) = Cli::try_parse_from(args) {
+            panic!("docs/music.md: `{line}` does not parse: {e}");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 10, "the examples were found: {checked}");
+}
+
+#[test]
+fn a_path_in_the_docs_is_one_argument_and_a_split_one_is_refused() {
+    assert!(Cli::try_parse_from(["sonostune", "library", "1", "Albums/3", "--add"]).is_ok());
+    assert!(Cli::try_parse_from(["sonostune", "library", "1", "Albums", "3", "--add"]).is_err());
+    assert_eq!(shell_words("library 1 Albums --search \"abbey road\"   # only"), ["library", "1", "Albums", "--search", "abbey road"]);
+}

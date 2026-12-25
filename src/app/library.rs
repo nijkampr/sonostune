@@ -63,7 +63,8 @@ pub struct Children {
     pub skipped: usize,
     /// Songs left out because the server gave their addresses on another machine than its own.
     pub elsewhere: usize,
-    /// The server has more than we read.
+    /// The server has more than we read: the list was cut at the most we take, at the time limit, or the server stopped
+    /// answering before its own count was reached.
     pub truncated: bool,
 }
 
@@ -109,6 +110,8 @@ fn children_page(ms: &dyn MediaServer, id: &str, until: Instant, soft: bool) -> 
         // a server that ignores where the page starts would hand us the same page again and again
         let now = page.nodes.first().map(|n| n.id().to_string());
         if start > 0 && now.is_some() && now == first {
+            // it said there is more and gave the same page again: what we have is not all of it
+            out.truncated |= page.total > start;
             break;
         }
         first = now;
@@ -120,6 +123,8 @@ fn children_page(ms: &dyn MediaServer, id: &str, until: Instant, soft: bool) -> 
         start += page.returned;
         // a total of 0 with songs in the answer means the server doesn't say: ask until it runs out
         if page.returned == 0 || (page.total > 0 && start >= page.total) {
+            // an empty page while the server's own count says there is more: the list ended early
+            out.truncated |= page.returned == 0 && page.total > start;
             break;
         }
         if start >= MOST {
@@ -493,6 +498,22 @@ mod tests {
     }
 
     #[test]
+    fn a_list_that_ends_before_the_servers_own_count_says_so() {
+        let s = FakeMediaServer::new("S");
+        s.put("0", album(250));
+        s.list_at_most(100);
+        s.end_at(120);
+        let c = children(&s, "0").unwrap();
+        assert_eq!(c.nodes.len(), 120);
+        assert!(c.truncated, "the server counted 250 and stopped at 120");
+        assert_eq!(c.total, 250);
+        let whole = FakeMediaServer::new("S");
+        whole.put("0", album(120));
+        whole.list_at_most(100);
+        assert!(!children(&whole, "0").unwrap().truncated, "a list that is all there is not cut");
+    }
+
+    #[test]
     fn a_server_that_ignores_where_the_page_starts_does_not_loop_or_repeat() {
         let s = FakeMediaServer::new("S");
         s.put("0", album(250));
@@ -828,7 +849,7 @@ mod tests {
         let say = |r: R<View>| r.unwrap_err().to_string();
         assert!(say(look_for(&s, None, Some("A:ALBUM"), "  ")).contains("Say what to look for") );
         assert!(say(look_for(&s, None, Some("A:ALBUM"), &"x ".repeat(80))).contains("too long"));
-        assert!(say(look_for(&s, None, Some("0"), "x")).contains("Searching works inside one group") );
+        assert!(say(look_for(&s, None, Some("0"), "x")).contains("Searching works from a group") );
         assert!(say(look_for(&s, None, Some("A:ALBUM:abbey"), "x")).contains("already a list of search results"));
         let plain = nas();
         let e = say(look_for(&plain, None, Some("0"), "x"));

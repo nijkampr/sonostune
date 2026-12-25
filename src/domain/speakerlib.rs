@@ -87,8 +87,8 @@ pub fn name_of_id(id: &str) -> String {
         return c.shown();
     }
     // a search: named by the group it looked in
-    if let Some(at) = id.get(2..).and_then(|r| r.find(':')) {
-        return name_of_id(&id[..at + 2]);
+    if is_search(id) {
+        return name_of_id(&id[..id[2..].find(':').map_or(2, |at| at + 2)]);
     }
     if id.starts_with("A:") {
         if let Some((_, last)) = id.rsplit_once('/') {
@@ -99,6 +99,26 @@ pub fn name_of_id(id: &str) -> String {
         }
     }
     id.to_string()
+}
+
+/// Whether `id` is the list of results of a search (`A:ALBUM:abbey`). A search is only ever made from a group, so its colon
+/// is in the first step of the id, before any slash. A colon further on (`A:ALBUM/Vol.%201: Intro`) is part of a name.
+pub fn is_search(id: &str) -> bool {
+    id.split('/').next().and_then(|first| first.get(2..)).is_some_and(|rest| rest.contains(':'))
+}
+
+/// What a search id looked for, as text (`A:ALBUM:abbey%20road` is "abbey road"). None for an id that is not a search.
+pub fn search_words(id: &str) -> Option<String> {
+    if !is_search(id) {
+        return None;
+    }
+    id[2..].split_once(':').map(|(_, words)| unescape(words))
+}
+
+/// Whether `id` is something this feature hands out: the top ("0") or an id inside the library (`A:`). Anything else
+/// (the speaker's queue, its favourites, a share) is not ours to browse or queue, whoever typed it.
+pub fn is_library_id(id: &str) -> bool {
+    (id == "0" || (id.starts_with("A:") && id.len() > 2)) && !id.chars().any(char::is_control)
 }
 
 /// The top of the library: the seven groups, as folders.
@@ -139,7 +159,8 @@ pub enum Cant {
 }
 
 /// The id that lists what in folder `id` matches `words`: the id, a colon, and the words as the speaker wants them.
-/// Only folders of the library (ids that start with `A:`) can be searched, and not a search again.
+/// Only a group of the library (`A:ALBUM`) can be searched: a folder further down could not be told from a name with a
+/// colon in it, and a search is not searched again.
 pub fn search_id(id: &str, words: &str) -> Result<String, Cant> {
     let words = words.split_whitespace().collect::<Vec<_>>().join(" ");
     if words.is_empty() || words.chars().any(char::is_control) {
@@ -148,18 +169,20 @@ pub fn search_id(id: &str, words: &str) -> Result<String, Cant> {
     if words.chars().count() > LONGEST_SEARCH {
         return Err(Cant::TooLong);
     }
-    if !id.starts_with("A:") || id.len() <= 2 {
-        return Err(Cant::NotHere);
-    }
-    // the speaker's own ids keep colons out of names (as %3a); a colon after "A:" means a search is already in there
-    if id[2..].contains(':') {
+    if is_search(id) {
         return Err(Cant::AlreadySearch);
+    }
+    if Category::of(id).is_none() {
+        return Err(Cant::NotHere);
     }
     Ok(format!("{id}:{}", escape(&words)))
 }
 
 /// What the speaker is given to put a whole container of its library in the queue: the container's own address when it
 /// listed one, else the one a speaker's queue takes for any folder of its library.
+///
+/// `unit` is the room that was browsed, not the one that plays: any player of the household can serve its own library to
+/// the queue of another, and a group's queue is the leader's. A group was not tried on a real speaker.
 pub fn queue_uri(unit: &str, id: &str) -> String {
     format!("x-rincon-playlist:{unit}#{id}")
 }
@@ -226,7 +249,7 @@ mod tests {
     #[test]
     fn a_search_is_the_id_a_colon_and_the_words_escaped() {
         assert_eq!(search_id("A:ALBUM", "Abbey Road").unwrap(), "A:ALBUM:Abbey%20Road");
-        assert_eq!(search_id("A:ALBUMARTIST/Beatles", "come  together").unwrap(), "A:ALBUMARTIST/Beatles:come%20together", "blanks are tidied");
+        assert_eq!(search_id("A:ALBUMARTIST", "come  together").unwrap(), "A:ALBUMARTIST:come%20together", "blanks are tidied");
         assert_eq!(search_id("A:TRACKS", "AC/DC: Back").unwrap(), "A:TRACKS:AC%2FDC%3A%20Back", "a slash or colon in the words can't change the place");
         assert_eq!(search_id("A:TRACKS", "Sigur Rós").unwrap(), "A:TRACKS:Sigur%20R%C3%B3s");
         assert_eq!(search_id("A:TRACKS", "a&b<c>\"'").unwrap(), "A:TRACKS:a%26b%3Cc%3E%22%27", "nothing XML-like goes through");
@@ -242,6 +265,34 @@ mod tests {
         assert_eq!(search_id("A:", "x"), Err(Cant::NotHere));
         assert_eq!(search_id("S://nas/music", "x"), Err(Cant::NotHere));
         assert_eq!(search_id("A:ALBUM:abbey", "x"), Err(Cant::AlreadySearch));
+        assert_eq!(search_id("A:ALBUM/Abbey%20Road", "x"), Err(Cant::NotHere), "only a group is searched");
+    }
+
+    #[test]
+    fn a_search_is_told_from_a_name_with_a_colon_in_it() {
+        assert!(is_search("A:ALBUM:abbey") && is_search("A:TRACKS:AC%2FDC"));
+        assert!(!is_search("A:ALBUM") && !is_search("0") && !is_search("A:"));
+        assert!(!is_search("A:ALBUM/Vol.%201: Intro"), "a bare colon in a name is a name");
+        assert!(!is_search("A:ARTIST/Beatles/Vol.%201: Intro"));
+        assert_eq!(name_of_id("A:ALBUM/Vol.%201: Intro"), "Vol. 1: Intro");
+    }
+
+    #[test]
+    fn the_words_of_a_search_are_read_back() {
+        assert_eq!(search_words("A:ALBUM:abbey%20road").as_deref(), Some("abbey road"));
+        assert_eq!(search_words("A:TRACKS:AC%2FDC%3A%20Back").as_deref(), Some("AC/DC: Back"));
+        assert_eq!(search_words("A:ALBUM"), None);
+        assert_eq!(search_words("A:ALBUM/Vol.%201: Intro"), None);
+    }
+
+    #[test]
+    fn only_the_top_and_the_library_are_ours() {
+        for id in ["0", "A:ALBUM", "A:ALBUM/Abbey%20Road", "A:ALBUM:abbey", "A:ALBUM/Vol.%201: Intro"] {
+            assert!(is_library_id(id), "{id}");
+        }
+        for id in ["", "A:", "R:0/0/1", "Q:0", "FV:2", "SQ:", "S://nas/music/a.mp3", "a:ALBUM", "A:AL\u{7}BUM", "1"] {
+            assert!(!is_library_id(id), "{id:?}");
+        }
     }
 
     #[test]

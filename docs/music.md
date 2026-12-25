@@ -126,14 +126,18 @@ sonostune library 1                                 # its groups: Artists, Album
 sonostune library 1 Albums                          # the albums, in pages
 sonostune library 1 Albums --search "abbey road"    # only the albums with those words
 sonostune library 1 --id "A:ALBUM/Abbey%20Road" --play   # play a result by its id
-sonostune library 1 Albums 3 --add                  # or put it at the end of the queue
+sonostune library 1 Albums/3 --add                  # the third album, at the end of the queue (the path is one argument)
 ```
 
 **Playing.** An album, an artist, a genre or a playlist goes into the queue as one item that the speaker opens itself, so there is no limit of 500 songs and nothing is walked song by song. A room in a group plays through the room that leads the group, the volume ceiling and Undo work as they do for any other music, and replacing a queue that holds songs asks first. A single song is handed to the speaker with the details the speaker gave us.
 
-**Searching.** `--search` works inside one group (Albums, Artists and so on), not at the top. The words are matched by the speaker. A search result is opened and played by its id, which the list shows, because it has no path. A search cannot be searched again, and the words can be up to 100 characters.
+**Searching.** `--search` works from a group (Albums, Artists and so on), not at the top and not inside one album or artist. The words are matched by the speaker. A search result is opened and played by its id, which the list shows, because it has no path. A search cannot be searched again, and the words can be up to 100 characters.
 
-**Big libraries.** A list is read in pages of 100, up to 2000 things and about 30 seconds. When a list is cut, we say how many there are and suggest `--search`. Playing the top, a whole group or a search result at once is refused with a sentence that says what to open first.
+**Big libraries.** A list is read in pages of 100, up to 2000 things and about 30 seconds. When a list is cut (too long, too slow, or the speaker stops before its own count is reached), we say so, show how many there are and suggest `--search`. Playing the top, a whole group or a search result at once is refused with a sentence that says what to open first. `--id` only takes ids from this library (the top and the groups and things in them): an id from anywhere else, such as the speaker's queue or favourites, is refused before the speaker is asked.
+
+**Numbers can shift.** When a room has a Sonos library, it is number 1 in the list and the media servers on the network move down by one. A script should use the server's name, not its number.
+
+**Groups.** A whole album is queued with the address of the room you browsed, and the room that leads the group plays it. This was not tried on a real group.
 
 **No library, or one still being read.** With no library set up the Sonos library is not listed, and `sonostune library` says in one sentence that none is set up (and where to set one up). While the speaker is reading the shared folder it is listed with a note that the list can be short. We can only say so when the speaker tells us.
 

@@ -34,7 +34,7 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
     };
     let speakers = crate::domain::speakerlib::is_speakers(&server.id);
     if children.nodes.is_empty() {
-        let found_none = matches!(view, music::View::Folder { id, .. } if speakers && id.get(2..).is_some_and(|r| r.contains(':')));
+        let found_none = matches!(view, music::View::Folder { id, .. } if speakers && crate::domain::speakerlib::is_search(id));
         out += &format!("  {}\n", if found_none { msg!("cli-music-search-none", title = clean_text(title)) } else { msg!("cli-music-empty", title = clean_text(title)) });
     }
     let n_w = children.nodes.len().to_string().len();
@@ -61,7 +61,7 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
     }
     if !children.nodes.is_empty() {
         // a list made from a search has no path to it: results are opened and played by their id
-        let search = matches!(view, music::View::Folder { id, .. } if speakers && id.get(2..).is_some_and(|r| r.contains(':')));
+        let search = matches!(view, music::View::Folder { id, .. } if speakers && crate::domain::speakerlib::is_search(id));
         if search {
             let first = quoted(children.nodes[0].id());
             out += &format!("\n  {}\n", msg!("cli-music-search-open", command = format!("sonostune library {name} --id {first}")));
