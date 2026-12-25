@@ -2508,7 +2508,7 @@ impl Store for MemStore {
     }
     fn load_scenes(&self) -> R<Vec<crate::domain::scene::Scene>> {
         if self.fail_scene_loads.load(Ordering::SeqCst) {
-            return Err("can't read scenes.txt".into());
+            return Err(Box::new(super::ports::ScenesDamaged { trouble: super::ports::ScenesTrouble::Unreadable, text: "can't read scenes.txt".into() }));
         }
         Ok(self.scenes.lock().unwrap().clone())
     }
