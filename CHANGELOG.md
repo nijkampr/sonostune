@@ -22,6 +22,14 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **If you used any of these in 0.5.1, they are gone until you turn the switch on.** Open More and switch on Expert settings.
 - **Nothing that runs stops, and what comes from outside still works.** The details are in [The window](docs/window.md#expert-settings).
 
+### Fixes
+
+- **An announcement or `say` is no longer cut short, or taken for someone else's music, when the speaker is slow to show it** or shows its address in another form. The room is put back either way.
+- **Commands in the hints we print now quote room names safely,** so a room with a quote or a dollar sign in its name can be pasted into the terminal.
+- **The first search for speakers ends a moment after the first speaker answers,** not after the full two seconds.
+- **A music server whose name was slow to look up is asked again** instead of being counted as another machine for the rest of the session.
+- **Album art, speaker addresses with IPv6, name lookups and a few network edge cases** no longer wait longer than they should or lose what they received.
+
 ### On the computer
 
 - **A picture that could not be saved no longer leaves a half file behind.** If the disk fills up while a measurement picture is written, the broken file is removed.
