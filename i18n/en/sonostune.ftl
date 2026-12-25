@@ -169,6 +169,7 @@ window-closing = Putting the sound back, then this window closes. It can take a 
 window-check-measuring = Check the volume, the sound settings and what was playing in the Sonos app.
 window-check-sound = Check the volume, bass, treble and the other sound settings in the Sonos app.
 window-check-restoring = Check the sound settings, groups and alarms of your rooms in the Sonos app, because a backup was being put back.
+window-check-rooms = Check in the Sonos app which rooms play together and what each room plays. Check the volume too.
 window-quit-title = the speaker isn't back yet
 # { $check } is a whole sentence that says what to check by hand: window-check-measuring or window-check-sound.
 window-quit-question = Close anyway? { $check }
