@@ -2793,6 +2793,7 @@ impl Session {
         self.queue_panel.for_a_picture(&self.looks);
         self.alarms.for_a_picture(&self.looks);
         self.favourites.for_a_picture(&self.looks);
+        self.music.for_a_picture(&self.looks);
         // a running announcement holds the room's reads, so it starts only once the first read is in
         if self.state.is_some() {
             self.announcer.for_a_picture(&self.looks);
@@ -3684,9 +3685,9 @@ impl Session {
             return leave;
         }
         size.draw_with(ui, |ui| self.desk_more_list(ui, demo));
-        // the music server is behind the switch (the demo has none, and says so only when the switch is on: it names the music servers)
+        // the music server is behind the switch (the demo has none and says so; only a picture asked for with SONOSTUNE_LOOK shows the made-up library)
         if self.shows(Extra::MusicServer) {
-            if demo {
+            if demo && !self.looks.iter().any(|l| l.starts_with("music")) {
                 ui.add_space(8.0);
                 ui.label(prose(msg!("window-demo-no-music")));
             } else {

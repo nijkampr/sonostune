@@ -945,12 +945,15 @@ struct MusicServer {
 #[derive(Serialize)]
 struct MusicServers {
     servers: Vec<MusicServer>,
+    /// A sentence about the speaker's own library when it is not set up or still being read, else null.
+    note: Option<String>,
 }
 
-/// `library`: the music servers found. `number` is what `library` takes.
-pub fn music_servers(list: &[Server]) -> String {
+/// `library`: the music servers found. `number` is what `library` takes. The speaker's own library, when it has one, is first
+/// and its `id` starts with `sonos-library:`.
+pub fn music_servers(list: &[Server], note: Option<&str>) -> String {
     let servers = list.iter().enumerate().map(|(i, s)| MusicServer { number: i + 1, name: some(&s.name), address: text(&s.address), id: text(&s.id) }).collect();
-    line(MusicServers { servers })
+    line(MusicServers { servers, note: note.map(text) })
 }
 
 #[derive(Serialize)]
@@ -988,6 +991,8 @@ struct MusicListing {
     elsewhere: usize,
     /// The server holds more than was read.
     truncated: bool,
+    /// The words searched for, when the list is the result of a search, else null.
+    search: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1014,7 +1019,7 @@ fn music_item(i: usize, n: &Node) -> MusicItem {
 }
 
 /// `library SERVER [PATH]`: what is in a folder of a music server, in the server's order. `id` is what `--id` takes.
-pub fn music_listing(server: &Server, view: &View) -> String {
+pub fn music_listing(server: &Server, view: &View, search: Option<&str>) -> String {
     let who = MusicServerName { name: some(&server.name), address: text(&server.address) };
     line(match view {
         View::Folder { id, title, children } => MusicListing {
@@ -1025,8 +1030,9 @@ pub fn music_listing(server: &Server, view: &View) -> String {
             skipped: children.skipped,
             elsewhere: children.elsewhere,
             truncated: children.truncated,
+            search: search.map(text),
         },
-        View::Song(t) => MusicListing { server: who, folder: None, items: vec![music_item(0, &Node::Track(t.clone()))], total: 1, skipped: 0, elsewhere: 0, truncated: false },
+        View::Song(t) => MusicListing { server: who, folder: None, items: vec![music_item(0, &Node::Track(t.clone()))], total: 1, skipped: 0, elsewhere: 0, truncated: false, search: None },
     })
 }
 
@@ -2180,21 +2186,33 @@ mod tests {
         use crate::domain::musicserver::{Folder, FolderKind, Track};
         let s = FakeMediaServer::new("Synology");
         s.put("0", vec![
-            Node::Folder(Folder { id: "c1".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17) }),
+            Node::Folder(Folder { id: "c1".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17), art: None }),
             Node::Track(Track { id: "t1".into(), title: "Come Together".into(), artist: "Beatles".into(), number: Some(1), duration: Some(Duration::from_secs(259)), ..Default::default() }),
         ]);
-        assert_eq!(music_servers(&[s.info()]), r#"{"version":1,"servers":[{"number":1,"name":"Synology","address":"192.0.2.50:8200","id":"uuid:Synology"}]}"#);
-        assert_eq!(music_servers(&[]), r#"{"version":1,"servers":[]}"#);
+        assert_eq!(music_servers(&[s.info()], None), r#"{"version":1,"servers":[{"number":1,"name":"Synology","address":"192.0.2.50:8200","id":"uuid:Synology"}],"note":null}"#);
+        assert_eq!(music_servers(&[], None), r#"{"version":1,"servers":[],"note":null}"#);
         let view = music::look(&s, None, None).unwrap();
         assert_eq!(
-            music_listing(&s.info(), &view),
-            r#"{"version":1,"server":{"name":"Synology","address":"192.0.2.50:8200"},"folder":{"id":"0","title":"Synology"},"items":[{"number":1,"id":"c1","title":"Abbey Road","kind":"album","artist":null,"album":null,"track_number":null,"duration_s":null,"count":17},{"number":2,"id":"t1","title":"Come Together","kind":"song","artist":"Beatles","album":null,"track_number":1,"duration_s":259,"count":null}],"total":2,"skipped":0,"elsewhere":0,"truncated":false}"#
+            music_listing(&s.info(), &view, None),
+            r#"{"version":1,"server":{"name":"Synology","address":"192.0.2.50:8200"},"folder":{"id":"0","title":"Synology"},"items":[{"number":1,"id":"c1","title":"Abbey Road","kind":"album","artist":null,"album":null,"track_number":null,"duration_s":null,"count":17},{"number":2,"id":"t1","title":"Come Together","kind":"song","artist":"Beatles","album":null,"track_number":1,"duration_s":259,"count":null}],"total":2,"skipped":0,"elsewhere":0,"truncated":false,"search":null}"#
         );
         // a path that leads to one song: no folder, that song is the only item
         let view = music::look(&s, Some("2"), None).unwrap();
-        let v: serde_json::Value = serde_json::from_str(&music_listing(&s.info(), &view)).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&music_listing(&s.info(), &view, None)).unwrap();
         assert!(v["folder"].is_null());
         assert_eq!((v["items"].as_array().unwrap().len(), v["items"][0]["title"].as_str()), (1, Some("Come Together")));
+    }
+
+    #[test]
+    fn the_speakers_own_library_has_its_note_its_search_and_the_composer_kind() {
+        use crate::app::library as music;
+        use crate::domain::musicserver::{Folder, FolderKind};
+        let server = Server { name: "Sonos library on Den".into(), address: "192.0.2.10:1400".into(), id: "sonos-library:RINCON_1".into(), control: "/c".into(), service: "s".into() };
+        let v: serde_json::Value = serde_json::from_str(&music_servers(std::slice::from_ref(&server), Some("Still reading."))).unwrap();
+        assert_eq!((v["servers"][0]["id"].as_str(), v["note"].as_str()), (Some("sonos-library:RINCON_1"), Some("Still reading.")));
+        let view = music::View::Folder { id: "A:COMPOSER:bach".into(), title: "Composers".into(), children: music::Children { nodes: vec![Node::Folder(Folder { id: "A:COMPOSER/Bach".into(), title: "Bach".into(), kind: FolderKind::Composer, count: None, art: None })], total: 1, ..Default::default() } };
+        let v: serde_json::Value = serde_json::from_str(&music_listing(&server, &view, Some("bach"))).unwrap();
+        assert_eq!((v["search"].as_str(), v["items"][0]["kind"].as_str(), v["items"][0]["id"].as_str()), (Some("bach"), Some("composer"), Some("A:COMPOSER/Bach")));
     }
 
     #[test]

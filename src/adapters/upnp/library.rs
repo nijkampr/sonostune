@@ -114,7 +114,7 @@ fn entry(header: &str, block: &str) -> Option<Entry> {
 }
 
 /// The address in the first <res>, unescaped. None when there is none or it is empty.
-fn res(block: &str) -> Option<String> {
+pub(super) fn res(block: &str) -> Option<String> {
     let open = block.find("<res ").or_else(|| block.find("<res>"))?;
     let tag_end = open + block[open..].find('>')?;
     if block[..tag_end].ends_with('/') {

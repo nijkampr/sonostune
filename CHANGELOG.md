@@ -20,6 +20,13 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **`alarm snooze` snoozes the alarm that rings now,** for 10 minutes or as long as you say (`alarm snooze 5m`). The window shows **Snooze 10 min** on the alarm that rings. Nothing ringing is a plain answer. The answer says what a snooze means for a soft alarm and for rooms that ring with it.
 - **Not tried on a real speaker yet.** A room change through `UpdateAlarm`, the snooze, and what the speaker answers when nothing rings are tested on a fake speaker only.
 
+### The library in Sonos
+
+- **The music library you set up in the Sonos app shows up in `library`,** first in the list, as **Sonos library on** your room, and in the music section of the window. Browse artists, album artists, albums, genres, composers, songs and playlists, in pages, and play an album, an artist or a song now or add it to the queue. Groups, the volume ceiling, Undo and the question before a queue is replaced work as for any other music. More in [Playing music](docs/music.md#the-music-library-you-set-up-in-sonos).
+- **`library SERVER GROUP --search WORDS`** looks inside one group, and the window has a search box (it stays after a search, and a new search looks in the same group again) and a small cover on each row. The window section is now called **Music library** (it was Music server), still behind Expert settings. Long lists say when they are cut. With no library set up it is not listed, and the command line says so in one sentence. `--json` has the new fields `note` and `search`, and the kind `composer` ([scripts](docs/scripts.md)). `sonostune --demo library` has a small made-up library.
+- **Server numbers can shift by one.** When a room has a Sonos library it is number 1 in `library`, and the other servers move down. Scripts should use the server's name, not its number ([scripts](docs/scripts.md)). `--search` works from a group, not inside one album or artist, and `--id` only takes ids from this library (the top, its groups and things in them, and its songs: a song id from a list opens, plays and adds that song).
+- **Not tried on a real speaker yet.** It is tested against fake answers only.
+
 ### The small remote
 
 - **A small icon in the menu bar on a Mac, and in the tray on Windows and Linux.** `sonostune tray` shows what plays in the room, and has play or pause, louder and softer, your profiles, a choice of room when you have more than one, and a button that opens the window. It works with the window closed. Close it from its menu and nothing changes: the music and the rules carry on. More in [The small remote](docs/tray.md).

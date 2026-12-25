@@ -13,6 +13,7 @@ pub mod lock;
 pub mod now_playing;
 pub mod login_item;
 pub mod releases;
+pub mod speakerlib;
 #[cfg(feature = "measure")]
 pub mod mic;
 pub mod store;

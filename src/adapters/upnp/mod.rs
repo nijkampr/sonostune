@@ -12,6 +12,7 @@ pub mod now;
 pub mod queue;
 pub mod roaming;
 pub mod speaker;
+pub mod speakerlib;
 pub mod survey;
 pub mod xml;
 

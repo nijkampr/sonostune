@@ -259,12 +259,12 @@ fn the_servers_are_numbered_with_a_hint_and_a_folder_shows_its_songs_with_how_to
     use crate::domain::musicserver::{Folder, FolderKind, Track};
     let s = FakeMediaServer::new("Living room NAS");
     let t = servers_table(&[s.info()]);
-    assert!(t.contains("1  Living room NAS  192.0.2.50:8200") && t.contains("sonostune library 1") && t.contains("sonostune library \"Living room NAS\""), "{t}");
-    s.put("0", vec![Node::Folder(Folder { id: "a".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17) }), Node::Track(Track { id: "t".into(), title: "Loose".into(), artist: "X".into(), duration: Some(Duration::from_secs(201)), ..Default::default() })]);
+    assert!(t.contains("1  Living room NAS  192.0.2.50:8200") && t.contains("sonostune library 1") && t.contains(&format!("sonostune library {}", crate::app::regroup::shell_word("Living room NAS"))), "{t}");
+    s.put("0", vec![Node::Folder(Folder { id: "a".into(), title: "Abbey Road".into(), kind: FolderKind::Album, count: Some(17), art: None }), Node::Track(Track { id: "t".into(), title: "Loose".into(), artist: "X".into(), duration: Some(Duration::from_secs(201)), ..Default::default() })]);
     let top = music::look(&s, None, None).unwrap();
     let t = music_table(&s.info(), "", &top);
     assert!(t.contains("1  album  Abbey Road  17 items") && t.contains("2  song   Loose") && t.contains("X  3:21"), "{t}");
-    assert!(t.contains("sonostune library \"Living room NAS\" 1") && !t.contains("--play"), "{t}");
+    assert!(t.contains(&format!("sonostune library {} 1", crate::app::regroup::shell_word("Living room NAS"))) && !t.contains("--play"), "{t}");
     s.put("a", vec![]);
     let inside = music::look(&s, Some("Abbey Road"), None).unwrap();
     let t = music_table(&s.info(), "Abbey Road", &inside);
@@ -283,6 +283,39 @@ fn a_library_command_reads_its_flags() {
     assert!(p(&["library", "--play"]).is_err(), "play needs a server");
     assert!(p(&["library", "nas", "--yes"]).is_err(), "--yes belongs to --play");
     assert!(p(&["library", "nas", "Music", "--id", "5"]).is_err());
+    assert!(p(&["library", "1", "Albums", "--search", "abbey road"]).is_ok());
+    assert!(p(&["library", "1", "Albums", "--search", "abbey", "--play"]).is_err(), "a search lists, it does not play");
+    assert!(p(&["library", "1", "Albums", "--search", "abbey", "--add"]).is_err());
+    assert!(p(&["library", "--search", "abbey"]).is_err(), "a search needs a server");
+}
+
+#[test]
+fn the_speakers_own_library_shows_search_hints_and_says_when_nothing_was_found() {
+    use crate::domain::musicserver::{Folder, FolderKind};
+    use crate::app::fakes::FakeMediaServer;
+    let server = crate::domain::musicserver::Server { name: "Sonos library on Den".into(), address: "192.0.2.10:1400".into(), id: "sonos-library:RINCON_1".into(), control: "/MediaServer/ContentDirectory/Control".into(), service: "urn:schemas-upnp-org:service:ContentDirectory:1".into() };
+    let album = |id: &str, title: &str| Node::Folder(Folder { id: id.into(), title: title.into(), kind: FolderKind::Album, count: Some(4), art: None });
+    // a plain list: numbered, with a path
+    let view = music::View::Folder { id: "A:ALBUM".into(), title: "Albums".into(), children: music::Children { nodes: vec![album("A:ALBUM/Blue", "Blue")], total: 9000, truncated: true, ..Default::default() } };
+    let t = music_table(&server, "Albums", &view);
+    assert!(t.contains("--search"), "a cut list says how to narrow it: {t}");
+    // a search result: opened by id, not by number
+    let view = music::View::Folder { id: "A:ALBUM:blue".into(), title: "Albums: results for \"blue\"".into(), children: music::Children { nodes: vec![album("A:ALBUM/Blue", "Blue")], total: 1, ..Default::default() } };
+    let t = music_table(&server, "Albums", &view);
+    assert!(t.contains("--id A:ALBUM/Blue") && t.contains("--id A:ALBUM/Blue --play"), "{t}");
+    // nothing found
+    let view = music::View::Folder { id: "A:ALBUM:zzz".into(), title: "Albums: results for \"zzz\"".into(), children: music::Children::default() };
+    let t = music_table(&server, "Albums", &view);
+    assert!(t.contains("Nothing found for \"zzz\" in Albums. Try other words.") && !t.contains("is empty") && !t.contains("results for"), "{t}");
+    // a song opened by its id is played by its id
+    let song = music::View::Song(crate::domain::musicserver::Track { id: "S://nas/m/1.mp3".into(), title: "One".into(), ..Default::default() });
+    let t = music_table(&server, "", &song);
+    assert!(t.contains("--id S://nas/m/1.mp3 --play"), "{t}");
+    assert!(music_table(&server, "Songs/1", &song).contains(&format!("{} Songs/1 --play", crate::app::regroup::shell_word("Sonos library on Den"))), "a song opened by a path keeps the path");
+    // an empty folder of an ordinary server still says it is empty
+    let view = music::View::Folder { id: "x".into(), title: "Music".into(), children: music::Children::default() };
+    let other = FakeMediaServer::new("NAS").info();
+    assert!(music_table(&other, "Music", &view).contains("Music is empty"));
 }
 
 #[test]
@@ -1298,6 +1331,215 @@ fn every_room_that_plays_a_session_is_named_when_nobody_can_be_asked() {
     assert_eq!(code_of(&*e), Code::CantPutBack);
     let said = e.to_string();
     assert!(said.contains("Spotify in Den and Spotify in Kitchen") && said.contains("--anyway"), "{said}");
+}
+
+/// The words of a shell line: split on blanks, double quotes group, a `#` outside quotes starts a comment.
+fn shell_words(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut quoted, mut any) = (Vec::new(), String::new(), false, false);
+    for c in line.chars() {
+        match c {
+            '"' => {
+                quoted = !quoted;
+                any = true;
+            }
+            '#' if !quoted && !any && word.is_empty() => break,
+            c if c.is_whitespace() && !quoted => {
+                if any || !word.is_empty() {
+                    words.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => word.push(c),
+        }
+    }
+    if any || !word.is_empty() {
+        words.push(word);
+    }
+    words
+}
+
+/// Every `sonostune ...` line in the code blocks of a document, as the words after the program name.
+fn example_commands(doc: &str) -> Vec<(String, Vec<String>)> {
+    let mut out = Vec::new();
+    let mut in_block = false;
+    for line in doc.lines() {
+        if line.trim_start().starts_with("```") {
+            in_block = !in_block;
+            continue;
+        }
+        let Some(rest) = line.trim_start().strip_prefix("sonostune ").filter(|_| in_block) else { continue };
+        let words = shell_words(rest);
+        // a line that is a pattern to fill in (SERVER, <room>) or says "..." is not a command to run
+        if words.iter().any(|w| w.contains(['<', '>', '[', ']', '|', '…']) || w == "..." || w.chars().all(|c| c.is_ascii_uppercase())) {
+            continue;
+        }
+        out.push((line.trim().to_string(), words));
+    }
+    out
+}
+
+#[test]
+fn every_library_example_in_the_music_docs_is_one_the_parser_takes() {
+    let mut checked = 0;
+    for (line, words) in example_commands(include_str!("../../../docs/music.md")) {
+        if words.first().is_none_or(|w| w != "library") {
+            continue;
+        }
+        let args = std::iter::once("sonostune".to_string()).chain(words.iter().cloned());
+        if let Err(e) = Cli::try_parse_from(args) {
+            panic!("docs/music.md: `{line}` does not parse: {e}");
+        }
+        checked += 1;
+    }
+    assert!(checked >= 10, "the examples were found: {checked}");
+}
+
+#[test]
+fn a_path_in_the_docs_is_one_argument_and_a_split_one_is_refused() {
+    assert!(Cli::try_parse_from(["sonostune", "library", "1", "Albums/3", "--add"]).is_ok());
+    assert!(Cli::try_parse_from(["sonostune", "library", "1", "Albums", "3", "--add"]).is_err());
+    assert_eq!(shell_words("library 1 Albums --search \"abbey road\"   # only"), ["library", "1", "Albums", "--search", "abbey road"]);
+}
+
+/// The words of a command line the way a shell reads it: single quotes keep everything (Mac, Linux), double quotes
+/// keep everything but `\"` and `\\` (Windows), a backslash outside quotes takes the next character as it is.
+fn shell_split(line: &str) -> Vec<String> {
+    let (mut words, mut word, mut any) = (Vec::new(), String::new(), false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '\'' => {
+                any = true;
+                for q in chars.by_ref() {
+                    if q == '\'' {
+                        break;
+                    }
+                    word.push(q);
+                }
+            }
+            '"' => {
+                any = true;
+                while let Some(q) = chars.next() {
+                    match q {
+                        '"' => break,
+                        '\\' if matches!(chars.peek(), Some('"' | '\\')) => word.push(chars.next().unwrap()),
+                        q => word.push(q),
+                    }
+                }
+            }
+            '\\' => {
+                any = true;
+                word.extend(chars.next());
+            }
+            c if c.is_whitespace() => {
+                if any {
+                    words.push(std::mem::take(&mut word));
+                    any = false;
+                }
+            }
+            c => {
+                any = true;
+                word.push(c);
+            }
+        }
+    }
+    if any {
+        words.push(word);
+    }
+    words
+}
+
+/// Every `sonostune ...` a text tells a person to type: from the program name up to the next gap of two spaces.
+fn commands_in(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    for line in text.lines() {
+        let mut rest = line;
+        while let Some(at) = rest.find("sonostune ") {
+            let cmd = &rest[at..];
+            let end = cmd.find("  ").unwrap_or(cmd.len());
+            out.push(cmd[..end].trim().to_string());
+            rest = &cmd[end..];
+        }
+    }
+    out
+}
+
+#[test]
+fn shell_split_reads_single_and_double_quotes_and_the_quote_trick() {
+    assert_eq!(shell_split("a 'b c' \"d e\" f"), ["a", "b c", "d e", "f"]);
+    assert_eq!(shell_split(r"'Dad'\''s NAS'"), ["Dad's NAS"]);
+    assert_eq!(shell_split(r#""say \"hi\" $x""#), [r#"say "hi" $x"#]);
+    assert_eq!(shell_split("'' x"), ["", "x"]);
+}
+
+#[test]
+fn a_library_hint_never_offers_to_play_what_the_speaker_refuses_as_too_much() {
+    use crate::domain::musicserver::{Folder, FolderKind};
+    let server = crate::domain::musicserver::Server { name: "Sonos library on Den".into(), address: "192.0.2.10:1400".into(), id: "sonos-library:RINCON_1".into(), control: "/MediaServer/ContentDirectory/Control".into(), service: "urn:schemas-upnp-org:service:ContentDirectory:1".into() };
+    let album = |id: &str, title: &str| Node::Folder(Folder { id: id.into(), title: title.into(), kind: FolderKind::Album, count: Some(4), art: None });
+    let list = |id: &str, title: &str| music::View::Folder { id: id.into(), title: title.into(), children: music::Children { nodes: vec![album("A:ALBUM/Blue", "Blue")], total: 1, ..Default::default() } };
+    for (id, path) in [("A:ALBUM", "Albums"), ("A:ARTIST", "Artists"), ("A:ALBUM", "Albums/")] {
+        let t = music_table(&server, path, &list(id, "Group"));
+        assert!(!t.contains("--play") && !t.contains("--add"), "a whole group is too much to play: {t}");
+        assert!(t.contains("Open one with"), "{t}");
+    }
+    let t = music_table(&server, "Albums/Blue", &list("A:ALBUM/Blue", "Blue"));
+    assert!(t.contains("Play all of this") && t.contains("--play"), "one album can be played: {t}");
+    // a server on the network has no such rule: its top folder is playable by its name
+    let nas = crate::app::fakes::FakeMediaServer::new("NAS").info();
+    assert!(music_table(&nas, "Albums", &list("A:ALBUM", "Albums")).contains("--play"));
+}
+
+#[test]
+fn every_command_the_library_listings_print_is_one_the_program_takes_and_does_not_refuse() {
+    use crate::app::fakes::{FakeMediaServer, FakeServers, FakeSpeaker};
+    use crate::app::ports::Speaker;
+    use crate::domain::musicserver::{Folder, FolderKind, Track};
+    let player = FakeSpeaker::new().player().clone();
+    // a name with every character a shell reads
+    let nas = std::sync::Arc::new(FakeMediaServer::new("Dad's NAS & \"music\" $HOME"));
+    nas.put("0", vec![Node::Folder(Folder { id: "a".into(), title: "It's \"Abbey\" Road".into(), kind: FolderKind::Album, count: Some(2), art: None }), Node::Track(Track { id: "t".into(), title: "Loose $one".into(), uri: "http://192.0.2.50:8200/1.mp3".into(), ..Default::default() })]);
+    nas.put("a", vec![Node::Track(Track { id: "t1".into(), title: "One".into(), uri: "http://192.0.2.50:8200/2.mp3".into(), ..Default::default() })]);
+    let net = FakeServers { list: vec![nas], fail: false };
+    let lib = player.clone();
+    let src = WithSpeaker::new(&net, Some(std::sync::Arc::new(move || crate::app::speakerlib::guarded(Box::new(crate::adapters::speakerlib::DemoLibrary::new(lib.clone()))))), "Den");
+    let list = library_servers(&src).unwrap();
+    let mut todo = commands_in(&servers_table(&list));
+    for group in ["Albums", "Artists", "Songs", "Genres", "Playlists"] {
+        todo.push(format!("sonostune library 1 {group}"));
+        todo.push(format!("sonostune library 1 {group} --search a"));
+    }
+    let (mut seen, mut ran) = (std::collections::HashSet::new(), 0);
+    while let Some(line) = todo.pop() {
+        if !seen.insert(line.clone()) {
+            continue;
+        }
+        let words = shell_split(&line);
+        let cli = Cli::try_parse_from(&words).unwrap_or_else(|e| panic!("`{line}` does not parse: {e}"));
+        let Some(Cmd::More(MoreCmd::Library { server: Some(query), path, id, search, play, add, .. })) = cli.command else { panic!("`{line}` is not a library command") };
+        let server = music::pick_server(&list, &query).unwrap_or_else(|e| panic!("`{line}`: {e}"));
+        let ms = src.open(server);
+        if play || add {
+            if let Err(e) = library_playable(&*ms, path.as_deref(), id.as_deref()) {
+                panic!("`{line}` is printed but refused: {e}");
+            }
+        } else {
+            let (text, _) = library_listing(server, &*ms, path.as_deref(), id.as_deref(), search.as_deref()).unwrap_or_else(|e| panic!("`{line}` is printed but fails: {e}"));
+            todo.extend(commands_in(&text));
+        }
+        ran += 1;
+    }
+    assert!(ran >= 30 && seen.iter().any(|l| l.contains("--play")), "the crawl went deep enough: {ran} {seen:?}");
+}
+
+#[test]
+fn a_word_in_a_printed_command_survives_a_shell_whatever_is_in_it() {
+    for name in ["Albums", "Albums/3", "S://nas/m/1.mp3", "A:ALBUM/Abbey%20Road"] {
+        assert_eq!(quoted(name), name, "a plain word stays plain");
+    }
+    for name in ["Living room", "Dad's NAS", "Say \"hi\"", "a&b", "$HOME", "x;y", "`id`", "", "a\\b"] {
+        assert_eq!(shell_split(&quoted(name)), [name], "{name:?} comes back as one word");
+    }
 }
 
 #[test]
