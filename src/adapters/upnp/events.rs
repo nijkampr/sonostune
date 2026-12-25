@@ -105,7 +105,7 @@ impl Events for UpnpEvents {
         let listener = Listener::start_with(ip, from, self.burst)?;
         let mut sub = UpnpSubscription {
             at: SocketAddr::new(from, port),
-            host: format!("{host}:{port}"),
+            host: super::http::host_port(host, port),
             route: self.route,
             listener,
             held: Vec::new(),
@@ -584,6 +584,8 @@ fn handle(mut sock: TcpStream, s: &Shared, sinks: &Sinks) {
     if path.split('?').next() != Some(s.path.as_str()) {
         return reply(sock, "404 Not Found");
     }
+    // chunked and no length: the body ends with its last chunk, so it is read to there and not answered before
+    let chunked = header(&head, "content-length").is_none() && header(&head, "transfer-encoding").is_some_and(|v| v.to_lowercase().contains("chunked"));
     let Ok(len) = header(&head, "content-length").map_or(Ok(0), |v| v.parse::<usize>()) else {
         return reply(sock, "400 Bad Request");
     };
@@ -595,16 +597,40 @@ fn handle(mut sock: TcpStream, s: &Shared, sinks: &Sinks) {
         return reply(sock, "413 Content Too Large");
     }
     // the body is taken before any answer, so the speaker doesn't see a reset
-    while buf.len() < end + 4 + len {
-        if read_more(&mut sock, &mut buf, until).is_none() {
-            return;
+    let body = if chunked {
+        // a little more than the cap is read, so a body just over it is told apart from one that is only framed
+        while !super::http::complete(&buf) {
+            if buf.len() > end + 4 + s.max_body + MAX_HEAD {
+                if s.knows(header(&head, "sid").as_deref(), until) {
+                    s.refuse(Refused::TooBig(buf.len() - end - 4));
+                }
+                return reply(sock, "413 Content Too Large");
+            }
+            if read_more(&mut sock, &mut buf, until).is_none() {
+                return;
+            }
         }
-    }
+        let body = super::http::body_bytes(&buf);
+        if body.len() > s.max_body {
+            if s.knows(header(&head, "sid").as_deref(), until) {
+                s.refuse(Refused::TooBig(body.len()));
+            }
+            return reply(sock, "413 Content Too Large");
+        }
+        body
+    } else {
+        while buf.len() < end + 4 + len {
+            if read_more(&mut sock, &mut buf, until).is_none() {
+                return;
+            }
+        }
+        buf[end + 4..end + 4 + len].to_vec()
+    };
     if !s.knows(header(&head, "sid").as_deref(), until) {
         return reply(sock, "412 Precondition Failed");
     }
     // the text goes first, so whoever wakes on the `()` can find it; as it came, or not at all
-    match String::from_utf8(buf[end + 4..end + 4 + len].to_vec()) {
+    match String::from_utf8(body) {
         Ok(text) => {
             sinks.body.put(text);
         }
@@ -656,6 +682,17 @@ mod tests {
         assert_eq!(send(at, &notify(&l, "uuid:one", "<e:propertyset/>")), "HTTP/1.1 200 OK");
         assert!(heard(&l));
         assert!(!heard(&l), "once");
+    }
+
+    #[test]
+    fn a_notice_sent_in_chunks_without_a_length_is_read_whole_before_the_answer() {
+        let (l, at) = up();
+        let body = "<e:propertyset>RoomCalibrationID</e:propertyset>";
+        let head = format!("NOTIFY {} HTTP/1.1\r\nHOST: x\r\nNT: upnp:event\r\nNTS: upnp:propchange\r\nSID: uuid:one\r\nSEQ: 0\r\nTransfer-Encoding: chunked\r\n\r\n", l.path);
+        let raw = format!("{head}{:x}\r\n{body}\r\n0\r\n\r\n", body.len());
+        assert_eq!(send(at, raw.as_bytes()), "HTTP/1.1 200 OK");
+        assert_eq!(l.bodies.try_recv().unwrap(), body);
+        assert!(heard(&l));
     }
 
     #[test]

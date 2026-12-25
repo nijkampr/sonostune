@@ -4,7 +4,7 @@
 //! included), so a server that never finishes can't hold us up.
 
 use std::io::{Read, Write};
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::TcpStream;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -221,7 +221,12 @@ fn icy_probe(link: &Link, end: Instant, allow_local: bool) -> R<Probe> {
     }
     let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(slow);
     let open = |e: std::io::Error| msg!("web-cant-open", host = link.host.as_str(), why = e.to_string());
-    let addrs: Vec<_> = (link.host.as_str(), link.port).to_socket_addrs().map_err(open)?.collect();
+    // the lookup gets what is left of the check's time, not as long as the system takes
+    let addrs = match crate::adapters::upnp::http::resolve_within(&link.host, link.port, left()?) {
+        Ok(found) => found,
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Err(slow().into()),
+        Err(e) => return Err(open(e).into()),
+    };
     // the same rule as for every other web check: a name on the internet may not lead to this network
     if !allow_local && addrs.iter().any(|a| local_ip(a.ip())) {
         return Err(msg!("web-private", host = link.host.as_str()).into());
