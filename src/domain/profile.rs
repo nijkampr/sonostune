@@ -36,12 +36,22 @@ pub fn about(name: &str) -> Option<String> {
     BUILT_IN.iter().find(|b| **b == name).map(|&key| msg!("profile-about", profile = key))
 }
 
+/// The names Windows keeps for devices (`nul`, `con`, `com1`, ...): a file with one of them as its name, with any ending,
+/// can't be made there.
+fn is_device_name(name: &str) -> bool {
+    let n = name.to_ascii_lowercase();
+    matches!(n.as_str(), "nul" | "con" | "aux" | "prn") || (n.len() == 4 && (n.starts_with("com") || n.starts_with("lpt")) && matches!(n.as_bytes()[3], b'1'..=b'9'))
+}
+
 /// A name that is safe as a file name on every system and can't be mistaken
 /// for a built-in.
 pub fn check_name(name: &str) -> Result<(), String> {
     let ok_chars = name.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | ' '));
     if name.trim().is_empty() || name.len() > 40 || !ok_chars || name.starts_with(' ') || name.ends_with(' ') {
         return Err(msg!("profile-name-bad", name = name));
+    }
+    if is_device_name(name) {
+        return Err(msg!("profile-name-device", name = name));
     }
     if BUILT_IN.contains(&name.to_lowercase().as_str()) {
         return Err(msg!("profile-name-built-in", name = name));
@@ -69,7 +79,11 @@ mod tests {
         for bad in ["../evil", "a/b", "a\\b", "", " ", ".hidden", "x".repeat(41).as_str(), "Film"] {
             assert!(check_name(bad).is_err(), "{bad:?} should be refused");
         }
-        for good in ["pre-trueplay", "Movie night", "late_2"] {
+        // Windows keeps these for devices, whatever follows the name
+        for device in ["nul", "NUL", "con", "Aux", "prn", "com1", "COM9", "lpt1", "lpt9"] {
+            assert!(check_name(device).is_err(), "{device:?} should be refused");
+        }
+        for good in ["com", "com10", "lpt0", "nulls", "console", "pre-trueplay", "Movie night", "late_2"] {
             assert!(check_name(good).is_ok(), "{good:?} should be fine");
         }
     }

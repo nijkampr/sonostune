@@ -937,6 +937,8 @@ profile-about = { $profile ->
 # { $name } is the name that was typed.
 profile-name-bad = '{ $name }' werkt niet als profielnaam: gebruik maximaal 40 tekens: de letters A tot Z (zonder accenten), cijfers, spaties, - of _. Kies een andere naam.
 profile-name-built-in = '{ $name }' is een ingebouwd profiel. Kies een andere naam.
+# { $name } is the name that was typed. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
+profile-name-device = '{ $name }' is een naam die Windows voor zichzelf houdt, dus een profiel kan zo niet heten. Kies een andere naam.
 # Sleep timer (src/domain/sleep.rs). 30m, 1h, 1h30m, 90 and off are what to type: keep them.
 # { $text } is what was typed.
 sleep-unreadable = Kon "{ $text }" niet lezen als slaaptijd. Gebruik iets als 30m, 1h, 1h30m of 90 (minuten), of typ het woord off om hem te annuleren.

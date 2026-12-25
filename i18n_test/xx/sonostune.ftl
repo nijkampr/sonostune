@@ -936,6 +936,8 @@ profile-about = { $profile ->
 # { $name } is the name that was typed.
 profile-name-bad = xx: '{ $name }' won't work as a profile name: use up to 40 characters, which can be the letters A to Z (no accents), digits, spaces, - or _. Pick another name.
 profile-name-built-in = xx: '{ $name }' is a built-in profile. Pick another name.
+# { $name } is the name that was typed. Windows keeps names like nul, con, aux, prn, com1 and lpt1 for its own use.
+profile-name-device = xx: '{ $name }' is a name Windows keeps for itself, so a profile can't have it. Pick another name.
 # Sleep timer (src/domain/sleep.rs). 30m, 1h, 1h30m, 90 and off are what to type: keep them.
 # { $text } is what was typed.
 sleep-unreadable = xx: Couldn't read "{ $text }" as a sleep time. Use something like 30m, 1h, 1h30m or 90 (minutes), or off to cancel it.
