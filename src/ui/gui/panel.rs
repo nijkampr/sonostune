@@ -6737,6 +6737,40 @@ mod tests {
         assert!(session.muted_now(), "the speaker said muted and nothing changed it");
     }
 
+    /// A read as the reader thread hands it over: what the speaker said, which may have been asked before the tap.
+    fn read_arrives(session: &mut Session, muted: bool) {
+        session.read_mute = muted;
+        session.state = Some(State { mute: muted, ..State::default() });
+        session.mute_read();
+    }
+
+    #[test]
+    fn a_read_that_began_before_the_answer_does_not_flip_the_mute_button_back() {
+        let mut session = muted_by_a_tap();
+        session.mute_answered(true);
+        // two reads that began before the answer say "not muted", the old state
+        read_arrives(&mut session, false);
+        assert!(session.muted_now(), "the first stale read must not flip the button back");
+        read_arrives(&mut session, false);
+        assert!(session.muted_now(), "nor the second");
+        // a read that began after the answer says the same as the tap, and the hold ends
+        read_arrives(&mut session, true);
+        assert!(session.mute_hold.is_none() && session.muted_now());
+    }
+
+    #[test]
+    fn one_tap_on_mute_that_fails_shows_not_muted_at_once() {
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        session.state = Some(State::default());
+        session.read_mute = false;
+        session.mark_muted();
+        session.hold_mute(true);
+        session.mute_answered(false);
+        assert!(session.mute_hold.is_none());
+        assert!(!session.state.as_ref().unwrap().mute, "the window says unmuted without waiting for a read");
+        assert!(!session.muted_now());
+    }
+
     /// A second question does not replace the first one without a word.
     #[test]
     fn a_second_question_leaves_the_first_open_and_says_so() {

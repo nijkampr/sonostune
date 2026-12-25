@@ -33,6 +33,8 @@ pub struct FakeModes {
     pub delay: Duration,
     /// A new source (`set_media`) leaves shuffle, repeat and crossfade off, as a speaker that drops them with the queue does.
     pub reset_by_media: bool,
+    /// Handing the lead over leaves shuffle, repeat and crossfade off, as a speaker that drops them with the lead does.
+    pub reset_by_hand_over: bool,
 }
 
 impl Default for FakeModes {
@@ -45,6 +47,7 @@ impl Default for FakeModes {
             fail_writes: 0,
             delay: Duration::ZERO,
             reset_by_media: false,
+            reset_by_hand_over: false,
         }
     }
 }
@@ -84,6 +87,8 @@ pub struct FakeSpeaker {
     fail_hand_over: AtomicBool,
     /// Handing the lead over answers yes and changes nothing.
     ignore_hand_over: AtomicBool,
+    /// The next hand-over works and then answers with an error.
+    error_after_hand_over: AtomicBool,
     /// Handing the lead over panics (a bug somewhere in the middle of a move).
     panic_hand_over: AtomicBool,
     /// After a hand-over the layout shows the old groups for this many reads.
@@ -352,6 +357,7 @@ impl FakeSpeaker {
             fail_leave_room: AtomicBool::new(false),
             fail_hand_over: AtomicBool::new(false),
             ignore_hand_over: AtomicBool::new(false),
+            error_after_hand_over: AtomicBool::new(false),
             panic_hand_over: AtomicBool::new(false),
             layout_lag: AtomicUsize::new(0),
             stale: Mutex::new(None),
@@ -743,6 +749,14 @@ impl FakeSpeaker {
     /// Handing the lead over says yes and does nothing.
     pub fn ignore_hand_over(&self, on: bool) {
         self.ignore_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// The next hand-over works, and the answer is an error anyway.
+    pub fn error_after_hand_over(&self, on: bool) {
+        self.error_after_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// Every hand-over from now on leaves shuffle, repeat and crossfade off.
+    pub fn modes_reset_by_hand_over(&self, on: bool) {
+        self.modes.lock().unwrap().reset_by_hand_over = on;
     }
     /// After a hand-over the layout shows the old groups for this many reads.
     pub fn lag_layout(&self, reads: usize) {
@@ -1476,6 +1490,15 @@ impl Speaker for FakeSpeaker {
             let mates = self.members_of(new_lead_uuid);
             let names: Vec<String> = layout.iter().filter(|p| p.uuid != self.player.uuid && mates.contains(&p.uuid)).map(|p| p.room.clone()).collect();
             self.edit(|s| s.grouped_with = names);
+        }
+        {
+            let mut m = self.modes.lock().unwrap();
+            if m.reset_by_hand_over {
+                m.now = FakeModes::default().now;
+            }
+        }
+        if self.error_after_hand_over.swap(false, Ordering::SeqCst) {
+            return Err("DelegateGroupCoordinationTo failed (HTTP 500)".into());
         }
         Ok(())
     }
