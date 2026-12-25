@@ -1944,10 +1944,15 @@ mod tests {
                 std::thread::spawn(move || {
                     let store = FileStore::at(dir);
                     for i in 0..4 {
-                        store.add_left(&entry(t, i)).unwrap();
+                        // a slow computer can hold the lock past the 3 seconds one try waits: "busy" is an answer, so ask again
+                        let tries = (0..20).find_map(|_| match store.add_left(&entry(t, i)) {
+                            Err(crate::app::ports::NotKept::Busy) => None,
+                            other => Some(other),
+                        });
+                        tries.expect("still busy after 20 tries").unwrap();
                         if i == 1 {
                             // "Got it" for the first one, while the others add theirs
-                            store.clear_left(&[entry(t, 0)]);
+                            assert!((0..20).any(|_| store.clear_left(&[entry(t, 0)])), "not cleared after 20 tries");
                         }
                     }
                 })
