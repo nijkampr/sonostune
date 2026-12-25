@@ -1648,6 +1648,11 @@ favourite-wont-start = "{ $title }" staat in de wachtrij in { $room }, maar wild
 favourite-cant-queue = "{ $title }" is één stream (een radiozender, een line-in of de tv, bijvoorbeeld) en een stream kan niet in de wachtrij wachten. Er is niets veranderd. Speel hem nu af: laat { $flag } weg.
 # { $room } is a room name. { $why } is the reason from the computer.
 favourite-cant-see-playing = Kon niet zien wat er in { $room } speelt: { $why }. Er is niets toegevoegd. Controleer of de speaker aanstaat en op hetzelfde netwerk zit en probeer het opnieuw.
+# { $room } is a room name. { $title } is the name of the favourite. { $how } is the fixed key command or window. { $flag } is a command flag, only used with command: keep it exactly as it is.
+favourite-next-unreadable = Kon niet zien welk nummer in { $room } speelt, dus "{ $title }" is niet direct daarna gezet. Er is niets toegevoegd. { $how ->
+    [command] Gebruik { $flag } om het achteraan de wachtrij te zetten.
+   *[window] Kies "aan de wachtrij toevoegen" om het achteraan te zetten.
+  }
 # { $place } is the fixed key next (right after the track that plays now) or end. { $count } is a whole number of tracks. { $first } and { $last } are track numbers in the queue.
 favourite-added = "{ $title }" is { $place ->
     [next] in de wachtrij in { $room } gezet, direct na het nummer dat nu speelt
@@ -1667,11 +1672,11 @@ favourite-added-not-playing = { $room } speelt niet vanuit de wachtrij (radio of
 favourite-added-shuffled = Shuffle staat aan, dus de wachtrij wordt niet op volgorde gespeeld en deze nummers komen misschien niet direct na dit nummer.
 # { $why } is a whole sentence about what went wrong.
 favourite-add-nothing = "{ $title }" kwam niet in de wachtrij in { $room }: { $why } De wachtrij is zoals hij was, dus je kunt het opnieuw proberen.
-# { $count } is a whole number of tracks that did come in.
-favourite-add-some = "{ $title }" kwam misschien maar voor een deel in de wachtrij in { $room } ({ $count ->
-    [one] { $count } nummer is erin gekomen
-   *[other] { $count } nummers zijn erin gekomen
-  }): { $why } Bekijk de wachtrij voordat je het opnieuw probeert, zodat het niet twee keer wordt toegevoegd.
+# { $count } is a whole number of tracks the queue holds more than before.
+favourite-add-some = De speaker gaf een foutmelding terwijl "{ $title }" in de wachtrij in { $room } kwam: { $why } De wachtrij bevat nu { $count ->
+    [one] één nummer
+   *[other] { $count } nummers
+  } meer dan eerst. Dat kan alles van "{ $title }" zijn of maar een deel. Bekijk de wachtrij voordat je het opnieuw probeert, zodat het niet twee keer wordt toegevoegd.
 favourite-add-unsure = Kan niet zien of "{ $title }" in de wachtrij in { $room } is gekomen: { $why } Bekijk de wachtrij voordat je het opnieuw probeert, zodat het niet twee keer wordt toegevoegd.
 # { $count } is the whole number of tracks the queue holds now.
 favourite-add-unseen = De speaker zei ja, maar de wachtrij in { $room } bevat nog steeds { $count ->
@@ -6010,6 +6015,10 @@ check-hint-address-phone = { "  * " }Of geef het adres van de speaker, bijvoorbe
 
 # The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
 window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }. Een afspeellijst of een album vervangt de wachtrij, en vraagt eerst als er nummers in de wachtrij staan. Wachtrij opent hierna afspelen en aan de wachtrij toevoegen, die laten wat er speelt met rust.
+# The heading over the Sonos playlists on the favourites page. Sonos is a name: keep it.
+window-section-playlists = Sonos-afspeellijsten
+# Shown when the Sonos playlists can't be read but the favourites can.
+window-playlists-cant-read = kan de Sonos-afspeellijsten nu niet lezen.
 
 # The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
 window-phone-more-lost = De grijze onderdelen werken weer zodra de speaker terug is.

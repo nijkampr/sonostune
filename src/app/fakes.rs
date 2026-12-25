@@ -204,6 +204,7 @@ pub struct FakeSpeaker {
     /// How many Browse calls were made, as (id, start, count).
     browses: Mutex<Vec<(String, usize, usize)>>,
     refuse_library: AtomicBool,
+    refuse_lists: Mutex<Vec<String>>,
     refuse_queue: AtomicBool,
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
@@ -446,6 +447,7 @@ impl FakeSpeaker {
             page_limit: Mutex::new(usize::MAX),
             browses: Mutex::new(Vec::new()),
             refuse_library: AtomicBool::new(false),
+            refuse_lists: Mutex::new(Vec::new()),
             refuse_queue: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
             silent: AtomicBool::new(false),
@@ -1017,6 +1019,10 @@ impl FakeSpeaker {
     pub fn refuse_library(&self, on: bool) {
         self.refuse_library.store(on, Ordering::SeqCst)
     }
+    /// The speaker answers no to listing this one list (a browse id such as `FV:2`) and lists the others.
+    pub fn refuse_list(&self, id: &str) {
+        self.refuse_lists.lock().unwrap().push(id.into());
+    }
     /// The speaker answers no to queue changes and to starting what it listed.
     pub fn refuse_queue(&self, on: bool) {
         self.refuse_queue.store(on, Ordering::SeqCst)
@@ -1190,7 +1196,7 @@ impl Speaker for FakeSpeaker {
     }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> {
         self.browses.lock().unwrap().push((id.into(), start, count));
-        if self.refuse_library.load(Ordering::SeqCst) {
+        if self.refuse_library.load(Ordering::SeqCst) || self.refuse_lists.lock().unwrap().iter().any(|l| l == id) {
             return Err(Box::new(super::ports::SaidNo("no".into())));
         }
         let all: Vec<crate::domain::library::Entry> = self.library.lock().unwrap().get(id).cloned().unwrap_or_default();

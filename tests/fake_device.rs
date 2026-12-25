@@ -3576,14 +3576,18 @@ mod group_leader {
         let (member, kitchen, rooms) = grouped(stocked());
         kitchen.set("QueueSize", "4");
         member.set("QueueSize", "7");
-        let said = sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "2", Place::End).unwrap();
-        assert!(said.starts_with("Using Kitchen's queue, because Fake Room plays together with Kitchen.\n"), "{said}");
+        let mut told = Vec::new();
+        let said = sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "2", Place::End, &mut |l| told.push(l.to_string())).unwrap();
+        assert_eq!(told, ["Using Kitchen's queue, because Fake Room plays together with Kitchen."], "said before the result, not inside it");
+        assert!(said.starts_with("Added "), "{said}");
         let sent = kitchen.get("last:AddURIToQueue");
         assert_eq!(inner(&sent, "EnqueuedURI").map(|u| unescape(&u)).as_deref(), Some(SPOTIFY), "{sent}");
         assert_eq!(member.get("last:AddURIToQueue"), "", "nothing was added to the member's own queue");
         only_asked(&member);
-        // a favourite that is not there is refused before anything is added
-        assert!(sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "nothing like it", Place::End).is_err());
+        // a favourite that is not there is refused before anything is added, and the person was still told whose queue it is
+        let mut told = Vec::new();
+        assert!(sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "nothing like it", Place::End, &mut |l| told.push(l.to_string())).is_err());
+        assert_eq!(told, ["Using Kitchen's queue, because Fake Room plays together with Kitchen."], "an error names the leader's room, so the note comes first");
     }
 
     #[test]

@@ -143,6 +143,33 @@ impl Place {
     }
 }
 
+/// The speaker plays from its queue, but the number of the track can't be read, so "right after it" can't be told. Nothing was added.
+/// A typed error, so the command line can name its own flag (`for_command`) and the window names none (`Display`).
+#[derive(Debug)]
+pub struct NoTrackNumber {
+    room: String,
+    title: String,
+}
+
+impl NoTrackNumber {
+    fn said(&self, how: &str, flag: &str) -> String {
+        msg!("favourite-next-unreadable", room = self.room.as_str(), title = self.title.as_str(), how = how, flag = flag)
+    }
+
+    /// The same for the command line, which says which flag puts it at the end.
+    pub fn for_command(&self, flag: &str) -> String {
+        self.said("command", flag)
+    }
+}
+
+impl std::fmt::Display for NoTrackNumber {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.said("window", ""))
+    }
+}
+
+impl std::error::Error for NoTrackNumber {}
+
 /// What `add` did.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Added {
@@ -207,7 +234,15 @@ pub fn add(sp: &dyn QueueSpeaker, entry: &Entry, place: Place) -> R<Added> {
             // the last track has nothing after it: that is the end
             Some(n) if n >= before => (0, Placed::AfterCurrent),
             Some(n) => (n + 1, Placed::AfterCurrent),
-            None => (0, Placed::EndNotPlaying),
+            None => {
+                // no number: either the speaker plays something else (radio, TV), or it plays from its queue and the number can't be read.
+                // The first goes to the end; the second stops here, because the end is not what was asked for
+                let on_queue = sp.media().map_err(|e| msg!("favourite-cant-see-playing", room = room.as_str(), why = e.to_string()))?.uri == sp.player().queue_uri();
+                if on_queue {
+                    return Err(NoTrackNumber { room, title }.into());
+                }
+                (0, Placed::EndNotPlaying)
+            }
         },
     };
     // shuffle only matters for "next"; a speaker that can't say is taken as not shuffling
@@ -514,6 +549,37 @@ mod tests {
     }
 
     #[test]
+    fn next_stops_before_anything_is_sent_when_what_plays_cannot_be_seen() {
+        let sp = playing_queue(3, 1, 2);
+        sp.fail_media(true);
+        let log_before = sp.actions();
+        let e = add(&sp, &playlist(), Place::Next).unwrap_err().to_string();
+        assert!(e.contains("Couldn't see what plays in Fake Room") && e.contains("Nothing was added"), "{e}");
+        sp.fail_media(false);
+        assert_eq!(sp.queue().len(), 3);
+        assert!(!sp.queue_log().iter().any(|l| l.starts_with("insert")), "{:?}", sp.queue_log());
+        assert_eq!(sp.actions(), log_before);
+    }
+
+    #[test]
+    fn next_stops_before_anything_is_added_when_the_queue_plays_but_the_track_number_cannot_be_read() {
+        let sp = playing_queue(5, 2, 3);
+        sp.playing_track(0);
+        let log_before = sp.actions();
+        let e = add(&sp, &playlist(), Place::Next).unwrap_err();
+        let said = e.to_string();
+        assert!(said.contains("Couldn't tell which track plays in Fake Room") && said.contains("Nothing was added") && said.contains("add to the queue"), "{said}");
+        assert!(!said.contains("--add") && !said.contains("isn't playing from its queue"), "{said}");
+        let t = e.downcast_ref::<NoTrackNumber>().expect("a typed error, so the command line can name its own flag");
+        assert!(t.for_command("--add").contains("Use --add to put it at the end") && !t.for_command("--add").contains("add to the queue"), "{}", t.for_command("--add"));
+        assert_eq!(sp.queue().len(), 5);
+        assert!(!sp.queue_log().iter().any(|l| l.starts_with("insert")));
+        assert_eq!(sp.actions(), log_before);
+        // the end needs no track number: it still works
+        assert_eq!(add(&sp, &playlist(), Place::End).unwrap().placed, Placed::End);
+    }
+
+    #[test]
     fn with_shuffle_on_next_goes_after_the_track_in_queue_order_and_says_it_may_not_come_next() {
         use crate::domain::playmode::{Mode, Repeat};
         let sp = playing_queue(5, 2, 2);
@@ -564,7 +630,7 @@ mod tests {
         let sp = playing_queue(3, 1, 4);
         sp.lose_answer(true);
         let e = add(&sp, &playlist(), Place::End).unwrap_err().to_string();
-        assert!(e.contains("may have gone into the queue") && e.contains("4 tracks came in") && e.contains("so it isn't added twice"), "{e}");
+        assert!(e.contains("4 more tracks") && e.contains("all of \"Focus\" or only part") && e.contains("so it isn't added twice") && !e.contains("only in part"), "{e}");
         assert_eq!(sp.queue().len(), 7, "added once");
     }
 
