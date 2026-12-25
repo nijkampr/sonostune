@@ -252,6 +252,41 @@ fn alarms_say_what_they_did_in_the_language() {
 }
 
 #[test]
+fn changing_and_snoozing_alarms_speak_the_language() {
+    use crate::app::alarms::*;
+    use crate::domain::alarm::{Alarm, Recurrence, TimeOfDay};
+    in_language("xx", || {
+        let sp = FakeSpeaker::new();
+        let store = MemStore::default();
+        let me = sp.player();
+        let at = TimeOfDay { hour: 7, minute: 30 };
+        sp.put_alarm(Alarm { id: "5".into(), ..Alarm::new(at, &Recurrence::Weekdays, &me.uuid, 20) });
+        let time = Change { time: Some(TimeOfDay { hour: 8, minute: 0 }), ..Default::default() };
+        let said = edit_under(&sp, &store, me, "5", None, &time, crate::app::soft::Where::Command).unwrap();
+        assert!(marked(&said), "{said}");
+        for e in [
+            edit_under(&sp, &store, me, "5", None, &Change::default(), crate::app::soft::Where::Command),
+            edit_under(&sp, &store, me, "5", None, &time, crate::app::soft::Where::Command),
+            edit_under(&sp, &store, me, "9", None, &time, crate::app::soft::Where::Command),
+            edit_under(&sp, &store, me, "9", Some(&Alarm::new(at, &Recurrence::Daily, &me.uuid, 20)), &time, crate::app::soft::Where::Window),
+            edit_under(&sp, &store, me, "5", Some(&Alarm::new(at, &Recurrence::Daily, &me.uuid, 20)), &time, crate::app::soft::Where::Window),
+        ] {
+            let text = match e {
+                Ok(t) => t,
+                Err(e) => e.to_string(),
+            };
+            assert!(marked(&text), "{text}");
+        }
+        assert!(marked(&snooze(&sp, &store, me, 10).unwrap()), "nothing rings");
+        sp.set_ringing(Some("5"));
+        assert!(marked(&snooze(&sp, &store, me, 10).unwrap()));
+        sp.refuse_snooze(true);
+        assert!(marked(&snooze(&sp, &store, me, 10).unwrap_err().to_string()));
+        assert!(marked(&crate::domain::alarm::parse_length("soon").unwrap_err()) && marked(&crate::domain::alarm::parse_snooze("0").unwrap_err()));
+    });
+}
+
+#[test]
 fn automatic_profiles_say_their_rules_in_the_language() {
     use crate::app::auto::*;
     in_language("xx", || {

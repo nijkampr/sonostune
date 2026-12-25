@@ -2,7 +2,7 @@
 //! the house keeps the same list, so the one we talk to answers for all.
 
 use super::discovery::rooms;
-use super::http::{soap, SoapError, ALARM};
+use super::http::{soap, SoapError, ALARM, AVT};
 use super::speaker::UpnpSpeaker;
 use super::xml::{attr, escape, tag};
 use crate::app::alarms::{cant_change, cant_list};
@@ -123,6 +123,17 @@ fn parse_time_now(reply: &str) -> Option<crate::domain::alarm::SpeakerTime> {
     crate::domain::alarm::SpeakerTime::parse(&tag(reply, "CurrentLocalTime")?)
 }
 
+/// The alarm that rings, from the answer to GetRunningAlarmProperties (AVTransport answers AlarmID, GroupID and
+/// LoggedStartTime). None when there is no number in it, or it is 0.
+fn parse_running(reply: &str) -> Option<String> {
+    tag(reply, "AlarmID").map(|i| i.trim().to_string()).filter(|i| !i.is_empty() && i != "0")
+}
+
+/// The arguments of SnoozeAlarm: this long, as HH:MM:SS.
+fn snooze_args(minutes: u16) -> String {
+    format!("<InstanceID>0</InstanceID><Duration>{:02}:{:02}:00</Duration>", minutes / 60, minutes % 60)
+}
+
 impl AlarmClock for UpnpSpeaker {
     fn alarms(&self) -> R<AlarmList> {
         let reply = soap(&self.player().address, ALARM, "ListAlarms", "").map_err(|e| said_no(e, &cant_list()))?;
@@ -145,6 +156,22 @@ impl AlarmClock for UpnpSpeaker {
     fn time_now(&self) -> R<Option<crate::domain::alarm::SpeakerTime>> {
         let reply = soap(&self.player().address, ALARM, "GetTimeNow", "")?;
         Ok(parse_time_now(&reply))
+    }
+
+    /// Not tried on a real speaker yet. A speaker with no alarm ringing is expected to answer with a UPnP error, which
+    /// reads as "none"; any other failure (no answer, UPnP switched off) stays an error.
+    fn running_alarm(&self) -> R<Option<String>> {
+        match soap(&self.player().address, AVT, "GetRunningAlarmProperties", "<InstanceID>0</InstanceID>") {
+            Ok(reply) => Ok(parse_running(&reply)),
+            Err(e) => match e.downcast_ref::<SoapError>() {
+                Some(refused) if refused.upnp.is_some() => Ok(None),
+                _ => Err(e),
+            },
+        }
+    }
+
+    fn snooze(&self, minutes: u16) -> R<()> {
+        soap(&self.player().address, AVT, "SnoozeAlarm", &snooze_args(minutes)).map(|_| ()).map_err(|e| said_no(e, &msg!("alarm-snooze-cant")))
     }
 
     fn destroy(&self, id: &str) -> R<()> {
@@ -186,6 +213,34 @@ mod tests {
         assert_eq!(parse_time_now("<CurrentUTCTime>2026-12-08 06:01:12</CurrentUTCTime>"), None);
         assert_eq!(parse_time_now("<CurrentLocalTime>soon</CurrentLocalTime>"), None);
         assert_eq!(parse_time_now(""), None);
+    }
+
+    #[test]
+    fn the_running_alarm_is_read_from_its_number_and_zero_or_nothing_is_none() {
+        assert_eq!(parse_running("<AlarmID>14</AlarmID><GroupID>RINCON_A:5</GroupID><LoggedStartTime>20261224T070000</LoggedStartTime>"), Some("14".into()));
+        assert_eq!(parse_running("<AlarmID> 14 </AlarmID>"), Some("14".into()));
+        for none in ["<AlarmID>0</AlarmID>", "<AlarmID></AlarmID>", "<GroupID>x</GroupID>", ""] {
+            assert_eq!(parse_running(none), None, "{none:?}");
+        }
+    }
+
+    #[test]
+    fn a_snooze_is_sent_as_hours_minutes_and_seconds() {
+        assert_eq!(snooze_args(10), "<InstanceID>0</InstanceID><Duration>00:10:00</Duration>");
+        assert_eq!(snooze_args(90), "<InstanceID>0</InstanceID><Duration>01:30:00</Duration>");
+    }
+
+    #[test]
+    fn a_change_of_time_sends_every_other_field_as_the_speaker_gave_it() {
+        use crate::domain::alarm::TimeOfDay;
+        // an alarm from the Sonos app: a service's playlist, a shuffle mode, a length and days we do not name, and an & in the title
+        let list = parse_list(&reply(&format!("<Alarms>{}</Alarms>", playlist().replace("ON_12345", "ON_1235").replace("NORMAL", "SHUFFLE_REPEAT").replace("00:30:00", "00:45:00")))).unwrap();
+        let old = &list.alarms[0];
+        let new = old.with_time(TimeOfDay { hour: 7, minute: 15 });
+        let (before, after) = (args(old), args(&new));
+        assert_eq!(after, before.replace("<StartLocalTime>06:45:00</StartLocalTime>", "<StartLocalTime>07:15:00</StartLocalTime>"), "only the time differs, byte for byte");
+        assert_eq!(tag(&after, "ProgramMetaData").unwrap(), old.program_meta);
+        assert!(after.contains("<Enabled>0</Enabled>") && after.contains("<PlayMode>SHUFFLE_REPEAT</PlayMode>") && after.contains("<Recurrence>ON_1235</Recurrence>"));
     }
 
     #[test]
