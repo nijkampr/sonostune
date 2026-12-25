@@ -47,7 +47,7 @@ The item is its own and sits next to the service's one without touching it. Turn
 | Linux | an autostart entry of the desktop | `~/.config/autostart/sonostune-tray.desktop` (or under `$XDG_CONFIG_HOME`) |
 | Windows | a task that runs when you sign in | the Task Scheduler, named `sonostune-tray` |
 
-It runs `sonostune tray --at-sign-in`. That flag is hidden and is only for the item. It differs from a start by hand in four ways:
+It runs `sonostune tray --at-sign-in`. That flag is hidden and is only for the item. It differs from a start by hand in these ways:
 
 - **It does not come back after a crash.** The item has no restart rule on any system, so a bug can't make a loop. Closing the icon from its menu keeps it closed until the next sign-in.
 - **On Linux it is the desktop's own autostart entry,** not a systemd service (the background service is one). The desktop starts it with the session, in the session's own environment, so **Open the window** finds the screen. A systemd unit would start before the desktop has set that up, would start for a sign-in with no desktop (SSH), and would end every program the icon started, a window included, when the icon ends. Your desktop's list of startup programs shows the entry, and switching it off there is seen as "switched off" by `sonostune tray login` and the window, as is `Hidden=true` or `X-GNOME-Autostart-enabled=false` in the file. No tool runs for it: the file is written or deleted.
