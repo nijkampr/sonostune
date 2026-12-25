@@ -157,7 +157,7 @@ impl MediaServer for DemoLibrary {
         if let Some(Node::Track(t)) = found.map(|n| self.song_node(n - 1, &SONGS[n - 1], id.to_string())) {
             return Ok(Some(t));
         }
-        Err(Box::new(SaidNo(msg!("speakerlib-not-a-song", server = self.server.name.as_str(), command = format!("sonostune library \"{}\"", self.server.name)))))
+        Err(Box::new(SaidNo(msg!("speakerlib-not-a-song", server = self.server.name.as_str(), command = format!("sonostune library {}", crate::app::regroup::shell_word(&self.server.name))))))
     }
 
     fn is_speakers_library(&self) -> bool {

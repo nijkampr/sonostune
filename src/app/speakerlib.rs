@@ -5,6 +5,7 @@
 //! work the same. What differs is told by the library itself (see `MediaServer::whole`, `share` and `search_id`):
 //! it queues an album or an artist as one thing, it can be searched, and it can be still reading or not set up.
 
+use super::regroup::shell_word;
 use super::ports::{MediaServer, SaidNo, Servers};
 use crate::domain::musicserver::{Server, Share};
 use crate::domain::now::clean_text;
@@ -101,7 +102,7 @@ impl OnlyLibrary {
             return Ok(());
         }
         let name = clean_text(&self.0.server().name);
-        let command = format!("sonostune library {}", if name.contains(' ') { format!("\"{name}\"") } else { name.clone() });
+        let command = format!("sonostune library {}", shell_word(&name));
         Err(Box::new(SaidNo(msg!("speakerlib-not-library", server = name.as_str(), command = command))))
     }
 }
@@ -143,11 +144,17 @@ pub fn is_too_much(id: &str) -> bool {
     id == "0" || Category::of(id).is_some() || is_search(id)
 }
 
+/// Whether playing folder `id` of `server` is refused as too much: only the speaker's own library has that rule. Every
+/// place that offers to play a folder asks this, so none promises what the library then refuses.
+pub fn refuses_whole(server: &Server, id: &str) -> bool {
+    crate::domain::speakerlib::is_speakers(&server.id) && is_too_much(id)
+}
+
 /// The answer to playing something that `is_too_much`: what it is and what to do instead. It names the group or the
 /// search words, never the id.
 pub fn too_much(server: &Server, id: &str) -> Box<dyn std::error::Error + Send + Sync> {
     let name = clean_text(&server.name);
-    let command = format!("sonostune library {}", if name.contains(' ') { format!("\"{name}\"") } else { name.clone() });
+    let command = format!("sonostune library {}", shell_word(&name));
     match (Category::of(id), search_words(id)) {
         (Some(c), _) => msg!("speakerlib-too-much", title = c.shown(), command = command),
         (None, Some(words)) => msg!("speakerlib-too-much-search", folder = name_of_id(id), words = clean_text(&words), command = command),
@@ -300,7 +307,7 @@ mod tests {
             for e in [lib.browse(id, 0, 10).unwrap_err(), lib.whole(id).unwrap_err()] {
                 assert!(e.downcast_ref::<SaidNo>().is_some(), "{id:?}");
                 let text = e.to_string();
-                assert!(text.contains("music library of Sonos library on Kitchen") && text.contains("sonostune library \"Sonos library on Kitchen\""), "{text}");
+                assert!(text.contains("music library of Sonos library on Kitchen") && text.contains(&format!("sonostune library {}", shell_word("Sonos library on Kitchen"))), "{text}");
                 assert!(id.is_empty() || !text.contains(id), "the id is not shown: {text}");
             }
         }
@@ -347,6 +354,15 @@ mod tests {
         assert!(lib.whole("A:ALBUM/Vol.%201: Intro").is_ok());
         assert_eq!(asked.load(Ordering::SeqCst), 1);
         assert!(is_too_much("A:ALBUM:abbey") && is_too_much("A:ALBUM") && is_too_much("0"));
+    }
+
+    #[test]
+    fn only_the_speakers_own_library_refuses_a_group_as_too_much() {
+        let speaker = Server { name: "Den".into(), address: "192.0.2.10:1400".into(), id: "sonos-library:RINCON_1".into(), control: String::new(), service: String::new() };
+        let nas = Server { id: "uuid:nas".into(), ..speaker.clone() };
+        assert!(refuses_whole(&speaker, "A:ALBUM") && refuses_whole(&speaker, "A:ALBUM:abbey") && refuses_whole(&speaker, "0"));
+        assert!(!refuses_whole(&speaker, "A:ALBUM/Abbey%20Road"), "one album is fine");
+        assert!(!refuses_whole(&nas, "A:ALBUM") && !refuses_whole(&nas, "0"), "a NAS has no such rule");
     }
 
     #[test]

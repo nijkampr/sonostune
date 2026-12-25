@@ -383,11 +383,14 @@ impl Music {
                             go_in = Some((f.id.clone(), clean_text(&f.title)));
                         }
                     }
-                    if toggle(ui, &msg!("window-play"), false).on_hover_text(msg!("window-play-tip", title = clean_text(n.title()))).clicked() {
-                        play = Some((n.clone(), Mode::Replace));
-                    }
-                    if toggle(ui, &msg!("window-add"), false).on_hover_text(msg!("window-music-add-tip")).clicked() {
-                        play = Some((n.clone(), Mode::Add));
+                    // a whole group of the speaker's own library is far too much to play: no button that would be refused
+                    if !crate::app::speakerlib::refuses_whole(&server, n.id()) {
+                        if toggle(ui, &msg!("window-play"), false).on_hover_text(msg!("window-play-tip", title = clean_text(n.title()))).clicked() {
+                            play = Some((n.clone(), Mode::Replace));
+                        }
+                        if toggle(ui, &msg!("window-add"), false).on_hover_text(msg!("window-music-add-tip")).clicked() {
+                            play = Some((n.clone(), Mode::Add));
+                        }
                     }
                     ui.add(egui::Label::new(mono(clean_text(n.title())).color(PAPER)).truncate());
                     let extra = match n {

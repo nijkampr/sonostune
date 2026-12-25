@@ -1,10 +1,12 @@
 //! Music servers, the library and favourites on the command line.
 
 use super::*;
+use crate::app::ports::MediaServer;
 
-/// A word for a command line: in quotes when it has a space in it.
+/// A word for a command line a person pastes: as it is when a shell reads it as one plain word, else quoted the way
+/// `shell_word` does for this system (names and ids can hold quotes, `$`, `&` and spaces).
 pub(super) fn quoted(s: &str) -> String {
-    if s.contains(' ') { format!("\"{s}\"") } else { s.to_string() }
+    if !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || "-_./:%+=@,".contains(c)) { s.to_string() } else { crate::app::regroup::shell_word(s) }
 }
 
 /// The servers, numbered, with how to look inside one.
@@ -75,7 +77,9 @@ pub(super) fn music_table(server: &Server, path: &str, view: &music::View) -> St
         } else {
             let at = |n: usize| if path.is_empty() { n.to_string() } else { format!("{}/{n}", path.trim_matches('/')) };
             out += &format!("\n  {}\n", msg!("cli-music-open", command = format!("sonostune library {name} {}", quoted(&at(1)))));
-            if !path.trim_matches('/').is_empty() {
+            // a whole group of the speaker's own library is far too much to play: no hint that would be refused
+            let refused = matches!(view, music::View::Folder { id, .. } if crate::app::speakerlib::refuses_whole(server, id));
+            if !path.trim_matches('/').is_empty() && !refused {
                 out += &format!("  {}\n", msg!("cli-music-play-all", command = format!("sonostune library {name} {} --play", quoted(path.trim_matches('/')))));
             }
         }
@@ -122,6 +126,25 @@ pub(super) fn library_command(room: Option<&str>, server: Option<String>, path: 
     library_flow(&src, server, path, id, search, play, add, yes, &put_on)
 }
 
+/// What `library SERVER [PATH]` prints for a folder or a song, and whether it was a folder.
+pub(super) fn library_listing(server: &Server, ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>, search: Option<&str>) -> R<(String, bool)> {
+    let view = match search {
+        Some(words) => music::look_for(ms, path, id, words)?,
+        None => music::look(ms, path, id)?,
+    };
+    Ok((music_table(server, path.unwrap_or(""), &view), matches!(view, music::View::Folder { .. })))
+}
+
+/// What `library SERVER PATH --play` or `--add` puts on the speaker, or why it can't.
+pub(super) fn library_playable(ms: &dyn MediaServer, path: Option<&str>, id: Option<&str>) -> R<music::Playable> {
+    let target = match (id, path) {
+        (Some(id), _) => music::target_of_id(ms, id)?,
+        (None, Some(p)) if !p.trim().trim_matches('/').is_empty() => music::resolve(ms, p)?,
+        _ => return Err(msg!("cli-library-say-what", command = "sonostune library").into()),
+    };
+    music::prepare(ms, target)
+}
+
 /// `library` once its sources are known. `put_on` finds the speaker only when something is to be played.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn library_flow(src: &WithSpeaker, server: Option<String>, path: Option<String>, id: Option<String>, search: Option<String>, play: bool, add: bool, yes: bool, put_on: PutOn) -> R<()> {
@@ -133,22 +156,14 @@ pub(super) fn library_flow(src: &WithSpeaker, server: Option<String>, path: Opti
     let server = music::pick_server(&list, &query)?;
     let ms = src.open(server);
     if !(play || add) {
-        let view = match &search {
-            Some(words) => music::look_for(&*ms, path.as_deref(), id.as_deref(), words)?,
-            None => music::look(&*ms, path.as_deref(), id.as_deref())?,
-        };
-        print!("{}", music_table(server, path.as_deref().unwrap_or(""), &view));
-        if let (music::View::Folder { .. }, true) = (&view, src.note().is_some()) {
+        let (text, is_folder) = library_listing(server, &*ms, path.as_deref(), id.as_deref(), search.as_deref())?;
+        print!("{text}");
+        if is_folder && src.note().is_some() {
             print!("{}", note_after(src));
         }
         return Ok(());
     }
-    let target = match (&id, &path) {
-        (Some(id), _) => music::target_of_id(&*ms, id)?,
-        (None, Some(p)) if !p.trim().trim_matches('/').is_empty() => music::resolve(&*ms, p)?,
-        _ => return Err(msg!("cli-library-say-what", command = "sonostune library").into()),
-    };
-    let what = music::prepare(&*ms, target)?;
+    let what = library_playable(&*ms, path.as_deref(), id.as_deref())?;
     let mode = if play { Mode::Replace } else { Mode::Add };
     put_on(&mut |sp, lead| {
         if !what.one {

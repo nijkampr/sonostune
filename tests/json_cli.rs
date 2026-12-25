@@ -489,9 +489,18 @@ fn the_hints_after_a_search_in_the_demo_library_do_what_they_say() {
     let by_id = demo(&home, &strs(&play));
     let by_path = demo(&home, &["library", "1", "Songs/2", "--play"]);
     assert_eq!((by_id.status.code(), stderr(&by_id)), (by_path.status.code(), stderr(&by_path)));
-    assert!(!stderr(&by_id).contains("isn't something in the music library") && stderr(&by_id).contains("Paper Boats"), "{}", stderr(&by_id));
+    assert!(!stderr(&by_id).contains("isn't something in the music library") && stderr(&by_id).contains("The demo plays no sound"), "{}", stderr(&by_id));
     let added = demo(&home, &["library", "1", "--id", "S://demo-nas/music/2.flac", "--add"]);
     assert!(!stderr(&added).contains("isn't something") && !stderr(&added).contains("isn't a song"), "{}", stderr(&added));
+}
+
+#[test]
+fn playing_one_song_in_the_demo_says_what_playing_an_album_says() {
+    let home = Home::new("nosound");
+    let album = stderr(&demo(&home, &["library", "1", "Albums/1", "--play", "--yes"]));
+    let song = stderr(&demo(&home, &["library", "1", "Songs/2", "--play"]));
+    assert!(album.contains("The demo plays no sound"), "{album}");
+    assert!(song.contains("The demo plays no sound") && !song.contains("wouldn't play"), "{song}");
 }
 
 #[test]

@@ -105,7 +105,7 @@ impl MediaServer for UpnpSpeakerLibrary {
     }
 
     fn song(&self, id: &str) -> R<Option<Track>> {
-        let not_a_song = || -> Box<dyn std::error::Error + Send + Sync> { Box::new(SaidNo(msg!("speakerlib-not-a-song", server = clean_text(&self.server.name), command = format!("sonostune library \"{}\"", clean_text(&self.server.name))))) };
+        let not_a_song = || -> Box<dyn std::error::Error + Send + Sync> { Box::new(SaidNo(msg!("speakerlib-not-a-song", server = clean_text(&self.server.name), command = format!("sonostune library {}", crate::app::regroup::shell_word(&clean_text(&self.server.name)))))) };
         if !speakerlib::is_song_id(id) {
             return Err(not_a_song());
         }
@@ -296,7 +296,7 @@ mod tests {
         let lib = UpnpSpeakerLibrary::new(Player::new("192.0.2.10", "RINCON_AB01400", "Kitchen"));
         for id in ["0", "A:ALBUM", "A:TRACKS"] {
             let e = lib.whole(id).unwrap_err().to_string();
-            assert!(e.contains("far too much") && e.contains("sonostune library \"Sonos library on Kitchen\"") && !e.contains("A:"), "{id}: {e}");
+            assert!(e.contains("far too much") && e.contains(&format!("sonostune library {}", crate::app::regroup::shell_word("Sonos library on Kitchen"))) && !e.contains("A:"), "{id}: {e}");
         }
         let e = lib.whole("A:ALBUM:abbey").unwrap_err().to_string();
         assert!(e.contains("far too many") && e.contains("\"abbey\"") && !e.contains("A:ALBUM"), "{e}");

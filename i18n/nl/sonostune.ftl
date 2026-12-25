@@ -2143,10 +2143,10 @@ speakerlib-too-much = "{ $title }" is de hele lijst, veel te veel om in één ke
 speakerlib-too-much-search = De resultaten voor "{ $words }" in { $folder } zijn veel te veel om in één keer af te spelen. Open de lijst en kies er één uit, bijvoorbeeld: { $command }
 
 # { $server } is the name of a music server. { $command } is a command to type.
-speakerlib-not-library = Dat staat niet in de muziekbibliotheek van { $server }. Kies er een uit de lijst, bijvoorbeeld: { $command }
+speakerlib-not-library = Dat is niets uit { $server }. Kies er een uit de lijst, bijvoorbeeld: { $command }
 
 # { $server } is the name of a music server. { $command } is a command to type.
-speakerlib-not-a-song = Dat is geen nummer in de muziekbibliotheek van { $server }. Kijk nog eens in de lijst, bijvoorbeeld: { $command }
+speakerlib-not-a-song = Dat is geen nummer uit { $server }. Kijk nog eens in de lijst, bijvoorbeeld: { $command }
 
 # { $title } is the name of a folder. { $room } is a room name.
 library-done-replaced-whole = "{ $title }" in de wachtrij in { $room } gezet en gestart.

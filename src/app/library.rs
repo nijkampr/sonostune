@@ -72,11 +72,15 @@ pub struct Children {
 /// library that is too big or too slow to read in `LIST_LIMIT` is cut there and said to be (`truncated`), with what was read
 /// so far. A music server on the network has no time limit here, as before: its list is only cut at `MOST`.
 pub fn children(ms: &dyn MediaServer, id: &str) -> R<Children> {
-    if ms.is_speakers_library() {
-        children_within(ms, id, LIST_LIMIT)
-    } else {
-        children_page(ms, id, None, true)
+    match list_limit(ms) {
+        Some(limit) => children_within(ms, id, limit),
+        None => children_page(ms, id, None, true),
     }
+}
+
+/// The time reading one list of `ms` may take: only the speaker's own library has a limit.
+fn list_limit(ms: &dyn MediaServer) -> Option<Duration> {
+    ms.is_speakers_library().then_some(LIST_LIMIT)
 }
 
 /// The most time reading one list of a speaker's library may take before it is cut.
@@ -926,6 +930,13 @@ mod tests {
         s.list_at_most(100);
         assert!(!s.is_speakers_library() && children(&s, "0").unwrap().nodes.len() == 250);
         assert!(shelf().is_speakers_library());
+    }
+
+    #[test]
+    fn a_nas_is_read_by_children_without_a_time_limit_and_the_speakers_library_with_one() {
+        let nas = FakeMediaServer::new("NAS");
+        assert_eq!(list_limit(&nas), None, "a music server on the network has no time limit");
+        assert_eq!(list_limit(&shelf()), Some(LIST_LIMIT));
     }
 
     #[test]
