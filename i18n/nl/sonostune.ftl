@@ -6971,7 +6971,7 @@ window-scene-save-heading = Deze kamers als scene bewaren
 window-scene-save-note = Dit bewaart de groep waarin deze kamer speelt en hoe luid elke kamer nu is. Een kamer die alleen speelt, wordt een scene met één kamer.
 
 # Window: the hint in the box for the name of a scene.
-window-scene-name-hint = Naam van de scene
+window-scene-name-hint = Naam
 
 # Window: the name of the choice of what a scene does with the sound.
 window-scene-sound-label = Geluid

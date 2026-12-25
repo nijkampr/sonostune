@@ -6897,7 +6897,7 @@ window-scene-save-heading = Save these rooms as a scene
 window-scene-save-note = This keeps the group this room plays in and how loud each room is now. A room that plays alone makes a scene with one room.
 
 # Window: the hint in the box for the name of a scene.
-window-scene-name-hint = Name of the scene
+window-scene-name-hint = Name
 
 # Window: the name of the choice of what a scene does with the sound.
 window-scene-sound-label = Sound
