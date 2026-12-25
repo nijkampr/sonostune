@@ -18,6 +18,7 @@ use std::time::Duration;
 use super::alarms;
 use super::fade::{self, Done, Opts, Pace};
 use super::ports::{AlarmClock, Speaker, Store};
+use super::regroup;
 use crate::domain::alarm::{Alarm, AlarmList, Program, Recurrence, SpeakerTime, TimeOfDay};
 use crate::domain::fade::Way;
 use crate::domain::now::clean_text;
@@ -100,7 +101,7 @@ pub fn add_where(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: Time
         return Err(match ac.destroy(&id) {
             Ok(()) if busy => msg!("soft-list-busy"),
             Ok(()) => msg!("soft-not-kept", why = e.to_string()),
-            Err(_) => msg!("soft-not-kept-alarm-stays", why = e.to_string(), id = id.as_str(), command = format!("sonostune alarm remove {id}")),
+            Err(_) => msg!("soft-not-kept-alarm-stays", why = e.to_string(), id = id.as_str(), command = regroup::line("sonostune alarm remove", &id, "", regroup::quoted)),
         }
         .into());
     }
@@ -661,8 +662,19 @@ mod tests {
             fn update(&self, a: &Alarm) -> R<()> { self.0.update(a) }
             fn destroy(&self, _: &str) -> R<()> { Err("no".into()) }
         }
+        struct Odd<'a>(Stubborn<'a>);
+        impl AlarmClock for Odd<'_> {
+            fn alarms(&self) -> R<crate::domain::alarm::AlarmList> { self.0.alarms() }
+            fn rooms(&self) -> R<Vec<Player>> { self.0.rooms() }
+            fn create(&self, a: &Alarm) -> R<String> { self.0.create(a).map(|_| "1; x".into()) }
+            fn update(&self, a: &Alarm) -> R<()> { self.0.update(a) }
+            fn destroy(&self, id: &str) -> R<()> { self.0.destroy(id) }
+        }
         let e = add(&Stubborn(&sp2), &store, &sp2.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
         assert!(e.contains("could not be taken away") && e.contains("sonostune alarm remove 1"), "{e}");
+        // the number is the speaker's own text: one that is not a number is quoted, so nothing in it runs when it is pasted
+        let e = add(&Odd(Stubborn(&sp2)), &store, &sp2.player().clone(), at(7, 0), &Recurrence::Daily, 30, None, mins(5)).unwrap_err().to_string();
+        assert!(e.contains(&format!("sonostune alarm remove {}", regroup::shell_word("1; x"))), "{e}");
     }
 
     #[test]
