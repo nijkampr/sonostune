@@ -91,10 +91,10 @@ pub fn standing(store: &dyn Store, uuid: &str) -> R<Option<i64>> {
     Ok(ceiling::of(&store.load_ceilings()?, uuid))
 }
 
-/// The ceiling that holds a volume a job puts back at its end: the one that stands now, so a ceiling set or lowered
-/// while the job ran counts. A file that can't be read does not stop the put-back (that matters more, as for a note in
+/// The ceiling that holds a volume a job writes on its way or puts back at its end: the one that stands now, so a ceiling set or
+/// lowered while the job ran counts. A file that can't be read does not stop the put-back (that matters more, as for a note in
 /// `recover`): the ceiling the job saw at its start (`seen`) holds then.
-pub fn at_the_end(store: &dyn Store, uuid: &str, seen: Option<i64>) -> Option<i64> {
+pub fn standing_or(store: &dyn Store, uuid: &str, seen: Option<i64>) -> Option<i64> {
     standing(store, uuid).unwrap_or(seen)
 }
 

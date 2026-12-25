@@ -360,7 +360,7 @@ impl Undo<'_> {
         }
         if let Some(v) = self.restore_volume {
             // never above the ceiling as it stands now (a file that can't be read keeps the one seen at the start)
-            let v = ceiling::capped(v, super::ceiling::at_the_end(self.store, &self.to.uuid, self.seen));
+            let v = ceiling::capped(v, super::ceiling::standing_or(self.store, &self.to.uuid, self.seen));
             // only when the leave or hand-back worked and the layout shows it: a room that plays the music keeps the lower volume
             if out && self.shows_alone() && self.sp.set_room_volume(self.to, v).is_ok() {
                 self.restore_volume = None;

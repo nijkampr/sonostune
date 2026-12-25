@@ -379,7 +379,7 @@ pub fn measure_staged(
         put_setting_back();
     }
     // the volume goes back under the ceiling as it stands now, one set or lowered during the run counts
-    let back_to = crate::domain::ceiling::capped(before.volume, super::ceiling::at_the_end(notes, &sp.player().uuid, ceiling_seen));
+    let back_to = crate::domain::ceiling::capped(before.volume, super::ceiling::standing_or(notes, &sp.player().uuid, ceiling_seen));
     let _ = retry(|| sp.write(Setting::Volume, Value::Level(back_to)));
     if marked {
         put_setting_back();

@@ -239,6 +239,8 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
             if volume(sp)? != last {
                 return Ok(Ended::ByHand);
             }
+            // a ceiling that was set or lowered since the fade began holds from this step on
+            let v = crate::domain::ceiling::capped(v, super::ceiling::standing_or(store, &uuid, cap));
             inflight = Some(v);
             put(sp, v, ceiling)?;
             last = volume(sp)?;
@@ -297,7 +299,7 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
     let music_left = pause_started && still_playing;
     // the volume that goes back is held under the ceiling as it stands now: one set or lowered while the fade ran counts
     // (a file that can't be read keeps the ceiling seen at the start, which `was` is already under)
-    let was = crate::domain::ceiling::capped(was, super::ceiling::at_the_end(store, &uuid, cap));
+    let was = crate::domain::ceiling::capped(was, super::ceiling::standing_or(store, &uuid, cap));
     // where the volume should be now; None leaves it alone
     let want = match (&ended, o.way) {
         (Ended::ByHand, _) => None,
@@ -1092,6 +1094,30 @@ mod tests {
         store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(fade(&sp, &store, &opts(Way::Out, 10, None), &script(&on), &mut |_| {}).is_err());
         assert!(sp.volumes_written().is_empty() && store.note_count() == 0);
+    }
+
+    #[test]
+    fn a_fade_in_stops_climbing_at_a_ceiling_that_is_lowered_on_the_way() {
+        // the ceiling comes at step 2, and is under where the fade is by the last steps
+        let (sp, store) = room(30, false);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+            if n == 2 {
+                store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(12))).unwrap();
+            }
+            true
+        });
+        assert_eq!((d.ended, sp.state().volume, store.note_count()), (Ended::Finished, 12, 0), "{}", d.said);
+        assert!(sp.volumes_written().iter().all(|v| *v <= 12), "{:?}", sp.volumes_written());
+        assert!(d.said.contains("12") && !d.said.contains("30"), "{}", d.said);
+        // lowered under the volume it has already: the next step brings it down
+        let (sp, store) = room(30, false);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+            if sp.state().volume >= 20 && n > 2 {
+                store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(8))).unwrap();
+            }
+            true
+        });
+        assert_eq!((d.ended, sp.state().volume), (Ended::Finished, 8), "{}", d.said);
     }
 
     #[test]

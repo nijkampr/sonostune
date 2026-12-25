@@ -471,7 +471,7 @@ fn put_back(sp: &dyn QueueSpeaker, store: &dyn Store, limits: &[ceiling::Ceiling
         let name = clean_text(&x.room.room);
         // never above the ceiling as it stands now: one set or lowered while the announcement played counts (a file that
         // can't be read keeps the ceiling seen at the start)
-        let back = ceiling::capped(x.was, super::ceiling::at_the_end(store, &x.room.uuid, ceiling::of(limits, &x.room.uuid)));
+        let back = ceiling::capped(x.was, super::ceiling::standing_or(store, &x.room.uuid, ceiling::of(limits, &x.room.uuid)));
         guarded(r, &name, |r| match sp.room_volume(&x.room) {
             Ok(v) if v == achieved[i] && v != back => {
                 let _ = retry(|| sp.set_room_volume(&x.room, back));
