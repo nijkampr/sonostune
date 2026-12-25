@@ -477,7 +477,7 @@ mod tests {
         assert_eq!(sp.actions(), log_before, "nothing was pressed, set or changed");
         assert!(!sp.queue_log().iter().any(|l| l == "clear"), "the queue is never emptied");
         let words = a.words();
-        assert!(words.contains("end of the queue in Fake Room") && words.contains("12 tracks, numbers 6 to 17") && words.contains("carries on"), "{words}");
+        assert!(words.contains("end of the queue in Fake Room") && words.contains("12 tracks, numbers 6 to 17") && words.contains("Nothing was started or stopped"), "{words}");
     }
 
     #[test]

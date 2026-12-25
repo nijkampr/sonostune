@@ -119,7 +119,7 @@ sonostune play --favourite 2 --add      # at the end of the queue
 sonostune play --playlist Friday --next # right after the track that plays now
 ```
 
-What plays carries on. The queue is never emptied or replaced, the volume and the play mode (shuffle, repeat) are left alone, and nobody is asked. The answer says what went in, how many tracks, and which numbers they got in the queue. `play` has no `--json` answer.
+Nothing is started or stopped: what plays carries on, and a speaker that was paused or stopped stays so. The queue is never emptied or replaced, the volume and the play mode (shuffle, repeat) are left alone, and nobody is asked. The answer says what went in, how many tracks, and which numbers they got in the queue. `play` has no `--json` answer.
 
 - **Only what can wait in the queue.** A playlist, an album, an artist or one song can. A radio station, a line-in, the TV and any other single stream can't: they play now or not at all. `--add` and `--next` say so before anything is changed, and the way to play it is to leave the flag out. `--add` and `--next` can't be used with `--queue`, `--yes`, `--shuffle` or each other.
 - **`--next` and a speaker that doesn't play from its queue** (radio, the TV, a line-in). No track is next then, so the list goes to the end and the answer says it won't play until you play the queue. Nothing is started.
@@ -127,9 +127,9 @@ What plays carries on. The queue is never emptied or replaced, the volume and th
 - **`--next` after the last track** is the end of the queue.
 - **A room that plays together with another room** is refused, as for `--queue`: pick the room that leads the group. The window and the phone use the leader's queue.
 - **When something goes wrong.** The queue is counted before and after. If the speaker says no and the count is the same, nothing went in and you can try again. If the count went up, or the answer was lost and the queue can't be counted, the message says so and to look at the queue first, so it isn't added twice. If the speaker says yes but the count doesn't grow, we say that too (a list from a music service can take a moment to show).
-- **The window and the phone** show **play next** and **add to the queue** under each favourite that can wait in the queue. A radio station has neither. A tap on **play** does what it always did.
+- **The window and the phone** show a quiet **queue** word beside **play** on each favourite that can wait in the queue. A tap on it opens **play next** and **add to the queue** under that favourite; a second tap closes them, and one favourite is open at a time. While an add is on its way the two actions are dimmed, so a double tap adds once, and the row closes when the speaker has answered. A radio station has no queue word. A tap on **play** does what it always did.
 
-Not tried on a real speaker yet. The request puts the list at a track number, which is how the Sonos app does it; the tests run against a fake speaker.
+Not tried on a real speaker yet. The request puts the list at a track number (the end is number 0); the tests run against a fake speaker.
 
 If the speaker refuses (a music service that needs signing in again, say), open the Sonos app, sign in there and try again.
 

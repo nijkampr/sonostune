@@ -1657,12 +1657,12 @@ favourite-added = Added "{ $title }" to { $place ->
   }: { $count ->
     [one] track number { $first }
    *[other] { $count } tracks, numbers { $first } to { $last }
-  }. What was playing carries on.
+  }. Nothing was started or stopped.
 # The same when the queue could not be counted again afterwards. { $place } is the fixed key next or end.
 favourite-added-uncounted = Added "{ $title }" to { $place ->
     [next] the queue in { $room }, right after the track that plays now
    *[end] the end of the queue in { $room }
-  }. The speaker didn't say how many tracks that is. What was playing carries on.
+  }. The speaker didn't say how many tracks that is. Nothing was started or stopped.
 # Said after favourite-added when "play next" was asked and { $room } isn't playing from its queue.
 favourite-added-not-playing = { $room } isn't playing from its queue (radio or the TV, say), so no track is next. It went to the end and won't play until you play the queue.
 # Said after favourite-added when shuffle is on.
@@ -5796,11 +5796,20 @@ window-phone-favourite-play-about = Play { $title }
 window-play-next = play next
 window-add-to-queue = add to the queue
 # { $title } is the name of a favourite.
-window-play-next-tip = Puts { $title } in the queue right after the track that plays now. What plays carries on.
-window-add-to-queue-tip = Puts { $title } at the end of the queue. What plays carries on.
+window-play-next-tip = Puts { $title } in the queue right after the track that plays now. Nothing is started or stopped.
+window-add-to-queue-tip = Puts { $title } at the end of the queue. Nothing is started or stopped.
 # What a screen reader hears for the small actions beside a favourite. { $title } is the name of the favourite.
 window-phone-favourite-next-about = Play { $title } next, after the track that plays now
 window-phone-favourite-add-about = Add { $title } to the end of the queue
+
+# The quiet word beside Play on a favourite that can wait in the queue. It opens play next and add to the queue under the favourite. One short word.
+window-favourite-queue = queue
+# { $title } is the name of a favourite.
+window-favourite-queue-tip = Shows play next and add to the queue for { $title }.
+# What a screen reader hears for that word. { $title } is the name of the favourite.
+window-phone-favourite-queue-about = Queue options for { $title }
+# Under the open actions of a favourite while it is being put in the queue. { $title } is the name of the favourite.
+window-favourite-adding = Adding { $title } to the queue.
 
 # The name over the list of automatic rules on the phone. Short: it is a label.
 window-phone-auto-rules = rules
@@ -5900,7 +5909,7 @@ check-hint-network-phone = { "  * " }Is this phone on the same Wi-Fi network as 
 check-hint-address-phone = { "  * " }Or give the speaker's address, for example 192.168.1.20. The Sonos app shows it under Settings > System > About My System. In sonostune, choose "back" and type the address in the box under the problem.
 
 # The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
-window-phone-favourites-intro = Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs. Play next and add to the queue leave what plays alone.
+window-phone-favourites-intro = Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs. Queue opens play next and add to the queue, which leave what plays alone.
 
 # The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
 window-phone-more-lost = The dimmed rows work again when the speaker is back.

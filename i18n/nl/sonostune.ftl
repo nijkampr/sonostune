@@ -1655,12 +1655,12 @@ favourite-added = "{ $title }" is { $place ->
   }: { $count ->
     [one] nummer { $first }
    *[other] { $count } nummers, nummer { $first } tot en met { $last }
-  }. Wat er speelde, gaat door.
+  }. Er is niets gestart of gestopt.
 # The same when the queue could not be counted again afterwards. { $place } is the fixed key next or end.
 favourite-added-uncounted = "{ $title }" is { $place ->
     [next] in de wachtrij in { $room } gezet, direct na het nummer dat nu speelt
    *[end] achteraan de wachtrij in { $room } gezet
-  }. De speaker zegt niet hoeveel nummers dat zijn. Wat er speelde, gaat door.
+  }. De speaker zegt niet hoeveel nummers dat zijn. Er is niets gestart of gestopt.
 # Said after favourite-added when "play next" was asked and { $room } isn't playing from its queue.
 favourite-added-not-playing = { $room } speelt niet vanuit de wachtrij (radio of de tv, bijvoorbeeld), dus er is geen volgend nummer. Het staat achteraan en wordt pas gespeeld als je de wachtrij afspeelt.
 # Said after favourite-added when shuffle is on.
@@ -5871,11 +5871,20 @@ window-phone-favourite-play-about = Speel { $title } af
 window-play-next = hierna afspelen
 window-add-to-queue = aan de wachtrij toevoegen
 # { $title } is the name of a favourite.
-window-play-next-tip = Zet { $title } in de wachtrij, direct na het nummer dat nu speelt. Wat er speelt, gaat door.
-window-add-to-queue-tip = Zet { $title } achteraan de wachtrij. Wat er speelt, gaat door.
+window-play-next-tip = Zet { $title } in de wachtrij, direct na het nummer dat nu speelt. Er wordt niets gestart of gestopt.
+window-add-to-queue-tip = Zet { $title } achteraan de wachtrij. Er wordt niets gestart of gestopt.
 # What a screen reader hears for the small actions beside a favourite. { $title } is the name of the favourite.
 window-phone-favourite-next-about = Speel { $title } hierna af, na het nummer dat nu speelt
 window-phone-favourite-add-about = Zet { $title } achteraan de wachtrij
+
+# The quiet word beside Play on a favourite that can wait in the queue. It opens play next and add to the queue under the favourite. One short word.
+window-favourite-queue = wachtrij
+# { $title } is the name of a favourite.
+window-favourite-queue-tip = Toont hierna afspelen en aan de wachtrij toevoegen voor { $title }.
+# What a screen reader hears for that word. { $title } is the name of the favourite.
+window-phone-favourite-queue-about = Wachtrij-opties voor { $title }
+# Under the open actions of a favourite while it is being put in the queue. { $title } is the name of the favourite.
+window-favourite-adding = { $title } wordt aan de wachtrij toegevoegd.
 
 # The name over the list of automatic rules on the phone. Short: it is a label.
 window-phone-auto-rules = regels
@@ -5975,7 +5984,7 @@ check-hint-network-phone = { "  * " }Zit deze telefoon op hetzelfde wifinetwerk 
 check-hint-address-phone = { "  * " }Of geef het adres van de speaker, bijvoorbeeld 192.168.1.20. De Sonos-app toont het onder Instellingen > Systeem > Over mijn systeem. Kies in sonostune "terug" en typ het adres in het vak onder het probleem.
 
 # The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
-window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }. Een afspeellijst of een album vervangt de wachtrij, en vraagt eerst als er nummers in de wachtrij staan. Hierna afspelen en aan de wachtrij toevoegen laten wat er speelt met rust.
+window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }. Een afspeellijst of een album vervangt de wachtrij, en vraagt eerst als er nummers in de wachtrij staan. Wachtrij opent hierna afspelen en aan de wachtrij toevoegen, die laten wat er speelt met rust.
 
 # The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
 window-phone-more-lost = De grijze onderdelen werken weer zodra de speaker terug is.
