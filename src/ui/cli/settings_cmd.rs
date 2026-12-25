@@ -238,7 +238,7 @@ pub(super) fn fade_stop_flag(sp: &UpnpSpeaker) -> R<Arc<AtomicBool>> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
-    let command = format!("sonostune recover --room {}", crate::app::regroup::shell_word(&sp.player().room));
+    let command = format!("sonostune recover {}", crate::app::regroup::option("--room", &sp.player().room));
     // without this handler a Ctrl-C would end the program with the volume half way: don't start then
     if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
         Signal::Stopping => say_err(&msg!("cli-fade-stopping")),

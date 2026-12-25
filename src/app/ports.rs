@@ -431,7 +431,7 @@ pub struct OwnDamaged {
 impl std::fmt::Display for OwnDamaged {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let key = &self.name;
-        f.write_str(&crate::i18n::msg!("store-own-damaged", name = key.as_str(), file = self.file.as_str(), remove = format!("sonostune remove {key}"), save = format!("sonostune save {key}")))
+        f.write_str(&crate::i18n::msg!("store-own-damaged", name = key.as_str(), file = self.file.as_str(), remove = crate::domain::shell::line("sonostune remove", key, "", crate::domain::shell::quoted), save = crate::domain::shell::line("sonostune save", key, "", crate::domain::shell::quoted)))
     }
 }
 

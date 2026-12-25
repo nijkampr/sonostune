@@ -293,7 +293,7 @@ fn add_grouped(ac: &dyn AlarmClock, store: &dyn Store, me: &Player, time: TimeOf
 fn with_notes(me: &Player, rooms: &[String], hidden: bool) -> Vec<String> {
     let mut said = vec![
         msg!("alarm-with-added", rooms = list_and(rooms), room = clean_text(&me.room), minutes = i64::from(GROUP_BEFORE)),
-        msg!("alarm-with-runs", command = format!("sonostune --room {} auto", regroup::shell_word(&clean_text(&me.room)))),
+        msg!("alarm-with-runs", command = format!("sonostune {} auto", regroup::option("--room", &clean_text(&me.room)))),
         msg!("alarm-with-service", room = clean_text(&me.room)),
     ];
     if hidden {

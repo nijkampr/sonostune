@@ -1,6 +1,7 @@
 //! Runs a parsed command: one arm per command, each calling a use case and printing the answer.
 
 use super::*;
+use crate::domain::shell;
 
 pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
     let store = FileStore::open();
@@ -29,10 +30,10 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
                 println!("  {:width$}  {}{}{}", p.room, paint.dim(&p.address), mark, battery);
             }
             if listed.len() > 1 && last.is_none() {
-                println!("\n  {}", msg!("cli-rooms-pick", command = format!("sonostune use \"{}\"", listed[0].player.room)));
+                println!("\n  {}", rooms_pick(&listed[0].player.room));
             }
             if listed.len() > 1 && !unreadable && !listed.iter().any(|l| l.pinned) {
-                println!("  {}", msg!("cli-rooms-pin", command = format!("sonostune pin \"{}\"", listed[0].player.room)));
+                println!("  {}", rooms_pin(&listed[0].player.room));
             }
         }
         Cmd::Room(RoomCmd::Pin { room }) => println!("{}", rooms::pin(&store, &found_rooms()?, &room)?),
@@ -393,4 +394,14 @@ pub(super) fn export_qr_text(text: &str, code: &Result<crate::domain::qr::Code, 
         Err(why) => out.push_str(&format!("{why}\n")),
     }
     out
+}
+
+/// Under the list of rooms: how to choose one, with the first of the list as the example.
+pub(super) fn rooms_pick(room: &str) -> String {
+    msg!("cli-rooms-pick", command = shell::line("sonostune use", room, "", shell::quoted))
+}
+
+/// The same, for keeping a room in the list.
+pub(super) fn rooms_pin(room: &str) -> String {
+    msg!("cli-rooms-pin", command = shell::line("sonostune pin", room, "", shell::quoted))
 }

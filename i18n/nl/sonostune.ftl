@@ -3998,12 +3998,14 @@ share-empty = Dat profiel bevat geen geluidsinstellingen. Vraag om een nieuwe ko
 share-nothing-to-share = Er staat niets in '{ $name }' om te delen.
 share-needs-name = Dat profiel heeft geen naam die sonostune kan gebruiken. Geef het er een en importeer het opnieuw (met --name op de opdrachtregel, of het naamvak in het venster).
 share-name-taken = Je hebt al een profiel dat '{ $name }' heet. Importeer het opnieuw onder een andere naam (met --name op de opdrachtregel, of het naamvak in het venster).
-share-imported = '{ $name }' is bewaard. Het stelt { $sets } in. Pas het toe met: sonostune profile { $name }
-# { $sets } is a list like "bass 2, sub 4". { $skipped } is a list of settings this room doesn't have (the same kind of list).
-share-imported-skipped = '{ $name }' is bewaard. Het stelt { $sets } in. Weggelaten, omdat deze kamer ze niet heeft: { $skipped }. Pas het toe met: sonostune profile { $name }
-share-imported-unchecked = '{ $name }' is bewaard. Het stelt { $sets } in. De kamer kon niet worden gecontroleerd, dus het is niet bekend wat er wordt weggelaten. Instellingen die een speaker niet heeft, worden overgeslagen als je het toepast. Pas het toe met: sonostune profile { $name }
-# { $room } is the room that was typed.
-share-imported-no-room = '{ $name }' is bewaard. Het stelt { $sets } in. Er is geen kamer gevonden die { $room } heet, dus er is niets gecontroleerd. Controleer de naam met: sonostune rooms. Pas het toe met: sonostune profile { $name }
+# { $command } is the command that applies the profile.
+share-imported = '{ $name }' is bewaard. Het stelt { $sets } in. Pas het toe met: { $command }
+# { $sets } is a list like "bass 2, sub 4". { $skipped } is a list of settings this room doesn't have (the same kind of list). { $command } is the command that applies the profile.
+share-imported-skipped = '{ $name }' is bewaard. Het stelt { $sets } in. Weggelaten, omdat deze kamer ze niet heeft: { $skipped }. Pas het toe met: { $command }
+# { $command } is the command that applies the profile.
+share-imported-unchecked = '{ $name }' is bewaard. Het stelt { $sets } in. De kamer kon niet worden gecontroleerd, dus het is niet bekend wat er wordt weggelaten. Instellingen die een speaker niet heeft, worden overgeslagen als je het toepast. Pas het toe met: { $command }
+# { $room } is the room that was typed. { $command } is the command that applies the profile.
+share-imported-no-room = '{ $name }' is bewaard. Het stelt { $sets } in. Er is geen kamer gevonden die { $room } heet, dus er is niets gecontroleerd. Controleer de naam met: sonostune rooms. Pas het toe met: { $command }
 share-imported-nothing = '{ $name }' is bewaard. Deze kamer heeft geen van de instellingen ervan, dus toepassen verandert hier niets. Probeer het op een kamer die ze wel heeft.
 
 qr-too-long = Dat profiel is te lang voor een code. Stuur de tekst ervan.

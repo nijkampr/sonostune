@@ -209,24 +209,19 @@ fn names_of(ps: &[Player]) -> Vec<String> {
     ps.iter().map(|p| clean_text(&p.room)).collect()
 }
 
-/// A room name as one word of a command to paste.
-fn quoted(name: &str) -> String {
-    regroup::shell_word(&clean_text(name))
-}
-
 /// The commands that put what this job changed back by hand.
 pub fn by_hand(sp: &dyn Speaker, g: &GroupJob) -> String {
     let mine = clean_text(&sp.player().room);
     let mut commands: Vec<String> = Vec::new();
     for m in &g.moved {
-        let room = quoted(&m.room.room);
+        let head = format!("sonostune {}", regroup::option("--room", &clean_text(&m.room.room)));
         commands.push(match &m.back {
-            Some(b) => format!("sonostune --room {room} group {}", quoted(&b.room)),
-            None => format!("sonostune --room {room} ungroup"),
+            Some(b) => regroup::line(&format!("{head} group"), &clean_text(&b.room), "", regroup::shell_word),
+            None => format!("{head} ungroup"),
         });
     }
     if g.joined {
-        commands.push(format!("sonostune --room {} ungroup", quoted(&mine)));
+        commands.push(format!("sonostune {} ungroup", regroup::option("--room", &mine)));
     }
     let own = match &g.was {
         Some(l) if g.joined || matches!(l, Layout::Follows(_)) => Some(regroup::join_hint(&mine, l)),

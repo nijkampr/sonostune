@@ -7,6 +7,7 @@ use super::connect::confirm_kept;
 use super::ports::{Network, Speaker, Store};
 use crate::domain::qr::Code;
 use crate::domain::share::{self, is_shared};
+use crate::domain::shell;
 use crate::domain::{Player, Sound, State};
 use crate::i18n::msg;
 use crate::R;
@@ -153,20 +154,21 @@ pub fn built_in_named(text: &str, typed: &str) -> Option<&'static str> {
 pub fn finish(store: &dyn Store, ready: Ready, room: Room) -> R<String> {
     let Ready { name, sound } = ready;
     store.save_profile(&name, &sound)?;
+    let command = shell::line("sonostune profile", &name, "", shell::quoted);
     let words = |s: &Sound| s.iter().map(|(s, v)| format!("{} {}", s.name(), v.shown())).collect::<Vec<_>>().join(", ");
     let st = match room {
         Room::Seen(st) => st,
-        Room::Unchecked => return Ok(msg!("share-imported-unchecked", name = name.as_str(), sets = words(&sound))),
-        Room::NoRoomCalled(w) => return Ok(msg!("share-imported-no-room", name = name.as_str(), room = w, sets = words(&sound))),
+        Room::Unchecked => return Ok(msg!("share-imported-unchecked", name = name.as_str(), sets = words(&sound), command = command)),
+        Room::NoRoomCalled(w) => return Ok(msg!("share-imported-no-room", name = name.as_str(), room = w, sets = words(&sound), command = command)),
     };
     let (fits, skipped): (Sound, Sound) = sound.iter().partition(|(s, _)| st.supports(*s));
     let skipped = skipped.iter().map(|(s, _)| s.name()).collect::<Vec<_>>().join(", ");
     Ok(if fits.is_empty() && !skipped.is_empty() {
         msg!("share-imported-nothing", name = name.as_str())
     } else if skipped.is_empty() {
-        msg!("share-imported", name = name.as_str(), sets = words(&fits))
+        msg!("share-imported", name = name.as_str(), sets = words(&fits), command = command)
     } else {
-        msg!("share-imported-skipped", name = name.as_str(), sets = words(&fits), skipped = skipped)
+        msg!("share-imported-skipped", name = name.as_str(), sets = words(&fits), skipped = skipped, command = command)
     })
 }
 
@@ -209,6 +211,23 @@ mod tests {
         fn house_within(&self, _: &str, within: Duration) -> crate::R<Vec<Player>> {
             std::thread::sleep(within);
             Err("no answer".into())
+        }
+    }
+
+    #[test]
+    fn the_command_that_applies_an_imported_profile_can_be_pasted() {
+        for (name, command) in [("evening", "sonostune profile evening".to_string()), ("late night", format!("sonostune profile {}", shell::shell_word("late night"))), ("-x", "sonostune profile -- -x".into())] {
+            let ready = |store: &MemStore| prepare(store, &crate::domain::share::encode(name, &vec![(Setting::Bass, Value::Level(2)), (Setting::Sub, Value::Level(4))]), None).unwrap();
+            let seen = |has_sub: bool| {
+                let mut st = FakeSpeaker::new().read().unwrap();
+                st.caps.sub = has_sub;
+                Room::Seen(Box::new(st))
+            };
+            for room in [Room::Unchecked, Room::NoRoomCalled("Den".into()), seen(true), seen(false)] {
+                let store = MemStore::default();
+                let said = finish(&store, ready(&store), room).unwrap();
+                assert!(said.contains(&command), "{command} in: {said}");
+            }
         }
     }
 

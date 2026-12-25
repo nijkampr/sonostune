@@ -4003,12 +4003,14 @@ share-empty = That profile has no sound settings in it. Ask for a new copy and t
 share-nothing-to-share = There is nothing in '{ $name }' to share.
 share-needs-name = That profile has no name sonostune can use. Give it one and import it again (with --name on the command line, or the name box in the window).
 share-name-taken = You already have a profile called '{ $name }'. Import it again under another name (with --name on the command line, or the name box in the window).
-share-imported = Saved '{ $name }'. It sets { $sets }. Apply it with: sonostune profile { $name }
-# { $sets } is a list like "bass 2, sub 4". { $skipped } is a list of settings this room doesn't have (the same kind of list).
-share-imported-skipped = Saved '{ $name }'. It sets { $sets }. Left out, because this room doesn't have them: { $skipped }. Apply it with: sonostune profile { $name }
-share-imported-unchecked = Saved '{ $name }'. It sets { $sets }. The room couldn't be checked, so it's not known what it leaves out. Settings a speaker doesn't have are skipped when you apply it. Apply it with: sonostune profile { $name }
-# { $room } is the room that was typed.
-share-imported-no-room = Saved '{ $name }'. It sets { $sets }. No room called { $room } was found, so nothing was checked. Check the name with: sonostune rooms. Apply it with: sonostune profile { $name }
+# { $command } is the command that applies the profile.
+share-imported = Saved '{ $name }'. It sets { $sets }. Apply it with: { $command }
+# { $sets } is a list like "bass 2, sub 4". { $skipped } is a list of settings this room doesn't have (the same kind of list). { $command } is the command that applies the profile.
+share-imported-skipped = Saved '{ $name }'. It sets { $sets }. Left out, because this room doesn't have them: { $skipped }. Apply it with: { $command }
+# { $command } is the command that applies the profile.
+share-imported-unchecked = Saved '{ $name }'. It sets { $sets }. The room couldn't be checked, so it's not known what it leaves out. Settings a speaker doesn't have are skipped when you apply it. Apply it with: { $command }
+# { $room } is the room that was typed. { $command } is the command that applies the profile.
+share-imported-no-room = Saved '{ $name }'. It sets { $sets }. No room called { $room } was found, so nothing was checked. Check the name with: sonostune rooms. Apply it with: { $command }
 share-imported-nothing = Saved '{ $name }'. This room has none of its settings, so applying it changes nothing here. Try it on a room that has them.
 qr-too-long = That profile is too long to fit in a code. Send its text instead.
 
