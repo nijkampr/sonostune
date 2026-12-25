@@ -1183,6 +1183,18 @@ static LAST_LOOP: std::sync::Mutex<Option<Ending>> = std::sync::Mutex::new(None)
 /// Measurements and blind tests of rooms we left, still putting the speaker back. Several can end at once, so a list.
 static LEFT_RUNS: std::sync::Mutex<Vec<Ending>> = std::sync::Mutex::new(Vec::new());
 
+/// Moves of the music of rooms we left. The person asked for the move, so choosing another room lets it run on; the program does not end
+/// before it is over.
+static LEFT_MOVES: std::sync::Mutex<Vec<Busy>> = std::sync::Mutex::new(Vec::new());
+
+/// Is a move of a room we left still running? Ended ones are forgotten.
+fn left_moves_pending() -> bool {
+    LEFT_MOVES.lock().is_ok_and(|mut l| {
+        l.retain(|b| b.moving());
+        !l.is_empty()
+    })
+}
+
 /// A thread of a part we let go of (a fade, a climb) that is still putting the volume back: the window does not wait for it, and
 /// the way out of the program does (the same list as the measurements). Nothing on the drawing thread joins a thread.
 pub(super) fn finish_in_background(thread: thread::JoinHandle<()>) {
@@ -1223,7 +1235,7 @@ static QUIT_ANYWAY: AtomicBool = AtomicBool::new(false);
 
 /// Is the loop of a room we left still putting the sound back?
 pub fn last_loop_pending() -> bool {
-    LAST_LOOP.lock().is_ok_and(|l| l.as_ref().is_some_and(|e| !e.is_done())) || left_runs_pending()
+    LAST_LOOP.lock().is_ok_and(|l| l.as_ref().is_some_and(|e| !e.is_done())) || left_runs_pending() || left_moves_pending()
 }
 
 /// Is a measurement or blind test of a room we left still putting the speaker back? Ended ones are forgotten.
@@ -1250,6 +1262,10 @@ pub fn wait_last_loop(wait: Duration) {
             e.wait(end.saturating_duration_since(Instant::now()));
         }
     }
+    let moves = LEFT_MOVES.lock().map(|l| l.clone()).unwrap_or_default();
+    for b in moves.iter().filter(|b| b.moving()) {
+        b.finish_move(end.saturating_duration_since(Instant::now()));
+    }
 }
 
 impl Drop for Session {
@@ -1264,6 +1280,9 @@ impl Drop for Session {
         #[cfg(feature = "measure")]
         if let Ok(mut runs) = LEFT_RUNS.lock() {
             runs.extend(self.room.hand_over().into_iter().chain(self.blind.hand_over()).map(Ending::new));
+        }
+        if let (true, Ok(mut moves)) = (self.busy.moving(), LEFT_MOVES.lock()) {
+            moves.push(self.busy.clone());
         }
         let leaving = self
             .autopilot
@@ -1514,6 +1533,8 @@ impl Session {
         {
             let (sp, ctx, listing, sharing, paused_any, busy) = (sp.clone(), ctx.clone(), listing.clone(), sharing.clone(), paused_any.clone(), busy.clone());
             thread::spawn(move || {
+                // a worker that ends (or panics) with a move still in its queue leaves nothing to wait for
+                let _no_move_left = busy.move_done();
                 let store = store();
                 // whatever file is playing; replacing it stops the old one
                 let mut serving: Option<Box<dyn Served>> = None;
@@ -3176,7 +3197,8 @@ impl Session {
             Ok(()) => None,
             Err(std::sync::mpsc::SendError((_, cmd))) => {
                 self.broken = true;
-                self.busy.moving.store(false, Ordering::SeqCst);
+                // no worker any more, so no move either: nothing waits for it, here or in `leave`
+                drop(self.busy.move_done());
                 Some(cmd)
             }
         }
@@ -7160,6 +7182,88 @@ mod tests {
         assert!(last_loop_pending());
         say_tx.send(crate::ui::gui::blind::Say::Done(Err("stopped".into()))).unwrap();
         assert!(all_back_within(Duration::from_secs(5)));
+    }
+
+    /// A command with the number of its change, as it goes to the worker.
+    type Sent = (u64, Cmd);
+
+    /// A session whose commands go to the test instead of to its worker. The last part keeps the real worker waiting: one that ends says
+    /// that no move is left.
+    fn session_without_a_worker() -> (Session, Receiver<Sent>, Sender<Sent>) {
+        let mut session = Session::start_offline(&egui::Context::default(), crate::adapters::demo::player());
+        let (tx, rx) = channel();
+        let idle = std::mem::replace(&mut session.cmd_tx, tx);
+        (session, rx, idle)
+    }
+
+    /// Is the move of `busy` one that leaving the phone's app would stop and wait for?
+    fn told_to_leave(busy: &Busy) -> bool {
+        busy.move_registered.lock().unwrap().is_some()
+    }
+
+    #[test]
+    fn sending_a_move_counts_as_moving_and_one_that_cannot_be_sent_does_not() {
+        let _turn = endings_turn();
+        let (mut session, rx, _idle) = session_without_a_worker();
+        assert!(session.dispatch(Cmd::Undo).is_none() && !session.busy.moving(), "only a move counts as one");
+        for cmd in [Cmd::Move("RINCON_K".into(), false), Cmd::MoveHere("RINCON_K".into(), false)] {
+            assert!(session.dispatch(cmd).is_none());
+            assert!(session.busy.moving() && told_to_leave(&session.busy), "from the press on, before a worker has it");
+            drop(session.busy.move_done());
+        }
+        drop(rx);
+        assert!(session.dispatch(Cmd::Move("RINCON_K".into(), false)).is_some(), "nobody takes it");
+        assert!(!session.busy.moving() && !told_to_leave(&session.busy), "so nothing waits for it");
+    }
+
+    #[test]
+    fn the_program_on_its_way_out_stops_a_move_and_waits_for_it() {
+        let _turn = endings_turn();
+        let (mut session, _rx, _idle) = session_without_a_worker();
+        assert!(session.dispatch(Cmd::Move("RINCON_K".into(), false)).is_none());
+        let (done, stop) = (session.busy.move_done(), session.busy.move_stop.clone());
+        let worker = thread::spawn(move || {
+            let until = Instant::now() + Duration::from_secs(20);
+            while !stop.load(Ordering::SeqCst) && Instant::now() < until {
+                thread::sleep(Duration::from_millis(5));
+            }
+            thread::sleep(Duration::from_millis(100));
+            drop(done);
+            stop.load(Ordering::SeqCst)
+        });
+        session.shut_down();
+        assert!(!session.busy.moving(), "it waited for the move to be over");
+        assert!(worker.join().unwrap(), "and the move was told to stop");
+    }
+
+    #[test]
+    fn a_worker_that_ends_leaves_no_move_to_wait_for() {
+        let _turn = endings_turn();
+        let (session, _rx, idle) = session_without_a_worker();
+        session.busy.begin_move();
+        drop(idle);
+        let until = Instant::now() + Duration::from_secs(10);
+        while session.busy.moving() && Instant::now() < until {
+            thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!session.busy.moving() && !told_to_leave(&session.busy));
+    }
+
+    /// Choosing another room lets the move run on, and closing the window after that still waits for it.
+    #[test]
+    fn a_move_of_a_room_we_left_runs_on_and_the_window_still_waits_for_it() {
+        let _turn = endings_turn();
+        let (mut session, _rx, _idle) = session_without_a_worker();
+        assert!(session.dispatch(Cmd::Move("RINCON_K".into(), false)).is_none());
+        let busy = session.busy.clone();
+        drop(session);
+        assert!(!busy.move_stop.load(Ordering::SeqCst), "the person asked for the move: another room on the screen does not undo it");
+        assert!(told_to_leave(&busy) && last_loop_pending(), "the window and the phone's way out still know of it");
+        let t = Instant::now();
+        wait_last_loop(Duration::from_millis(100));
+        assert!(t.elapsed() >= Duration::from_millis(100) && busy.move_stop.load(Ordering::SeqCst), "the last way out stops it and waits");
+        drop(busy.move_done());
+        assert!(all_back_within(Duration::from_secs(5)), "over: nothing to wait for");
     }
 
     #[test]
