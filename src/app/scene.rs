@@ -952,6 +952,8 @@ pub fn undo(sp: &dyn Speaker, open: Open, store: &dyn Store) -> R<String> {
     let _held = hold(store, &rooms)?;
     // read again with the rooms held: another undo may have used the step meanwhile
     let step = store.load_scene_undo()?.ok_or_else(nothing)?;
+    // each room goes back under its own limit, and a limit that can't be read stops it before anything is written
+    let ceilings = super::ceiling::all(store)?;
     if step.rooms.iter().any(|b| !rooms.iter().any(|(u, _)| *u == b.uuid)) {
         return Err(failed(msg!("scene-changed")));
     }
@@ -979,16 +981,21 @@ pub fn undo(sp: &dyn Speaker, open: Open, store: &dyn Store) -> R<String> {
             continue;
         };
         if let Some((was, set)) = b.volume {
+            // a room goes back to its saved volume, or to its limit when that is lower now
+            let back = ceiling::capped(was, ceiling::of(&ceilings, &b.uuid));
             let mut failed_volume = |why: String| {
                 keep_volume.push(b.uuid.clone());
-                bad.push(msg!("scene-undo-failed-volume", room = room, level = was, why = why, command = command));
+                bad.push(msg!("scene-undo-failed-volume", room = room, level = back, why = why, command = command));
             };
+            let said = || if back == was { msg!("scene-undo-volume", room = room, level = back) } else { msg!("scene-undo-volume-limited", room = room, level = back, was = was) };
             match sp.room_volume(&p) {
-                Ok(now) if now == set && was != set => match sp.set_room_volume(&p, was) {
-                    Ok(()) => done.push(msg!("scene-undo-volume", room = room, level = was)),
+                Ok(now) if now == set && was != set && back == now => done.push(said()),
+                Ok(now) if now == set && was != set => match sp.set_room_volume(&p, back) {
+                    Ok(()) => done.push(said()),
                     Err(e) => failed_volume(e.to_string()),
                 },
-                Ok(now) if now == was || now == set => {}
+                // a volume that an earlier undo held at the limit is back too
+                Ok(now) if now == was || now == set || now == back => {}
                 Ok(now) => left.push(msg!("scene-undo-volume-moved", room = room, level = now)),
                 Err(e) => failed_volume(e.to_string()),
             }
@@ -1539,6 +1546,81 @@ mod tests {
         assert_eq!(h.lead_of(&h.l), "RINCON_L");
         assert!(h.store.load_scene_undo().unwrap().is_none(), "one step, taken");
         assert_eq!(code_of(&*h.undo().unwrap_err()), Code::NothingToUndo);
+    }
+
+    fn ceilings_of(h: &House, k: Option<i64>, l: Option<i64>) {
+        use crate::domain::ceiling::with;
+        let list = with(&with(&[], &h.k.uuid, &h.k.room, k), &h.l.uuid, &h.l.room, l);
+        h.store.save_ceilings(&list).unwrap();
+    }
+
+    #[test]
+    fn undo_holds_each_room_under_a_ceiling_set_since_and_says_what_it_did() {
+        let h = House::new();
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        ceilings_of(&h, Some(6), Some(8));
+        let said = h.undo().unwrap();
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (6, 8), "{said}");
+        assert!(said.contains("volume 6") && said.contains("volume 8") && !said.contains("volume 10") && !said.contains("volume 15"), "the real volume is said: {said}");
+        assert!(said.contains("limit"), "{said}");
+        assert!(h.store.load_scene_undo().unwrap().is_none(), "a room that is held lower is back: the step goes");
+        // a ceiling above the saved volume changes nothing
+        let h = House::new();
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        ceilings_of(&h, Some(50), None);
+        let said = h.undo().unwrap();
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
+        assert!(!said.contains("limit"), "{said}");
+    }
+
+    #[test]
+    fn undo_writes_nothing_when_the_ceilings_cannot_be_read_and_keeps_the_step() {
+        let h = House::new();
+        h.dinner(Some("Music"), None);
+        assert!(h.run().ok());
+        let (writes, levels) = (h.sp.writes().len(), (h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")));
+        h.store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+        assert!(h.undo().is_err());
+        assert_eq!((h.sp.writes().len(), (h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L"))), (writes, levels), "nothing was written");
+        assert_eq!(h.lead_of(&h.l), "RINCON_K", "the groups are left too");
+        assert!(h.store.load_scene_undo().unwrap().is_some(), "the step is kept");
+        h.store.fail_ceiling_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+        h.undo().unwrap();
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (10, 15));
+    }
+
+    #[test]
+    fn a_volume_that_undo_held_lower_is_not_taken_for_a_change_by_hand_when_undo_is_tried_again() {
+        let h = House::new();
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        ceilings_of(&h, Some(6), None);
+        // the write lands at 6 but answers with an error, so the step keeps the Kitchen
+        h.sp.error_after_landing("volume");
+        assert!(h.undo().is_err());
+        h.sp.answer_again();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 6);
+        assert!(h.store.load_scene_undo().unwrap().is_some());
+        let said = h.undo().unwrap();
+        assert!(!said.contains("changed since"), "{said}");
+        assert_eq!(h.sp.volume_of("RINCON_K"), 6);
+        assert!(h.store.load_scene_undo().unwrap().is_none(), "it is back: the step goes");
+    }
+
+    #[test]
+    fn undo_of_a_room_that_was_above_its_limit_before_the_scene_leaves_it_at_the_limit() {
+        let h = House::new();
+        h.sp.set_room_volume(&h.l, 30).unwrap();
+        ceilings_of(&h, None, Some(12));
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        assert_eq!(h.sp.volume_of("RINCON_L"), 12);
+        let said = h.undo().unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_L"), 12, "never back above the limit: {said}");
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10);
+        assert!(h.store.load_scene_undo().unwrap().is_none());
     }
 
     #[test]

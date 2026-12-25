@@ -6398,6 +6398,9 @@ scene-undo-gone = { $room } is not on the network now, so it is left as it is.
 # { $room } is a room name. { $level } is a volume.
 scene-undo-volume = { $room } is back at volume { $level }.
 
+# { $room } is a room name. { $level } is the volume it went back to. { $was } is the volume it had before the scene, which its volume limit now holds back.
+scene-undo-volume-limited = { $room } is back at volume { $level }, not { $was }, because of its volume limit.
+
 # { $room } is a room name. { $level } is the volume it should go back to. { $why } is the reason. { $command } is a command to type: keep it exactly as it is.
 scene-undo-failed-volume = Couldn't put the volume of { $room } back ({ $why }). Type { $command } to try this room again, or set the volume to { $level } yourself.
 
