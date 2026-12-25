@@ -83,6 +83,17 @@ impl Entry {
     pub fn how(&self) -> How {
         how(&self.uri, self.kind)
     }
+
+    /// Whether it can wait in the queue: a list, an album, or one song that is a file or a service's track. A radio station,
+    /// a line-in, the TV and any other single stream can't: they play now or not at all.
+    pub fn can_queue(&self) -> bool {
+        if self.how() == How::Queue {
+            return true;
+        }
+        let uri = self.uri.trim().to_ascii_lowercase();
+        let one_stream = STREAMS.iter().any(|s| uri.starts_with(s)) || uri.starts_with("x-rincon-stream:") || uri.starts_with("x-sonos-htastream:") || uri.starts_with("x-rincon:") || uri.starts_with("x-sonos-vli:");
+        self.kind == Kind::Song && !one_stream
+    }
 }
 
 /// One page of what the speaker listed.
@@ -181,6 +192,22 @@ mod tests {
         let e = Entry { title: "Radio".into(), uri: "x-sonosapi-stream:s1?sid=254&sn=SECRET1".into(), meta: "<desc id=\"cdudn\">SECRET2</desc>".into(), ..Default::default() };
         let text = format!("{e:?} {:#?}", vec![&e]);
         assert!(text.contains("Radio") && !text.contains("SECRET") && !text.contains("cdudn") && !text.contains("sid=254"), "{text}");
+    }
+
+    #[test]
+    fn only_lists_and_single_songs_can_wait_in_the_queue() {
+        let entry = |uri: &str, kind| Entry { uri: uri.into(), kind, ..Default::default() };
+        assert!(entry("x-rincon-cpcontainer:1006206cspotify%3aplaylist%3a1?sid=9", Kind::Playlist).can_queue());
+        assert!(entry("x-rincon-cpcontainer:1004206calbum", Kind::Album).can_queue());
+        assert!(entry("file:///jffs/settings/savedqueues.rsq#5", Kind::Playlist).can_queue());
+        assert!(entry("x-sonos-spotify:spotify%3atrack%3a1?sid=9", Kind::Song).can_queue());
+        // one stream, or something that isn't music in a list
+        assert!(!entry("x-sonosapi-stream:s1?sid=254", Kind::Radio).can_queue());
+        assert!(!entry("x-sonosapi-stream:s1?sid=254", Kind::Song).can_queue(), "a stream called a song is still a stream");
+        assert!(!entry("x-rincon-stream:RINCON_X01400", Kind::Song).can_queue(), "line-in");
+        assert!(!entry("x-sonos-htastream:RINCON_X:spdif", Kind::Song).can_queue(), "the TV");
+        assert!(!entry("x-rincon:RINCON_OTHER", Kind::Music).can_queue());
+        assert!(!entry("something-we-dont-know:1", Kind::Music).can_queue(), "when we can't tell, we don't offer it");
     }
 
     fn e(title: &str) -> Entry {

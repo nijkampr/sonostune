@@ -620,3 +620,17 @@ fn ids_that_are_not_the_librarys_stay_refused_and_a_song_that_is_not_there_says_
         }
     }
 }
+
+/// `--next` and `--yes` with a favourite are refused before any speaker is asked: with the network shut, a speaker search would say so instead.
+#[test]
+fn next_and_yes_with_what_they_do_not_fit_are_refused_in_plain_words_before_a_speaker_is_asked() {
+    let home = Home::new("next-needs");
+    let o = home.run(&["play", "song.mp3", "--next"]);
+    assert_eq!(o.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(said.contains("--next goes with --favourite or --playlist") && said.contains("sonostune play --favourite 2 --next") && said.contains("--add puts it at the end of the queue"), "{said}");
+    let o = home.run(&["play", "--favourite", "1", "--add", "--yes"]);
+    assert_eq!(o.status.code(), Some(1));
+    let said = String::from_utf8_lossy(&o.stderr).into_owned();
+    assert!(said.contains("--add never asks"), "{said}");
+}

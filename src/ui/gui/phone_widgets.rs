@@ -918,8 +918,13 @@ pub fn text_action_about(ui: &mut egui::Ui, label: &str, about: &str) -> Respons
 /// A text action in a row of them: the same padding at both sides of the word (about half the control height less 6), so the gaps between the
 /// words in the row are all the same, and none is narrower than the control height. The row must have no space of its own between them.
 pub fn text_action_even(ui: &mut egui::Ui, label: &str) -> Response {
+    text_action_even_about(ui, label, label)
+}
+
+/// The same, and a screen reader hears `about`.
+pub fn text_action_even_about(ui: &mut egui::Ui, label: &str, about: &str) -> Response {
     let pad = Size::here(ui).touch / 2.0 - 6.0;
-    text_action_in(ui, label, label, Some(pad))
+    text_action_in(ui, label, about, Some(pad))
 }
 
 fn text_action_in(ui: &mut egui::Ui, label: &str, about: &str, pad: Option<f32>) -> Response {

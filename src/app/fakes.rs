@@ -151,6 +151,12 @@ pub struct FakeSpeaker {
     queue_log: Mutex<Vec<String>>,
     fail_add: AtomicBool,
     fail_queue_size: AtomicBool,
+    /// How many queue entries one container (a playlist, an album) added with `insert_item_in_queue` turns into.
+    container_tracks: AtomicUsize,
+    /// `insert_item_in_queue` puts the entries in and then answers with an error: the answer was lost.
+    lose_answer: AtomicBool,
+    /// After `insert_item_in_queue` the queue can't be counted any more.
+    blind_after_insert: AtomicBool,
     /// The speaker's number for this state of the queue; every change moves it on.
     queue_update: AtomicU64,
     /// The track playing from the queue, counted from 1; 0 when none.
@@ -405,6 +411,9 @@ impl FakeSpeaker {
             queue_log: Mutex::new(Vec::new()),
             fail_add: AtomicBool::new(false),
             fail_queue_size: AtomicBool::new(false),
+            container_tracks: AtomicUsize::new(1),
+            lose_answer: AtomicBool::new(false),
+            blind_after_insert: AtomicBool::new(false),
             queue_update: AtomicU64::new(1),
             queue_current: AtomicUsize::new(0),
             refuse_edits: AtomicBool::new(false),
@@ -568,6 +577,22 @@ impl FakeSpeaker {
         Ok(())
     }
     /// Asking how big the queue is fails.
+    /// Make a container added by `insert_item_in_queue` open into this many tracks, as a playlist does on a speaker.
+    pub fn containers_hold(&self, tracks: usize) {
+        self.container_tracks.store(tracks, Ordering::SeqCst)
+    }
+    /// The speaker takes the item and then the answer is lost (an error comes back).
+    pub fn lose_answer(&self, on: bool) {
+        self.lose_answer.store(on, Ordering::SeqCst)
+    }
+    /// After the next `insert_item_in_queue` the queue can't be counted any more.
+    pub fn blind_after_insert(&self, on: bool) {
+        self.blind_after_insert.store(on, Ordering::SeqCst)
+    }
+    /// Set the number of the track that plays now (on the queue).
+    pub fn playing_track(&self, n: usize) {
+        self.queue_current.store(n, Ordering::SeqCst)
+    }
     pub fn fail_queue_size(&self, on: bool) {
         self.fail_queue_size.store(on, Ordering::SeqCst)
     }
@@ -1762,6 +1787,30 @@ impl QueueSpeaker for FakeSpeaker {
         self.queue_moved_on();
         self.items.lock().unwrap().push(item.clone());
         self.queue_log.lock().unwrap().push(format!("add item {}", item.uri));
+        Ok(())
+    }
+    fn insert_item_in_queue(&self, item: &Media, at: usize) -> R<()> {
+        if self.refuse_queue.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        if self.fail_add.load(Ordering::SeqCst) {
+            return Err("AddURIToQueue failed (HTTP 500)".into());
+        }
+        let mut q = self.queue.lock().unwrap();
+        let place = if at == 0 || at > q.len() { q.len() } else { at - 1 };
+        for i in 0..self.container_tracks.load(Ordering::SeqCst) {
+            q.insert(place + i, QueueEntry { uri: item.uri.clone(), info: TrackInfo::default() });
+        }
+        drop(q);
+        self.queue_moved_on();
+        self.items.lock().unwrap().push(item.clone());
+        self.queue_log.lock().unwrap().push(format!("insert {} at {at}", item.uri));
+        if self.blind_after_insert.load(Ordering::SeqCst) {
+            self.fail_queue_size.store(true, Ordering::SeqCst);
+        }
+        if self.lose_answer.load(Ordering::SeqCst) {
+            return Err("the answer never came (timed out)".into());
+        }
         Ok(())
     }
     fn play_queue(&self) -> R<()> {
@@ -3091,6 +3140,7 @@ impl QueueSpeaker for Arc<FakeSpeaker> {
     fn clear_queue(&self) -> R<()> { (**self).clear_queue() }
     fn add_to_queue(&self, items: &[QueueEntry]) -> R<()> { (**self).add_to_queue(items) }
     fn add_item_to_queue(&self, item: &Media) -> R<()> { (**self).add_item_to_queue(item) }
+    fn insert_item_in_queue(&self, item: &Media, at: usize) -> R<()> { (**self).insert_item_in_queue(item, at) }
     fn play_queue(&self) -> R<()> { (**self).play_queue() }
     fn read_queue(&self, start: usize, count: usize) -> R<QueuePage> { (**self).read_queue(start, count) }
     fn current_track(&self) -> R<Option<usize>> { (**self).current_track() }

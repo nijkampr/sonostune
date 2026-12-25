@@ -779,6 +779,9 @@ impl QueueSpeaker for DemoSpeaker {
     fn add_item_to_queue(&self, _item: &Media) -> R<()> {
         Err(Box::new(NoSound(msg!("demo-no-sound"))))
     }
+    fn insert_item_in_queue(&self, _item: &Media, _at: usize) -> R<()> {
+        Err(Box::new(NoSound(msg!("demo-no-sound"))))
+    }
     fn play_queue(&self) -> R<()> {
         let mut p = self.playing();
         if p.queue.is_empty() {

@@ -4,6 +4,15 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### A favourite or a playlist in the queue, without stopping the music
+
+- **`play --favourite 2 --add` puts it at the end of the queue.** `--next` puts it right after the track that plays now. Both also work with `--playlist`. What plays carries on, nothing in the queue is replaced or emptied, and nobody is asked. The answer says what went in, how many tracks, and which numbers they got.
+- **When no track is next, it goes to the end and says so.** If the speaker plays radio or the TV, `--next` puts the list at the end and says it won't play until you play the queue. With shuffle on, it goes right after the playing track in queue order, and the answer says it may not come next.
+- **A radio station, a line-in or the TV can't wait in the queue.** `--add` and `--next` say so and name what to do (leave the flag out), and nothing is changed. A room that plays together with another room is refused, as it is for `--queue`.
+- **If the speaker fails halfway or the answer is lost,** sonostune counts the queue again and says what it knows: nothing went in (try again), some tracks went in, or it can't tell. Look at the queue before you try again, so nothing is added twice.
+- **In the window and on the phone, a playlist, an album or a song has two small actions under its name:** **play next** and **add to the queue**. A tap on **play** does what it did. A radio station has neither.
+- **Not tried on a real speaker yet.** The requests are tested against fake answers only. How a streaming service's list shows in the queue count is not known.
+
 ### Your own sound in the four profiles
 
 - **Film, Music, Late and Party can hold your own sound.** `sonostune save music` (or the row of four names under **Save this sound**, or the name typed in the box) asks nothing on the command line and asks first in the window. The four stay where they are with the same names. Only the sound behind the name changes, for all rooms, in the buttons on Playing, automatic rules, `--for`, the small remote, the app icon, backups and shared profiles.
