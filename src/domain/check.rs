@@ -350,7 +350,8 @@ pub struct SpeakerLine {
     /// shown, not in the debug print either, and the unit id itself is not kept.
     pub unit_key: super::setup::UnitKey,
     /// The last number of the address, kept for the setup note to tell two rooms with one name apart. With the masked address it
-    /// is the whole local address, so it is never shown in the report and is left out of the debug print.
+    /// is the whole local address, so it is left out of the debug print. The report shows it in one place only: a line of the setup
+    /// check that has to tell two rooms with one name apart (`setup::compare`), as the troubleshooting page says.
     pub address_end: super::setup::AddressEnd,
 }
 
