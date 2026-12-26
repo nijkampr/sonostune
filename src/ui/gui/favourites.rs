@@ -689,7 +689,11 @@ impl Favourites {
         if let (Some((e, place)), true) = (add, self.adding.is_none()) {
             // adding replaces nothing, so it neither asks nor clears a question that is waiting. One at a time: until it answers, a second tap does nothing
             self.adding = Some(clean_text(&e.title));
-            let _ = self.job_tx.send(Job::Add(Box::new(e), place));
+            if self.job_tx.send(Job::Add(Box::new(e), place)).is_err() {
+                self.adding = None;
+                self.report = Some(super::worker_gone());
+                self.report_new = true;
+            }
         }
     }
 
@@ -735,7 +739,12 @@ impl Favourites {
             self.stop_look();
         }
         self.deleting = Some(confirm.doomed.clone());
-        let _ = self.job_tx.send(Job::Delete(confirm.doomed));
+        if self.job_tx.send(Job::Delete(confirm.doomed)).is_err() {
+            // the worker is gone and nothing was sent: no answer will come to free the page
+            self.deleting = None;
+            self.report = Some(super::worker_gone());
+            self.report_new = true;
+        }
     }
 
     /// The question about deleting a playlist goes away without an answer: Back, another room's page, a list that no longer has the playlist.
@@ -2328,6 +2337,42 @@ mod tests {
     use crate::app::favourites::PLAYLISTS;
 
     /// A page with the favourites and these Sonos playlists read, and the row of the first playlist open.
+    /// A page with one playlist whose worker is gone: nobody takes its jobs. `list_tx` still speaks for the worker's guard.
+    fn page_without_a_worker() -> (Sender<Found>, Sender<Said>, Favourites) {
+        let (list_tx, list_rx) = channel();
+        let (job_tx, job_rx) = channel::<Job>();
+        let (said_tx, said_rx) = channel();
+        drop(job_rx);
+        let mut f = Favourites::from_parts(list_rx, job_tx, said_rx, Arc::new(FakeSpeaker::new()), egui::Context::default());
+        f.list = Some(Vec::new());
+        f.playlists = Some(vec![sonos_playlist(1)]);
+        open_row(&mut f, 1);
+        (list_tx, said_tx, f)
+    }
+
+    #[test]
+    fn a_worker_that_stops_in_the_middle_of_a_delete_frees_the_page_and_says_so() {
+        let (list_tx, _said_tx, mut f) = page_without_a_worker();
+        f.deleting = Some(Doomed::of(&sonos_playlist(1), 1).unwrap());
+        assert!(f.drain().is_empty() && f.deleting.is_some(), "still on its way");
+        list_tx.send(Found::Died).unwrap();
+        let notes = f.drain();
+        assert!(matches!(notes.as_slice(), [Err(e)] if *e == msg!("window-worker-gone")), "{notes:?}");
+        assert!(f.deleting.is_none(), "the actions are not dimmed for good");
+    }
+
+    #[test]
+    fn a_job_that_nobody_takes_does_not_dim_the_page_for_good() {
+        let (_list_tx, _said_tx, mut f) = page_without_a_worker();
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f));
+        answer(&window, &mut f, "delete");
+        assert!(f.deleting.is_none());
+        assert_eq!(f.report, Some(msg!("window-worker-gone")), "and the page says why nothing happened");
+        tap_word(&window, &mut f, "add to the queue");
+        assert!(f.adding.is_none());
+    }
+
     #[test]
     fn how_a_delete_ended_is_scrolled_into_view_once() {
         let (_sp, mut f) = deletable(30);

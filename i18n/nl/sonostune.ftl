@@ -7555,7 +7555,7 @@ window-playlist-delete-no = De speaker zei nee tegen het verwijderen van "{ $tit
 # { $title } is a playlist name. { $button } is the name of the button that reads the list again (window-phone-favourites-reload). The speaker said yes but the list still has it.
 window-playlist-delete-still-there = De speaker zei ja, maar "{ $title }" staat nog in zijn lijst. Kies '{ $button }' om dat te controleren en probeer het dan nog eens als de lijst er nog staat.
 # { $title } is a playlist name. The answer got lost and the list still has the playlist.
-window-playlist-delete-lost = De speaker gaf geen antwoord en "{ $title }" staat nog in zijn lijst, dus de lijst is niet verwijderd. Probeer het nog eens.
+window-playlist-delete-lost = De speaker gaf geen antwoord en "{ $title }" staat nog in zijn lijst, dus de afspeellijst is niet verwijderd. Probeer het nog eens.
 # { $title } is a playlist name. The speaker said yes but the list could not be read afterwards. The page reads it again.
 window-playlist-delete-cant-tell = De speaker zei ja, maar zijn lijst kon daarna niet worden gelezen, dus we weten niet of "{ $title }" weg is. De lijst wordt opnieuw gelezen. Staat de afspeellijst er nog, probeer het dan nog eens.
 # { $title } is a playlist name. The answer got lost and the list could not be read either. The page reads it again.
