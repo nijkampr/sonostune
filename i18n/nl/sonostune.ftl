@@ -7544,7 +7544,7 @@ window-playlist-delete-tip = Verwijdert de Sonos-afspeellijst { $title } van de 
 window-playlist-delete-title = De afspeellijst verwijderen?
 # The answer that deletes it.
 window-playlist-delete-yes = Verwijderen
-# The answer that leaves the playlist as it is. It comes first and is the safe one.
+# The answer that leaves the playlist as it is, the safe one. On the phone it comes first; on the computer Delete is left of it.
 window-playlist-delete-keep = Houden
 # { $title } is a playlist name. A quiet line in the open row while the speaker deletes it.
 window-playlist-deleting = { $title } wordt verwijderd.
