@@ -168,6 +168,16 @@ fn read_playlists_apart(requests: Receiver<()>, found: Sender<Found>, ctx: egui:
     }
 }
 
+/// Tell the page how a delete ended, and have the playlists read again when what is shown may be wrong. The ending goes first and always: the
+/// delete may have gone through, also when the thread that reads the playlists is gone.
+fn tell_deleted(said: &Sender<Said>, read: &Sender<()>, doomed: Doomed, outcome: Outcome) {
+    let reread = outcome.reread();
+    let _ = said.send(Said::Deleted(doomed, outcome));
+    if reread {
+        let _ = read.send(());
+    }
+}
+
 /// What a draw of the rows picked: a play, an add, the Queue word of a row, or a look inside a playlist (or closing one).
 #[derive(Default)]
 struct Picked {
@@ -402,11 +412,7 @@ impl Favourites {
                     }
                     Job::Delete(doomed) => {
                         let outcome = Outcome::run(&*sp, &doomed, crate::adapters::demo::active());
-                        // the playlists are read again first when what is shown may be wrong, so the page does not keep a playlist that is gone
-                        if outcome.reread() && read_tx.send(()).is_err() {
-                            break;
-                        }
-                        let _ = said_tx.send(Said::Deleted(doomed, outcome));
+                        tell_deleted(&said_tx, &read_tx, doomed, outcome);
                     }
                     Job::Play(entry, agreed) => {
                         let entry = *entry;
@@ -2348,6 +2354,24 @@ mod tests {
         f.playlists = Some(vec![sonos_playlist(1)]);
         open_row(&mut f, 1);
         (list_tx, said_tx, f)
+    }
+
+    #[test]
+    fn how_a_delete_ended_is_said_also_when_the_thread_that_reads_the_playlists_is_gone() {
+        let doomed = || Doomed::of(&sonos_playlist(1), 1).unwrap();
+        let (_list_tx, said_tx, mut f) = page_without_a_worker();
+        let (read_tx, read_rx) = channel();
+        drop(read_rx);
+        f.deleting = Some(doomed());
+        tell_deleted(&said_tx, &read_tx, doomed(), Outcome::Done("gone".into()));
+        f.drain();
+        assert_eq!((f.report.as_deref(), f.deleting.is_none()), (Some("gone"), true));
+        // with that thread there, it is asked to read again only when the list may have changed
+        let (read_tx, read_rx) = channel();
+        tell_deleted(&said_tx, &read_tx, doomed(), Outcome::SaidNo);
+        assert!(read_rx.try_recv().is_err());
+        tell_deleted(&said_tx, &read_tx, doomed(), Outcome::Changed);
+        assert!(read_rx.try_recv().is_ok());
     }
 
     #[test]
