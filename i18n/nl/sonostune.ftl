@@ -7208,8 +7208,8 @@ gather-left-playing = { $count ->
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
 gather-left-session = { $count ->
-    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, stopt de sessie en sonostune kan hem niet terugzetten, dus die is overgeslagen.
-   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, stopt de sessie en sonostune kan hem niet terugzetten, dus die zijn overgeslagen.
+    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, stopt de sessie en ook de muziek daarvan, en sonostune kan hem niet terugzetten, dus die is overgeslagen.
+   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, stoppen de sessies en ook de muziek daarvan, en sonostune kan ze niet terugzetten, dus die zijn overgeslagen.
   }
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
@@ -7352,8 +7352,8 @@ window-gather-offer-line-in = { $count ->
 
 # { $count } is how many rooms. { $rooms } is a list of room names.
 window-gather-offer-session = { $count ->
-    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, stopt de sessie en sonostune kan hem niet terugzetten.
-   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, stoppen de sessies en sonostune kan ze niet terugzetten.
+    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, stopt de sessie en ook de muziek daarvan, en sonostune kan hem niet terugzetten.
+   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, stoppen de sessies en ook de muziek daarvan, en sonostune kan ze niet terugzetten.
   }
 
 # { $count } is how many rooms. { $rooms } is a list of room names.

@@ -2252,6 +2252,12 @@ impl Session {
         self.gather_offer = Some(offer);
     }
 
+    /// The actions under this room's row are unfolded, as after a tap on the row (tests).
+    #[cfg(test)]
+    pub(super) fn open_rooms_actions(&mut self) {
+        self.rooms_page.open.actions = true;
+    }
+
     /// Whether the question about rooms that were left out is open (tests).
     #[cfg(test)]
     pub(super) fn gather_offer_open(&self) -> bool {

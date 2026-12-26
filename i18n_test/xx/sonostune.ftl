@@ -7129,8 +7129,8 @@ gather-left-playing = { $count ->
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
 gather-left-session = { $count ->
-    [one] xx: { $rooms } holds a session from another app (the Spotify app or AirPlay). Joining would end it, and sonostune can't put it back, so it was left out.
-   *[other] xx: { $rooms } hold a session from another app (the Spotify app or AirPlay). Joining would end it, and sonostune can't put it back, so they were left out.
+    [one] xx: { $rooms } holds a session from another app (the Spotify app or AirPlay). Joining would end it and stop its music, and sonostune can't put it back, so it was left out.
+   *[other] xx: { $rooms } hold a session from another app (the Spotify app or AirPlay). Joining would end it and stop its music, and sonostune can't put it back, so they were left out.
   }
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
@@ -7273,8 +7273,8 @@ window-gather-offer-line-in = xx: { $count ->
 
 # { $count } is how many rooms. { $rooms } is a list of room names.
 window-gather-offer-session = xx: { $count ->
-    [one] xx: { $rooms } holds a session from another app (the Spotify app or AirPlay). If it joins, the session ends and sonostune can't put it back.
-   *[other] xx: { $rooms } hold a session from another app (the Spotify app or AirPlay). If they join, the sessions end and sonostune can't put them back.
+    [one] xx: { $rooms } holds a session from another app (the Spotify app or AirPlay). If it joins, the session ends, any music from it stops, and sonostune can't put it back.
+   *[other] xx: { $rooms } hold a session from another app (the Spotify app or AirPlay). If they join, the sessions end, any music from them stops, and sonostune can't put them back.
   }
 
 # { $count } is how many rooms. { $rooms } is a list of room names.

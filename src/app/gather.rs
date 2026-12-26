@@ -324,8 +324,9 @@ fn own_state(room: &Player, open: Open, yes: &Yes) -> Result<bool, Why> {
     let why = match n.source {
         Source::Tv => Some(Why::Tv),
         Source::LineIn => Some(Why::LineIn),
-        _ if matches!(n.state, Play::Playing | Play::Busy) => Some(Why::Playing),
+        // a session from another app has its own loss, whether it plays or not; a room whose address can't be read counts as playing
         _ if super::session::looking(&*speaker).is_some() => Some(Why::Session),
+        _ if matches!(n.state, Play::Playing | Play::Busy) => Some(Why::Playing),
         _ => None,
     };
     match why {
@@ -765,6 +766,22 @@ mod tests {
         assert_eq!(r.left_out, [("Kitchen".to_string(), Why::Session)]);
         assert!(r.text().contains("can't put it back"), "{}", r.text());
         assert_eq!(h.go(&["Kitchen"], true).unwrap().joined, ["Kitchen"]);
+    }
+
+    #[test]
+    fn a_room_that_plays_a_session_from_another_app_is_left_out_as_a_session_and_not_as_playing() {
+        let h = House::new();
+        h.at("Kitchen").plays_session("x-sonos-vli:RINCON_K:2,spotify:abc");
+        h.at("Kitchen").set_now(NowPlaying { state: Play::Playing, source: Source::Spotify, ..NowPlaying::default() });
+        let r = h.go(&["Kitchen"], false).unwrap();
+        assert_eq!(r.left_out, [("Kitchen".to_string(), Why::Session)]);
+        assert!(r.text().contains("Joining would end it and stop its music, and sonostune can't put it back"), "{}", r.text());
+        assert!(h.sp.changes().is_empty());
+        assert_eq!(h.go(&["Kitchen"], true).unwrap().joined, ["Kitchen"]);
+        // radio plays on its own and is not a session
+        let h = House::new();
+        h.at("Kitchen").set_now(NowPlaying { state: Play::Playing, source: Source::Radio, ..NowPlaying::default() });
+        assert_eq!(h.go(&["Kitchen"], false).unwrap().left_out, [("Kitchen".to_string(), Why::Playing)]);
     }
 
     #[test]
