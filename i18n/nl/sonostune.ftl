@@ -7472,7 +7472,7 @@ window-inside-song = { $number }. { $title }
 window-filter-hint = filter op naam
 window-filter-tip = Typ een deel van een naam om alleen de favorieten en afspeellijsten te tonen met dat in hun naam. Hoofdletters en accenten maken niet uit.
 # { $query } is what the person typed.
-window-filter-none = Niets hier heet "{ $query }".
+window-filter-none = Niets gevonden met "{ $query }" in de naam.
 window-filter-clear = Wis het filter
 
 # { $command } is the command to run again. The second sentence of inside-gone on the command line.

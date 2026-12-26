@@ -211,6 +211,8 @@ pub struct FakeSpeaker {
     items: Mutex<Vec<Media>>,
     /// The most it lists in one answer.
     page_limit: Mutex<usize>,
+    /// The speaker leaves out the total of a list: the answer's total is only as long as the entries in it (what the real reader makes of it).
+    list_without_total: AtomicBool,
     /// How many Browse calls were made, as (id, start, count).
     browses: Mutex<Vec<(String, usize, usize)>>,
     refuse_library: AtomicBool,
@@ -463,6 +465,7 @@ impl FakeSpeaker {
             library: Mutex::new(BTreeMap::new()),
             items: Mutex::new(Vec::new()),
             page_limit: Mutex::new(usize::MAX),
+            list_without_total: AtomicBool::new(false),
             browses: Mutex::new(Vec::new()),
             refuse_library: AtomicBool::new(false),
             refuse_lists: Mutex::new(Vec::new()),
@@ -1055,6 +1058,10 @@ impl FakeSpeaker {
     pub fn list_at_most(&self, n: usize) {
         *self.page_limit.lock().unwrap() = n;
     }
+    /// Its answers to a list leave out the total number (TotalMatches).
+    pub fn list_without_total(&self, on: bool) {
+        self.list_without_total.store(on, Ordering::SeqCst)
+    }
     pub fn browses(&self) -> Vec<(String, usize, usize)> {
         self.browses.lock().unwrap().clone()
     }
@@ -1267,7 +1274,8 @@ impl Speaker for FakeSpeaker {
         }
         let n = count.min(*self.page_limit.lock().unwrap());
         let entries: Vec<_> = all.iter().skip(start).take(n).cloned().collect();
-        Ok(crate::domain::library::Page { returned: entries.len(), total: all.len(), entries })
+        let total = if self.list_without_total.load(Ordering::SeqCst) { entries.len() } else { all.len() };
+        Ok(crate::domain::library::Page { returned: entries.len(), total, entries })
     }
     fn play_media(&self, item: &Media) -> R<()> {
         if self.refuse_queue.load(Ordering::SeqCst) {

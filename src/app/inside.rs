@@ -140,11 +140,13 @@ pub fn look(sp: &dyn Speaker, entry: &Entry, within: Duration, stop: &dyn Fn() -
     let until = Instant::now() + within;
     let mut inside = Inside { id: id.clone(), title: title.clone(), songs: Vec::new(), total: 0, left_out: 0, more: false, cut: Cut::Limit };
     let mut start = 0;
+    let mut unsure_end = false;
     loop {
         if stop() {
             return Err(msg!("inside-stopped", title = title.as_str()).into());
         }
-        let page = match sp.browse(&id, start, PAGE.min(MOST - start)) {
+        let asked = PAGE.min(MOST - start);
+        let page = match sp.browse(&id, start, asked) {
             Ok(p) => p,
             // the first part can't be read: that is an error. A later part: the songs read so far are shown, with a note that the rest is missing
             Err(e) if start == 0 || stop() => return Err(failed(sp, &id, &title, &*e, until, stop)),
@@ -153,7 +155,6 @@ pub fn look(sp: &dyn Speaker, entry: &Entry, within: Duration, stop: &dyn Fn() -
                 break;
             }
         };
-        inside.total = page.total;
         inside.left_out += page.returned.saturating_sub(page.entries.len());
         for e in page.entries {
             let number = inside.songs.len() + 1;
@@ -162,20 +163,26 @@ pub fn look(sp: &dyn Speaker, entry: &Entry, within: Duration, stop: &dyn Fn() -
             inside.songs.push(Song { number, title, artist: named(&e.artist), album: named(&e.album) });
         }
         start += page.returned;
+        // a speaker that leaves out the total makes it only as long as this page (and a total that shrank can be less than what is read)
+        let total_unknown = page.returned >= asked && page.total <= page.returned;
+        inside.total = page.total.max(start);
         if page.returned == 0 {
             // the speaker says there are more and gives none: what is here is all it gave
             inside.cut = Cut::Short;
             break;
         }
-        if start >= page.total {
+        // a full page proves nothing about the end when the total is unknown: the next page, shorter than asked or empty, ends the read
+        if start >= inside.total && !total_unknown {
             break;
         }
         if start >= MOST || Instant::now() >= until {
             inside.cut = Cut::Limit;
+            // with no total, a full last page at the limit may not be the last
+            unsure_end = total_unknown;
             break;
         }
     }
-    inside.more = start < inside.total;
+    inside.more = start < inside.total || unsure_end;
     // an id that is not there answers with nothing on some speakers: an empty answer is checked against the list before it is believed
     if inside.songs.is_empty() && inside.left_out == 0 && gone(sp, &id) {
         return Err(Gone { title }.into());
@@ -480,5 +487,88 @@ mod tests {
         let sp = speaker(3);
         let e = look(&sp, &playlist(7, "Old mix"), LONG, &never).unwrap_err();
         assert!(e.downcast_ref::<Gone>().is_some());
+    }
+
+    #[test]
+    fn a_total_that_grows_between_pages_is_followed_and_every_song_is_read() {
+        let sp = speaker(150);
+        sp.list_at_most(100);
+        let calls = std::cell::Cell::new(0);
+        // someone adds songs after the first page was read
+        let stop = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                sp.put_library("SQ:1", (1..=250).map(song).collect());
+            }
+            false
+        };
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &stop).unwrap();
+        assert_eq!((inside.songs.len(), inside.total, inside.more), (250, 250, false), "{inside:?}");
+        assert_eq!(inside.songs[249].number, 250);
+    }
+
+    #[test]
+    fn a_total_that_shrinks_between_pages_ends_the_read_at_the_new_end() {
+        let sp = speaker(250);
+        sp.list_at_most(100);
+        let calls = std::cell::Cell::new(0);
+        let stop = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                sp.put_library("SQ:1", (1..=120).map(song).collect());
+            }
+            false
+        };
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &stop).unwrap();
+        assert_eq!((inside.songs.len(), inside.total, inside.more), (120, 120, false), "{inside:?}");
+        assert!(inside.notes().is_empty());
+    }
+
+    #[test]
+    fn a_total_that_shrinks_below_what_was_read_is_not_a_part_and_does_not_panic() {
+        let sp = speaker(250);
+        sp.list_at_most(100);
+        let calls = std::cell::Cell::new(0);
+        let stop = || {
+            calls.set(calls.get() + 1);
+            if calls.get() == 2 {
+                sp.put_library("SQ:1", (1..=60).map(song).collect());
+            }
+            false
+        };
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &stop).unwrap();
+        assert_eq!(inside.songs.len(), 100, "what was read is kept");
+        assert!(!inside.more && inside.notes().is_empty(), "{inside:?}");
+        assert_eq!(sp.browses().iter().filter(|(id, _, _)| id == "SQ:1").count(), 2, "it stops asking once the list ends");
+    }
+
+    #[test]
+    fn a_speaker_that_leaves_out_the_total_still_gives_a_list_of_more_than_one_page() {
+        let sp = speaker(250);
+        sp.list_at_most(100);
+        sp.list_without_total(true);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!((inside.songs.len(), inside.more), (250, false), "{inside:?}");
+        assert_eq!(inside.total, 250);
+        assert_eq!(inside.songs[249].number, 250);
+        // a list of exactly one full page: one more page is asked and it is empty
+        let one = speaker(100);
+        one.list_without_total(true);
+        let inside = look(&one, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!((inside.songs.len(), inside.more), (100, false));
+        assert_eq!(one.browses().iter().filter(|(id, _, _)| id == "SQ:1").count(), 2);
+    }
+
+    #[test]
+    fn a_speaker_that_leaves_out_the_total_is_read_up_to_the_most_and_says_it_is_a_part() {
+        let sp = speaker(MOST + 120);
+        sp.list_without_total(true);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!(inside.songs.len(), MOST);
+        assert!(inside.more && inside.cut == Cut::Limit, "{inside:?}");
+        let short = speaker(7);
+        short.list_without_total(true);
+        let inside = look(&short, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!((inside.songs.len(), inside.more), (7, false));
     }
 }

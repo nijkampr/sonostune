@@ -326,6 +326,17 @@ impl Favourites {
         }
     }
 
+    /// A row that is open stays open only while its favourite or playlist is in the lists: when a read of the lists no longer has it, the row
+    /// closes, and the look under it ends and its read stops.
+    fn close_if_gone(&mut self) {
+        let Some(key) = self.open.clone() else { return };
+        let listed = |l: &Option<Vec<Entry>>| l.as_ref().is_some_and(|l| l.iter().any(|e| (e.id.clone(), e.uri.clone()) == key));
+        if !listed(&self.list) && !listed(&self.playlists) {
+            self.open = None;
+            self.sync_look();
+        }
+    }
+
     /// Read the songs of a Sonos playlist on a thread of its own, so the page never waits on the speaker. A look that was open is stopped.
     fn start_look(&mut self, entry: Entry) {
         self.stop_look();
@@ -374,6 +385,9 @@ impl Favourites {
                 Found::Playlists(Err(e)) => self.playlists_problem = Some(e),
                 Found::Died => gone = true,
             }
+        }
+        if self.list.is_some() || self.playlists.is_some() {
+            self.close_if_gone();
         }
         let mut notes = Vec::new();
         if gone && !std::mem::replace(&mut self.ended, true) {
@@ -1726,7 +1740,7 @@ mod tests {
         let window = narrow::Window::new();
         let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
         let w = words(&frame);
-        assert!(w.iter().any(|t| t == "Nothing here is called \"zzz\"."), "{w:?}");
+        assert!(w.iter().any(|t| t == "Nothing has \"zzz\" in its name."), "{w:?}");
         assert_eq!(w.iter().filter(|t| t.eq_ignore_ascii_case("clear the filter")).count(), 1, "{w:?}");
         assert!(!w.iter().any(|t| t.starts_with("Station")), "{w:?}");
         assert_eq!(narrow::problem(&frame), None);
@@ -1784,7 +1798,7 @@ mod tests {
             assert!(until_seen(&narrow::Window::new(), &mut f, &songs_are_in));
             f.query = "zzz".into();
             let w = words(&narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den")));
-            assert!(w.iter().any(|t| t.to_lowercase().starts_with("xx: nothing here is called")), "{w:?}");
+            assert!(w.iter().any(|t| t.to_lowercase().starts_with("xx: nothing has")), "{w:?}");
             f.query.clear();
             let w = words(&narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den")));
             assert!(w.iter().any(|t| t.to_lowercase().starts_with("xx: 1. song 1")), "{w:?}");
@@ -2018,5 +2032,66 @@ mod tests {
         assert_eq!(song_lines(&words(&tall(&mut f))), 500);
         let all = time(&mut f);
         eprintln!("FRAME 50 songs: {first:?}, 500 songs: {all:?}");
+    }
+
+    #[test]
+    fn a_filter_that_hides_the_open_row_and_is_then_cleared_shows_the_songs_again_under_the_same_row() {
+        let (_sp, mut f, window) = open_playlist(3);
+        let rows_with_songs = |w: &[String]| (w.iter().filter(|t| *t == "1. Song 1").count(), w.iter().filter(|t| t.eq_ignore_ascii_case("close the list")).count());
+        assert_eq!(rows_with_songs(&settled_words(&window, &mut f)), (1, 1));
+        // nothing matches: the open row is gone from the page, and its songs with it
+        f.query = "zzz".into();
+        let w = settled_words(&window, &mut f);
+        assert_eq!(rows_with_songs(&w), (0, 0), "{w:?}");
+        assert!(f.open.is_some() && f.looking.is_some(), "the row is hidden, not closed");
+        // another playlist matches: the songs do not land under it
+        f.query = "mix 2".into();
+        let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let w = words(&frame);
+        assert!(w.iter().any(|t| t == "Mix 2") && !w.iter().any(|t| t == "Mix 1"), "{w:?}");
+        assert_eq!(rows_with_songs(&w), (0, 0), "{w:?}");
+        assert!(!w.iter().any(|t| t.eq_ignore_ascii_case("play next")), "the other row is not open: {w:?}");
+        // cleared: the songs are back under Mix 1 and under nothing else
+        f.query.clear();
+        let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let w = words(&frame);
+        assert_eq!(rows_with_songs(&w), (1, 1), "{w:?}");
+        assert_eq!(w.iter().filter(|t| t.eq_ignore_ascii_case("play next")).count(), 1, "only the open row has its actions: {w:?}");
+        let (mix1, mix2, songs) = (y_of(&frame, "Mix 1"), y_of(&frame, "Mix 2"), y_of(&frame, "1. Song 1"));
+        assert!(mix1 < songs && songs < mix2, "the songs sit between Mix 1 and Mix 2: {mix1} {songs} {mix2}");
+    }
+
+    #[test]
+    fn a_reload_that_no_longer_has_the_open_playlist_closes_the_look_and_stops_its_read() {
+        let (sp, mut f, window) = open_playlist(3);
+        let stop = f.looking.as_ref().unwrap().stop.clone();
+        // a reload that still has it changes nothing
+        f.job_tx.send(Job::Reload).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        let playlist_reads = |sp: &FakeSpeaker| sp.browses().iter().filter(|(id, _, _)| id == crate::app::favourites::PLAYLISTS).count();
+        while playlist_reads(&sp) < 2 && Instant::now() < until {
+            draw(&window, &mut f);
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        draw(&window, &mut f);
+        f.drain();
+        assert!(f.open.is_some(), "open");
+        assert!(f.looking.is_some(), "looking");
+        assert!(!stop.load(Ordering::SeqCst), "stop");
+        // the playlist is deleted on the speaker, and the list is read again
+        sp.put_library(crate::app::favourites::PLAYLISTS, vec![sonos_playlist(2)]);
+        f.job_tx.send(Job::Reload).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.open.is_some() && Instant::now() < until {
+            draw(&window, &mut f);
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(f.open.is_none() && f.looking.is_none(), "the row is gone, so is the look");
+        assert!(stop.load(Ordering::SeqCst), "the read was told to stop");
+        let w = settled_words(&window, &mut f);
+        assert!(w.iter().any(|t| t == "Mix 2") && song_lines(&w) == 0 && !w.iter().any(|t| t.eq_ignore_ascii_case("close the list")), "{w:?}");
     }
 }
