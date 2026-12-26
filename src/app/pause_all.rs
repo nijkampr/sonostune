@@ -214,6 +214,12 @@ pub fn pause_all(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, at: u64)
     report
 }
 
+/// Is there a room that a resume could start again? An entry that is too old does not count, as a resume leaves it out.
+/// A list that can't be read says no.
+pub fn waiting(store: &dyn Store, at: u64) -> bool {
+    store.load_paused().is_ok_and(|l| l.iter().any(|p| !paused::expired(p, at)))
+}
+
 fn resume_one(sp: &dyn Speaker, ours: Option<&str>, p: &Paused) -> Resuming {
     let Ok(n) = playback::read(sp, ours) else { return Resuming::Unreached };
     if n.state != Play::Paused || matches!(n.source, Source::Following(_)) || paused::fingerprint(&n) != p.seen {
@@ -706,6 +712,18 @@ mod tests {
         assert!(report.failed[0].starts_with("Couldn't reach B"), "{:?}", report.failed);
         assert!(report.failed[1].starts_with("D: "), "{:?}", report.failed);
         assert_eq!(kept(&store), ["A", "C", "E"]);
+    }
+
+    #[test]
+    fn a_room_waits_for_a_resume_until_its_pause_is_a_day_old() {
+        let store = MemStore::default();
+        assert!(!waiting(&store, AT), "nothing was paused");
+        let den = speaker("Den", "D", playing("Tune", Source::Queue));
+        pause_all(&store, &refs(&[&den]), &none, AT);
+        let day = 24 * 60 * 60;
+        assert!(waiting(&store, AT) && waiting(&store, AT + day));
+        assert!(!waiting(&store, AT + day + 1), "a resume would leave it out too");
+        assert!(resume_all(&store, &refs(&[&den]), &none, AT + day + 1).done.is_empty());
     }
 
     #[test]

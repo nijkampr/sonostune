@@ -1638,7 +1638,7 @@ impl Session {
         // rooms are waiting to be started again by "resume what I paused": read again on every round of the reader,
         // so a `pause --all` or `resume --all` from the command line shows up too
         let busy = Busy::default();
-        let paused_any = Arc::new(AtomicBool::new(store().load_paused().is_ok_and(|l| !l.is_empty())));
+        let paused_any = Arc::new(AtomicBool::new(pause_all::waiting(&*store(), crate::app::recover::unix_now())));
         let ceiling_seen = Arc::new(std::sync::atomic::AtomicI64::new(ceiling::standing(&*store(), &uuid_now).ok().flatten().unwrap_or(0)));
         {
             let (sp, stop, ctx, paused_any, ceiling_seen, uuid_now) = (sp.clone(), stop.clone(), ctx.clone(), paused_any.clone(), ceiling_seen.clone(), uuid_now.clone());
@@ -1676,7 +1676,7 @@ impl Session {
                     if levels_tx.send(if grouped { volume::levels(&*sp) } else { None }).is_err() {
                         break;
                     }
-                    paused_any.store(store().load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
+                    paused_any.store(pause_all::waiting(&*store(), crate::app::recover::unix_now()), Ordering::SeqCst);
                     ceiling_seen.store(ceiling::standing(&*store(), &uuid_now).map_or(-1, |c| c.unwrap_or(0)), Ordering::SeqCst);
                     ctx.request_repaint();
                     match wake_rx.recv_timeout(pace.every(Duration::from_millis(1500))) {
@@ -1850,7 +1850,7 @@ impl Session {
                         Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, if cfg!(target_os = "android") { ceiling::Via::Phone } else { ceiling::Via::Window }),
                         Cmd::PauseAll | Cmd::ResumeAll => answer_rooms(&rooms_done_tx, rooms_key.clone(), || {
                             let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
-                            paused_any.store(store.load_paused().is_ok_and(|l| !l.is_empty()), Ordering::SeqCst);
+                            paused_any.store(pause_all::waiting(&*store, crate::app::recover::unix_now()), Ordering::SeqCst);
                             said
                         }),
                         Cmd::PlayLink(text) => web::prepare(&WebLinks, &text).and_then(|ready| {

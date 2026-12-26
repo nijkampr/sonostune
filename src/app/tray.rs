@@ -17,7 +17,6 @@ use super::ports::{LockOutcome, Network, Speaker, Store};
 use super::rooms;
 use super::volume;
 use crate::domain::now::clean_text;
-use crate::domain::paused;
 use crate::domain::{NowPlaying, Play, Player, Source};
 use crate::i18n::msg;
 use crate::R;
@@ -581,7 +580,7 @@ impl<'a> Worker<'a> {
         let keys = KeysLine { on: self.store.load_media_keys(), refused: self.keys_refused.clone() };
         // read at each look, like the window does: a `pause --all` or `resume --all` from the command line shows up too
         let at = (self.around.now)();
-        let resume = self.store.load_paused().is_ok_and(|l| l.iter().any(|p| !paused::expired(p, at)));
+        let resume = pause_all::waiting(self.store, at);
         menu_with(&view, self.note.as_ref().map(|(n, _)| n), &keys, &EverywhereLines { allowed: self.everywhere, resume })
     }
 
@@ -870,7 +869,7 @@ pub fn take_lock(store: &dyn Store) -> R<Option<Box<dyn Send>>> {
 mod tests {
     use super::*;
     use crate::app::fakes::{FakeSpeaker, MemStore};
-    use crate::domain::Controls;
+    use crate::domain::{paused, Controls};
     use std::sync::Arc;
 
     fn room(name: &str, uuid: &str) -> Player {

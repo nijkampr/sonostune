@@ -7,6 +7,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 ### Pause everywhere in the small remote
 
 - **The small remote's menu has Pause everywhere and Resume what I paused.** Pause everywhere shows when more than one room is known, also when the controlled room does not answer or none is picked yet. Resume shows while rooms wait to be started again. The rooms are looked for at the click. What it says (a room that did not answer, a TV left alone, a room someone started since) is at the top of the menu, in the same words as the window. The demo has neither line.
+- **The window and the phone no longer offer Resume what I paused for a pause of more than a day ago.** Resume leaves those rooms alone, so the button had nothing to start.
 
 ### Look inside a Sonos playlist, and filter the favourites
 
