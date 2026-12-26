@@ -230,17 +230,24 @@ pub(super) fn queue_place(add: bool, next: bool) -> Option<favourites::Place> {
 }
 
 /// Put a favourite or a Sonos playlist in the queue of the room that leads the group of `picked` (the room itself when it
-/// leads or plays alone), and say so. The text is what the command prints: the note about the leader, then what was added.
+/// leads or plays alone). The note about the leader goes to `say` before anything else is asked of the speaker, so an error that
+/// names the leader's room has its reason above it. The text returned is what was added.
 #[doc(hidden)]
-pub fn add_to_queue(net: &dyn Network, picked: UpnpSpeaker, favourite: bool, query: &str, place: favourites::Place) -> R<String> {
+pub fn add_to_queue(net: &dyn Network, picked: UpnpSpeaker, favourite: bool, query: &str, place: favourites::Place, say: &mut dyn FnMut(&str)) -> R<String> {
     let (lead_sp, lead) = leading(net, picked)?;
+    if let Some(note) = lead.queue() {
+        say(&note);
+    }
     let (noun, list) = if favourite { ("favourite", favourites::favourites(&lead_sp)?) } else { ("playlist", favourites::playlists(&lead_sp)?) };
     let entry = library::pick(&list, noun, query)?;
-    let added = favourites::add(&lead_sp, entry, place)?.words();
-    Ok(match lead.queue() {
-        Some(note) => format!("{note}\n{added}"),
-        None => added,
-    })
+    match favourites::add(&lead_sp, entry, place) {
+        Ok(added) => Ok(added.words()),
+        // the command line names its own flag for the end of the queue
+        Err(e) => match e.downcast_ref::<favourites::NoTrackNumber>() {
+            Some(t) => Err(t.for_command(favourites::Place::End.flag()).into()),
+            None => Err(e),
+        },
+    }
 }
 
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
@@ -252,7 +259,7 @@ pub(super) fn play_library(room: Option<&str>, favourite: bool, query: &str, yes
         return Err(msg!("cli-add-no-yes").into());
     }
     if let Some(place) = place {
-        println!("{}", add_to_queue(&UpnpNetwork, speaker(room)?, favourite, query, place)?);
+        println!("{}", add_to_queue(&UpnpNetwork, speaker(room)?, favourite, query, place, &mut |note| println!("{note}"))?);
         return Ok(());
     }
     let (sp, lead) = playing_speaker(room)?;

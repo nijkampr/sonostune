@@ -1,5 +1,5 @@
-//! The Sonos favourites: a short list with a play button each. The speaker
-//! keeps the list, so no account is needed here.
+//! The Sonos favourites, and under them the Sonos playlists: a short list with a play button each. The speaker
+//! keeps both lists, so no account is needed here.
 //!
 //! The speaker is read once on a worker thread (when the window opens, and
 //! again on "reload"), so the window never waits on the network. A playlist
@@ -37,13 +37,31 @@ enum Said {
     Ask(Box<Entry>, Replacing),
 }
 
+/// What a read of the speaker found: each list comes on its own, so one that is slow or can't be read doesn't hold back the other.
+enum Found {
+    Favourites(Result<Vec<Entry>, String>),
+    Playlists(Result<Vec<Entry>, String>),
+}
+
+/// What a draw of the rows picked: a play, an add, or the Queue word of a row.
+#[derive(Default)]
+struct Picked {
+    play: Option<Entry>,
+    add: Option<(Entry, Place)>,
+    toggled: Option<(String, String)>,
+}
+
 type LeadOf = Arc<dyn Fn(&Arc<dyn Device>) -> crate::R<(Arc<dyn Device>, crate::app::leader::Lead)> + Send + Sync>;
 
 pub struct Favourites {
     list: Option<Vec<Entry>>,
     /// Why the last read failed, until a read works.
     problem: Option<String>,
-    list_rx: Receiver<Result<Vec<Entry>, String>>,
+    /// The Sonos playlists (`sonostune playlists`), read with the favourites; shown under their own heading when there are any.
+    playlists: Option<Vec<Entry>>,
+    /// Why the last read of the playlists failed, until a read works.
+    playlists_problem: Option<String>,
+    list_rx: Receiver<Found>,
     job_tx: Sender<Job>,
     said_rx: Receiver<Said>,
     /// The favourite waiting for a yes, and what it would replace.
@@ -74,6 +92,8 @@ impl Favourites {
             self.list = Some(list);
         }
         self.problem = None;
+        self.playlists = Some(vec![Entry { id: "SQ:1".into(), title: "Friday night".into(), uri: "x-rincon-playlist:RINCON_1#SQ:1".into(), kind: Kind::Playlist, ..Default::default() }, Entry { id: "SQ:2".into(), title: "Cooking".into(), uri: "x-rincon-playlist:RINCON_1#SQ:2".into(), kind: Kind::Playlist, ..Default::default() }]);
+        self.playlists_problem = None;
         // `queue`: the Queue word of the second favourite is open
         if looks.iter().any(|l| l == "queue") {
             self.open = Some(("FV:2/2".into(), "x-rincon-cpcontainer:2".into()));
@@ -100,7 +120,14 @@ impl Favourites {
         let (said_tx, said_rx) = channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let read = |sp: &Arc<dyn Device>| list_tx.send(favourites::favourites(&**sp).map_err(|e| e.to_string())).is_ok();
+            let read = |sp: &Arc<dyn Device>| {
+                if list_tx.send(Found::Favourites(favourites::favourites(&**sp).map_err(|e| e.to_string()))).is_err() {
+                    return false;
+                }
+                // the favourites show while the playlists are still being read
+                ctx.request_repaint();
+                list_tx.send(Found::Playlists(favourites::playlists(&**sp).map_err(|e| e.to_string()))).is_ok()
+            };
             if !read(&sp) {
                 return;
             }
@@ -139,20 +166,25 @@ impl Favourites {
                 ctx.request_repaint();
             }
         });
-        Favourites { list: None, problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, adding: None }
+        Favourites { list: None, problem: None, playlists: None, playlists_problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, adding: None }
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
         let (lists, gone) = super::take_all(&self.list_rx);
-        for r in lists {
-            match r {
-                Ok(l) => {
+        for found in lists {
+            // what is shown stays as it was when a list can't be read
+            match found {
+                Found::Favourites(Ok(l)) => {
                     self.list = Some(l);
                     self.problem = None;
                 }
-                // what is shown stays as it was
-                Err(e) => self.problem = Some(e),
+                Found::Favourites(Err(e)) => self.problem = Some(e),
+                Found::Playlists(Ok(l)) => {
+                    self.playlists = Some(l);
+                    self.playlists_problem = None;
+                }
+                Found::Playlists(Err(e)) => self.playlists_problem = Some(e),
             }
         }
         let mut notes = Vec::new();
@@ -198,63 +230,37 @@ impl Favourites {
                 let _ = self.job_tx.send(Job::Reload);
             }
         }
-        let Some(list) = &self.list else {
-            if self.problem.is_none() {
+        // a list that can't be read leaves the other one on the page
+        let list: &[Entry] = match &self.list {
+            Some(list) => list,
+            None if self.problem.is_none() => {
                 ui.label(mono(msg!("window-favourites-reading")));
+                return;
             }
-            return;
+            // nothing at all to show but the problem and its try again
+            None if self.playlists.as_ref().is_none_or(|p| p.is_empty()) => return,
+            None => &[],
         };
-        if list.is_empty() {
+        if self.list.as_ref().is_some_and(|l| l.is_empty()) {
             ui.label(prose(msg!("window-phone-favourites-none")));
             ui.add_space(8.0);
         }
-        let (mut play, mut add) = (None, None);
-        let idle = self.adding.is_none();
-        let mut toggled = None;
-        for e in list {
-            let title = clean_text(&e.title);
-            let about = msg!("window-phone-favourite-play-about", title = title.as_str());
-            // a tap on Play does what it always did. What can wait in the queue has a quiet Queue word beside it that opens two actions under the
-            // name; a radio station or a line-in has none, because it can't wait
-            if !e.can_queue() {
-                if w::name_detail_action(ui, &title, e.kind.label(), &msg!("window-play"), &about).on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
-                    play = Some(e.clone());
-                }
-                continue;
-            }
-            let key = (e.id.clone(), e.uri.clone());
-            let open = self.open.as_ref() == Some(&key);
-            let queue_about = msg!("window-phone-favourite-queue-about", title = title.as_str());
-            let (r1, r2, _) = w::name_detail_two_actions(ui, &title, e.kind.label(), (&msg!("window-play"), &about), (&msg!("window-favourite-queue"), &queue_about), open, idle);
-            if r1.on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
-                play = Some(e.clone());
-            }
-            if r2.on_hover_text(msg!("window-favourite-queue-tip", title = title.as_str())).clicked() && idle {
-                toggled = Some(key.clone());
-            }
-            if open {
-                ui.add_space(4.0);
-                ui.add_enabled_ui(idle, |ui| {
-                    ui.horizontal_wrapped(|ui| {
-                        ui.spacing_mut().item_spacing.x = 16.0;
-                        let about = msg!("window-phone-favourite-next-about", title = title.as_str());
-                        if w::text_action_about(ui, &msg!("window-play-next"), &about).on_hover_text(msg!("window-play-next-tip", title = title.as_str())).clicked() {
-                            add = Some((e.clone(), Place::Next));
-                        }
-                        let about = msg!("window-phone-favourite-add-about", title = title.as_str());
-                        if w::text_action_about(ui, &msg!("window-add-to-queue"), &about).on_hover_text(msg!("window-add-to-queue-tip", title = title.as_str())).clicked() {
-                            add = Some((e.clone(), Place::End));
-                        }
-                    });
-                });
-                // work in progress shows in the open row itself, so nothing above it moves
-                if let Some(title) = &self.adding {
-                    ui.add(egui::Label::new(prose_sized(msg!("window-favourite-adding", title = title.as_str()), 12.0).color(super::theme::MUTED)).wrap());
-                    ui.add_space(4.0);
-                }
-                w::end_row(ui);
-            }
+        let mut picked = Picked::default();
+        rows(ui, list, &self.open, &self.adding, &mut picked);
+        // the Sonos playlists, under their own heading: nothing when there are none, and a line when only they can't be read
+        if let Some(playlists) = self.playlists.as_ref().filter(|p| !p.is_empty()) {
+            // the row above ends in a line of its own, so the heading brings none
+            ui.add_space(16.0);
+            super::theme::first_section(ui);
+            super::theme::section_with_gap(ui, &msg!("window-section-playlists"), None, 0.0);
+            rows(ui, playlists, &self.open, &self.adding, &mut picked);
         }
+        if let (Some(p), None) = (&self.playlists_problem, &self.problem) {
+            ui.add_space(6.0);
+            // the page's own button below reads both lists again
+            ui.label(prose_sized(msg!("window-playlists-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
+        }
+        let Picked { play, add, toggled } = picked;
         if let Some(key) = toggled {
             self.open = if self.open.as_ref() == Some(&key) { None } else { Some(key) };
         }
@@ -311,6 +317,56 @@ impl Favourites {
                     let _ = self.job_tx.send(Job::Play(Box::new(e), false));
                 }
             }
+        }
+    }
+}
+
+/// The rows of one list: a name with its kind under it, Play at the right, and for what can wait in the queue the quiet Queue word with its two actions.
+fn rows(ui: &mut egui::Ui, list: &[Entry], open: &Option<(String, String)>, adding: &Option<String>, out: &mut Picked) {
+    use super::phone_widgets as w;
+    let idle = adding.is_none();
+    for e in list {
+        let title = clean_text(&e.title);
+        let about = msg!("window-phone-favourite-play-about", title = title.as_str());
+        // a tap on Play does what it always did. What can wait in the queue has a quiet Queue word beside it that opens two actions under the
+        // name; a radio station or a line-in has none, because it can't wait
+        if !e.can_queue() {
+            if w::name_detail_action(ui, &title, e.kind.label(), &msg!("window-play"), &about).on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
+                out.play = Some(e.clone());
+            }
+            continue;
+        }
+        let key = (e.id.clone(), e.uri.clone());
+        let open = open.as_ref() == Some(&key);
+        let queue_about = msg!("window-phone-favourite-queue-about", title = title.as_str());
+        let (r1, r2, _) = w::name_detail_two_actions(ui, &title, e.kind.label(), (&msg!("window-play"), &about), (&msg!("window-favourite-queue"), &queue_about), open, idle);
+        if r1.on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
+            out.play = Some(e.clone());
+        }
+        if r2.on_hover_text(msg!("window-favourite-queue-tip", title = title.as_str())).clicked() && idle {
+            out.toggled = Some(key.clone());
+        }
+        if open {
+            ui.add_space(4.0);
+            ui.add_enabled_ui(idle, |ui| {
+                ui.horizontal_wrapped(|ui| {
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    let about = msg!("window-phone-favourite-next-about", title = title.as_str());
+                    if w::text_action_about(ui, &msg!("window-play-next"), &about).on_hover_text(msg!("window-play-next-tip", title = title.as_str())).clicked() {
+                        out.add = Some((e.clone(), Place::Next));
+                    }
+                    let about = msg!("window-phone-favourite-add-about", title = title.as_str());
+                    if w::text_action_about(ui, &msg!("window-add-to-queue"), &about).on_hover_text(msg!("window-add-to-queue-tip", title = title.as_str())).clicked() {
+                        out.add = Some((e.clone(), Place::End));
+                    }
+                });
+            });
+            // work in progress shows in the open row itself, so nothing above it moves
+            if let Some(title) = &adding {
+                ui.add(egui::Label::new(prose_sized(msg!("window-favourite-adding", title = title.as_str()), 12.0).color(super::theme::MUTED)).wrap());
+                ui.add_space(4.0);
+            }
+            w::end_row(ui);
         }
     }
 }
@@ -789,5 +845,118 @@ mod tests {
         assert!(leader.queue_log().iter().any(|l| l.starts_with("insert")), "{:?}", leader.queue_log());
         assert!(follower.queue_log().iter().all(|l| !l.starts_with("insert")), "{:?}", follower.queue_log());
         assert_eq!(follower.queue().len(), 2, "the follower's own queue is untouched");
+    }
+
+    /// A panel that has read these two lists from a fake speaker; a list that is `None` is refused.
+    fn read_both(favs: Option<Vec<Entry>>, lists: Option<Vec<Entry>>) -> (Arc<FakeSpeaker>, Favourites) {
+        use crate::app::favourites::PLAYLISTS;
+        let sp = Arc::new(FakeSpeaker::new());
+        match favs {
+            Some(l) => sp.put_library(FAVOURITES, l),
+            None => sp.refuse_list(FAVOURITES),
+        }
+        match lists {
+            Some(l) => sp.put_library(PLAYLISTS, l),
+            None => sp.refuse_list(PLAYLISTS),
+        }
+        let mut f = Favourites::start(&egui::Context::default(), sp.clone());
+        let until = Instant::now() + Duration::from_secs(5);
+        while ((f.list.is_none() && f.problem.is_none()) || (f.playlists.is_none() && f.playlists_problem.is_none())) && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        (sp, f)
+    }
+
+    fn sonos_playlist(n: usize) -> Entry {
+        Entry { id: format!("SQ:{n}"), uri: format!("x-rincon-playlist:RINCON_FAKE01400#SQ:{n}"), title: format!("Mix {n}"), ..playlist(n) }
+    }
+
+    #[test]
+    fn the_sonos_playlists_are_under_their_own_heading_with_play_and_queue() {
+        let (_sp, mut f) = read_both(Some(vec![radio(0)]), Some(vec![sonos_playlist(1), sonos_playlist(2)]));
+        let window = narrow::Window::new();
+        let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let words: Vec<String> = frame.words.iter().map(|(_, t)| t.to_lowercase()).collect();
+        let at = |w: &str| words.iter().position(|t| t == w).unwrap_or_else(|| panic!("{w}: {words:?}"));
+        assert!(at("station 0") < at("sonos playlists") && at("sonos playlists") < at("mix 1") && at("mix 1") < at("mix 2"), "{words:?}");
+        // station: play. two playlists: play and queue each. reload
+        assert_eq!(frame.pressable.len(), 1 + 4 + 1, "{words:?}");
+        assert_eq!(narrow::problem(&frame), None);
+        let problems = narrow::everywhere("favourites", &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn the_favourites_show_while_the_playlists_are_still_being_read() {
+        use crate::app::favourites::PLAYLISTS;
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.put_library(FAVOURITES, vec![radio(0)]);
+        sp.put_library(PLAYLISTS, vec![sonos_playlist(1)]);
+        let answer = sp.hold_list(PLAYLISTS);
+        let mut f = Favourites::start(&egui::Context::default(), sp.clone());
+        let wait = |f: &mut Favourites, done: &dyn Fn(&Favourites) -> bool| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !done(f) && Instant::now() < until {
+                f.drain();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done(f)
+        };
+        assert!(wait(&mut f, &|f| f.list.is_some()), "the favourites wait for nothing");
+        assert!(f.playlists.is_none() && f.playlists_problem.is_none());
+        drop(answer);
+        assert!(wait(&mut f, &|f| f.playlists.is_some()), "and the playlists come after them");
+    }
+
+    #[test]
+    fn no_sonos_playlists_show_no_heading() {
+        let (_sp, mut f) = read_both(Some(vec![radio(0)]), Some(Vec::new()));
+        let frame = narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(!frame.words.iter().any(|(_, t)| t.eq_ignore_ascii_case("sonos playlists")), "{:?}", frame.words);
+    }
+
+    #[test]
+    fn a_tap_on_a_sonos_playlist_asks_before_it_replaces_the_queue_and_queue_adds_it_at_the_end() {
+        let (sp, mut f) = read_both(Some(Vec::new()), Some(vec![sonos_playlist(1)]));
+        sp.fill_queue(3);
+        sp.containers_hold(2);
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        // the playlist's Play is the first button: with songs in the queue it asks and changes nothing
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui, "Den"));
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.ask.is_none() && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(f.ask.is_some());
+        assert_eq!(sp.queue().len(), 3);
+        // Queue, then add to the queue
+        f.close_question();
+        tap_word(&window, &mut f, "queue");
+        tap_word(&window, &mut f, "add to the queue");
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Ok(note)] if note.contains("Mix 1") && note.contains("end of the queue")), "{said:?}");
+        assert_eq!(sp.queue().len(), 5);
+    }
+
+    #[test]
+    fn a_favourites_list_that_cannot_be_read_leaves_the_playlists_and_the_other_way_round() {
+        let (_sp, mut f) = read_both(None, Some(vec![sonos_playlist(1)]));
+        let frame = narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let words: Vec<String> = frame.words.iter().map(|(_, t)| t.to_lowercase()).collect();
+        assert!(words.iter().any(|t| t == "mix 1") && words.iter().any(|t| t.contains("can't read the favourites")), "{words:?}");
+        assert!(!words.iter().any(|t| t.contains("can't read the sonos playlists")), "{words:?}");
+        let (_sp, mut f) = read_both(Some(vec![radio(0)]), None);
+        let frame = narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let words: Vec<String> = frame.words.iter().map(|(_, t)| t.to_lowercase()).collect();
+        assert!(words.iter().any(|t| t == "station 0") && words.iter().any(|t| t.contains("can't read the sonos playlists")), "{words:?}");
+        assert!(!words.iter().any(|t| t.contains("can't read the favourites")), "{words:?}");
+        assert_eq!(narrow::problem(&frame), None);
+        // both refused: one problem line and one try again, as before
+        let (_sp, mut f) = read_both(None, None);
+        let frame = narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert_eq!(frame.pressable.len(), 1, "{:?}", frame.words);
     }
 }

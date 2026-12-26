@@ -1650,6 +1650,11 @@ favourite-wont-start = "{ $title }" is in the queue in { $room }, but it wouldn'
 favourite-cant-queue = "{ $title }" is one stream (a radio station, a line-in or the TV, say), and a stream can't wait in the queue. Nothing was changed. Play it now instead: leave out { $flag }.
 # { $room } is a room name. { $why } is the reason from the computer.
 favourite-cant-see-playing = Couldn't see what plays in { $room }: { $why }. Nothing was added. Check the speaker is on and on the same network, then try again.
+# { $room } is a room name. { $title } is the name of the favourite. { $how } is the fixed key command or window. { $flag } is a command flag, only used with command: keep it exactly as it is.
+favourite-next-unreadable = Couldn't tell which track plays in { $room }, so "{ $title }" was not put right after it. Nothing was added. { $how ->
+    [command] Use { $flag } to put it at the end of the queue.
+   *[window] Choose "add to the queue" to put it at the end.
+  }
 # { $place } is the fixed key next (right after the track that plays now) or end. { $count } is a whole number of tracks. { $first } and { $last } are track numbers in the queue.
 favourite-added = Added "{ $title }" to { $place ->
     [next] the queue in { $room }, right after the track that plays now
@@ -1669,11 +1674,11 @@ favourite-added-not-playing = { $room } isn't playing from its queue (radio or t
 favourite-added-shuffled = Shuffle is on, so the queue isn't played in order and these tracks may not come right after this one.
 # { $why } is a whole sentence about what went wrong.
 favourite-add-nothing = "{ $title }" didn't go into the queue in { $room }: { $why } The queue is as it was, so you can try again.
-# { $count } is a whole number of tracks that did come in.
-favourite-add-some = "{ $title }" may have gone into the queue in { $room } only in part ({ $count ->
-    [one] { $count } track came in
-   *[other] { $count } tracks came in
-  }): { $why } Look at the queue before you try again, so it isn't added twice.
+# { $count } is a whole number of tracks the queue holds more than before.
+favourite-add-some = The speaker gave an error while "{ $title }" went into the queue in { $room }: { $why } The queue now holds { $count ->
+    [one] one more track
+   *[other] { $count } more tracks
+  } than before. That may be all of "{ $title }" or only part of it. Look at the queue before you try again, so it isn't added twice.
 favourite-add-unsure = Can't tell if "{ $title }" went into the queue in { $room }: { $why } Look at the queue before you try again, so it isn't added twice.
 # { $count } is the whole number of tracks the queue holds now.
 favourite-add-unseen = The speaker said yes, but the queue in { $room } still holds { $count ->
@@ -5935,6 +5940,10 @@ check-hint-address-phone = { "  * " }Or give the speaker's address, for example 
 
 # The line at the top of the favourites page of the phone. { $room } is the room's name. A radio station plays at once and changes no queue; a playlist or an album replaces the queue, and asks first when the queue has songs.
 window-phone-favourites-intro = Play starts a favourite in { $room } right away. A playlist or an album replaces the queue, and asks first when the queue has songs. Queue opens play next and add to the queue, which leave what plays alone.
+# The heading over the Sonos playlists on the favourites page. Sonos is a name: keep it.
+window-section-playlists = Sonos playlists
+# Shown when the Sonos playlists can't be read but the favourites can.
+window-playlists-cant-read = can't read the Sonos playlists right now.
 
 # The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
 window-phone-more-lost = The dimmed rows work again when the speaker is back.
