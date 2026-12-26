@@ -1038,12 +1038,12 @@ pub fn name_detail_action_open(ui: &mut egui::Ui, name: &str, detail: &str, acti
 /// it as open or closed. Too little room beside the name (the largest text): both words go under it, at its left edge, as the one word does.
 /// Returns the two words' responses and where the row is. `enabled` false dims the second word and lets no tap through it.
 #[allow(clippy::too_many_arguments)]
-pub fn name_detail_two_actions(ui: &mut egui::Ui, name: &str, detail: &str, first: (&str, &str), second: (&str, &str), open: bool, enabled: bool) -> (Response, Response, Rect) {
+pub fn name_detail_two_actions(ui: &mut egui::Ui, name: &str, detail: &str, first: (&str, &str), second: (&str, &str), open: bool, enabled: bool, first_enabled: bool) -> (Response, Response, Rect) {
     let width = ui.available_width();
     let touch = Size::here(ui).touch;
     // wide enough that a slip of the thumb on Queue does not land on Play, which can replace what plays
     let gap = 16.0;
-    let dim = |c: Color32, quiet: bool| if enabled || !quiet { c } else { DIM };
+    let dim = |c: Color32, quiet: bool| if (quiet && enabled) || (!quiet && first_enabled) { c } else { DIM };
     let g1 = galley(ui, prose_sized(first.0, 16.0).color(PAPER), Some(width.max(24.0)));
     let g2 = galley(ui, prose_sized(second.0, 16.0).color(PAPER), Some(width.max(24.0)));
     let (room1, room2) = (g1.size().x.max(touch), g2.size().x.max(touch));
@@ -1061,7 +1061,7 @@ pub fn name_detail_two_actions(ui: &mut egui::Ui, name: &str, detail: &str, firs
     } else {
         (Rect::from_min_size(egui::pos2(rect.right() - room2 - gap - room1, rect.top()), egui::vec2(room1, height)), Rect::from_min_size(egui::pos2(rect.right() - room2, rect.top()), egui::vec2(room2, height)))
     };
-    let r1 = ui.interact(hit1, ui.make_persistent_id(("name-actions-1", name, first.1)), Sense::click());
+    let r1 = ui.interact(hit1, ui.make_persistent_id(("name-actions-1", name, first.1)), if first_enabled { Sense::click() } else { Sense::hover() });
     let r2 = ui.interact(hit2, ui.make_persistent_id(("name-actions-2", name, second.1)), if enabled { Sense::click() } else { Sense::hover() });
     let painter = ui.painter();
     if open {
@@ -1082,7 +1082,7 @@ pub fn name_detail_two_actions(ui: &mut egui::Ui, name: &str, detail: &str, firs
     painter.hline(rect.x_range(), rect.bottom() - 0.5, Stroke::new(1.0, if open { PAPER } else { LINE }));
     focus_ring(ui, &r1, hit1);
     focus_ring(ui, &r2, hit2);
-    r1.widget_info(|| WidgetInfo::labeled(Role::Button, true, first.1));
+    r1.widget_info(|| WidgetInfo::labeled(Role::Button, first_enabled, first.1));
     r2.widget_info(|| WidgetInfo::labeled(Role::Button, enabled, second.1));
     ui.ctx().accesskit_node_builder(r2.id, |b| b.set_expanded(open));
     (r1, r2, rect)

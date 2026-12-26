@@ -7470,7 +7470,7 @@ window-playlist-delete-tip = Deletes the Sonos playlist { $title } from the spea
 window-playlist-delete-title = Delete the playlist?
 # The answer that deletes it.
 window-playlist-delete-yes = Delete
-# The answer that leaves the playlist as it is. It comes first and is the safe one.
+# The answer that leaves the playlist as it is, the safe one. On the phone it comes first; on the computer Delete is left of it.
 window-playlist-delete-keep = Keep
 # { $title } is a playlist name. A quiet line in the open row while the speaker deletes it.
 window-playlist-deleting = Deleting { $title }.

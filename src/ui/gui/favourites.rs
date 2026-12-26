@@ -490,6 +490,10 @@ impl Favourites {
         if !std::mem::take(&mut self.drawn) {
             self.stop_look();
             self.close_delete_question();
+            // a line that was shown has been read: it does not wait for the person's return. One that came while the page was away has not.
+            if !self.report_new {
+                self.report = None;
+            }
         }
         for looked in self.look_rx.try_iter().collect::<Vec<_>>() {
             // an answer to an older look (another playlist, or one that was closed) is dropped
@@ -695,6 +699,7 @@ impl Favourites {
         if let (Some((e, place)), true) = (add, self.adding.is_none()) {
             // adding replaces nothing, so it neither asks nor clears a question that is waiting. One at a time: until it answers, a second tap does nothing
             self.adding = Some(clean_text(&e.title));
+            self.report = None;
             if self.job_tx.send(Job::Add(Box::new(e), place)).is_err() {
                 self.adding = None;
                 self.report = Some(super::worker_gone());
@@ -779,6 +784,7 @@ impl Favourites {
         match agreed {
             Some(yes) => {
                 if let (true, Some((e, _))) = (yes, self.ask.take()) {
+                    self.report = None;
                     let _ = self.job_tx.send(Job::Play(e, true));
                 } else {
                     self.ask = None;
@@ -787,6 +793,7 @@ impl Favourites {
             None => {
                 if let Some(e) = play {
                     self.ask = None;
+                    self.report = None;
                     let _ = self.job_tx.send(Job::Play(Box::new(e), false));
                 }
             }
@@ -827,11 +834,12 @@ fn rows(ui: &mut egui::Ui, list: &[&Entry], open: &Option<(String, String)>, wor
         let open = open.as_ref() == Some(&key);
         let here = looking.filter(|l| l.key == key);
         let queue_about = msg!("window-phone-favourite-queue-about", title = title.as_str());
-        let (r1, r2, _) = w::name_detail_two_actions(ui, &title, e.kind.label(), (&msg!("window-play"), &about), (&msg!("window-favourite-queue"), &queue_about), open, idle);
+        let (r1, r2, _) = w::name_detail_two_actions(ui, &title, e.kind.label(), (&msg!("window-play"), &about), (&msg!("window-favourite-queue"), &queue_about), open, idle, !deleting.is_some_and(|d| d.id == e.id));
         if bring == Some(&key) {
             ui.scroll_to_rect(r1.rect.union(r2.rect), None);
         }
-        if r1.on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
+        // a Play behind the delete of its own playlist would wait for it and then fail
+        if r1.on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() && !deleting.is_some_and(|d| d.id == e.id) {
             out.play = Some(e.clone());
         }
         if r2.on_hover_text(msg!("window-favourite-queue-tip", title = title.as_str())).clicked() && idle {
@@ -2618,21 +2626,32 @@ mod tests {
     }
 
     #[test]
-    fn a_question_left_open_closes_when_the_page_is_left_the_list_loses_the_playlist_or_back_is_pressed() {
+    fn back_closes_a_question_left_open() {
         let window = narrow::Window::new();
-        // Back
-        let (sp, mut f) = deletable(2);
+        let (_sp, mut f) = deletable(2);
         assert!(press_delete_action(&window, &mut f));
         f.close_question();
         assert!(!f.question_open() && f.confirm.is_none() && f.deleting.is_none());
-        // the page is not drawn any more (another page): the next drain closes it
+    }
+
+    #[test]
+    fn leaving_the_page_closes_a_question_left_open() {
+        let window = narrow::Window::new();
+        let (sp, mut f) = deletable(2);
         assert!(press_delete_action(&window, &mut f));
+        // the page is not drawn any more (another page): the next drain closes it
         f.drain();
         assert!(f.question_open(), "drawn since the last drain: still up");
         f.drain();
         assert!(!f.question_open() && f.confirm.is_none(), "not drawn: closed");
-        // the list is read again and no longer has the playlist
-        open_row(&mut f, 1);
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(sp.destroyed().is_empty(), "nothing was sent");
+    }
+
+    #[test]
+    fn a_list_that_loses_the_playlist_closes_a_question_left_open_and_one_that_keeps_it_does_not() {
+        let window = narrow::Window::new();
+        let (sp, mut f) = deletable(2);
         assert!(press_delete_action(&window, &mut f));
         sp.put_library(PLAYLISTS, vec![sonos_playlist(2)]);
         f.job_tx.send(Job::Reload).unwrap();
@@ -2655,12 +2674,98 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         assert!(f.question_open(), "it still has the playlist");
-        // Escape is Keep
+    }
+
+    #[test]
+    fn escape_keeps_the_playlist() {
+        let window = narrow::Window::new();
+        let (_sp, mut f) = deletable(2);
+        assert!(press_delete_action(&window, &mut f));
         let escape = |pressed| egui::Event::Key { key: egui::Key::Escape, physical_key: Some(egui::Key::Escape), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
         for events in [vec![escape(true)], vec![escape(false)], vec![]] {
             window.frame(events, &mut |ui| f.phone_ui(ui, "Den"));
         }
         assert!(!f.question_open() && f.deleting.is_none(), "Escape keeps the playlist");
+    }
+
+    /// A page with a radio station and two Sonos playlists whose jobs stay in the channel, so a test sees what a tap sent.
+    fn page_with_jobs() -> (Receiver<Job>, Sender<Said>, Favourites) {
+        let (_list_tx, list_rx) = channel();
+        let (job_tx, job_rx) = channel::<Job>();
+        let (said_tx, said_rx) = channel();
+        let mut f = Favourites::from_parts(list_rx, job_tx, said_rx, Arc::new(FakeSpeaker::new()), egui::Context::default());
+        f.list = Some(vec![radio(0)]);
+        f.playlists = Some(vec![sonos_playlist(1), sonos_playlist(2)]);
+        (job_rx, said_tx, f)
+    }
+
+    /// Tap the n-th Play word of the page (0 is the radio station, 1 and 2 the playlists).
+    fn tap_play(window: &narrow::Window, f: &mut Favourites, n: usize) {
+        let frame = narrow::settled(window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let at = frame.words.iter().filter(|(_, t)| t.eq_ignore_ascii_case("play")).nth(n).unwrap_or_else(|| panic!("no Play {n}: {:?}", frame.words)).0.center();
+        tap(window, f, at);
+    }
+
+    #[test]
+    fn play_on_the_playlist_that_is_being_deleted_does_nothing_and_play_on_the_rest_still_works() {
+        let (jobs, _said, mut f) = page_with_jobs();
+        let window = narrow::Window::new();
+        f.deleting = Some(Doomed::of(&sonos_playlist(1), 1).unwrap());
+        tap_play(&window, &mut f, 1);
+        assert!(jobs.try_recv().is_err(), "Play on the playlist that goes is dimmed");
+        tap_play(&window, &mut f, 2);
+        assert!(matches!(jobs.try_recv(), Ok(Job::Play(e, false)) if e.id == "SQ:2"), "the other playlist plays");
+        tap_play(&window, &mut f, 0);
+        assert!(matches!(jobs.try_recv(), Ok(Job::Play(e, false)) if e.title == radio(0).title), "so does the station");
+        // dimmed in the picture too: that Play takes no press
+        let busy = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        f.deleting = None;
+        let idle = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert_eq!(idle.pressable.len() - busy.pressable.len(), 3, "the Play of that playlist and the two Queue words are dimmed: {} presses against {}", busy.pressable.len(), idle.pressable.len());
+        // and when nothing is deleted it plays
+        tap_play(&window, &mut f, 1);
+        assert!(matches!(jobs.try_recv(), Ok(Job::Play(e, false)) if e.id == "SQ:1"));
+    }
+
+    fn shown_report(f: &mut Favourites, window: &narrow::Window) -> bool {
+        narrow::settled(window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den")).text.contains("said no")
+    }
+
+    #[test]
+    fn the_line_about_a_delete_goes_when_the_page_is_left_after_it_was_seen() {
+        let (_jobs, said, mut f) = page_with_jobs();
+        let window = narrow::Window::new();
+        said.send(Said::Deleted(Doomed::of(&sonos_playlist(1), 1).unwrap(), Outcome::SaidNo)).unwrap();
+        // it arrived while the page was not drawn: it waits for the person
+        f.drain();
+        f.drain();
+        assert!(f.report.is_some(), "not seen yet: it stays through drains of a page that is not drawn");
+        assert!(shown_report(&mut f, &window), "and it is shown on return");
+        f.drain();
+        assert!(f.report.is_some(), "drawn since: still there");
+        f.drain();
+        assert!(f.report.is_none(), "seen, and the page was left: gone");
+        assert!(!shown_report(&mut f, &window));
+    }
+
+    #[test]
+    fn the_line_about_a_delete_goes_when_a_play_or_an_add_starts_and_not_before() {
+        let (jobs, _said, mut f) = page_with_jobs();
+        let window = narrow::Window::new();
+        f.report = Some("it said no".into());
+        // a tap on a playlist's Play that goes nowhere (it is being deleted) keeps it
+        f.deleting = Some(Doomed::of(&sonos_playlist(1), 1).unwrap());
+        tap_play(&window, &mut f, 1);
+        assert!(f.report.is_some(), "no play started");
+        f.deleting = None;
+        tap_play(&window, &mut f, 2);
+        assert!(matches!(jobs.try_recv(), Ok(Job::Play(..))));
+        assert!(f.report.is_none(), "a play started");
+        f.report = Some("it said no".into());
+        open_row(&mut f, 1);
+        tap_word(&window, &mut f, "add to the queue");
+        assert!(matches!(jobs.try_recv(), Ok(Job::Add(..))));
+        assert!(f.report.is_none(), "an add started");
     }
 
     #[test]
