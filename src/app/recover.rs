@@ -951,6 +951,8 @@ mod tests {
         assert_eq!((case(60, false, 0).0, case(60, false, 0).1), (60, false));
         // a volume to go back to is put back, limits or not
         assert_eq!((case(25, true, 0).0, case(25, true, 0).1), (10, false));
+        // also when it is already there: nothing is left to do, so nobody waits
+        assert_eq!((case(10, true, 0).0, case(10, true, 0).1), (10, false));
         // and a note from too long ago holds nobody up
         assert!(!case(25, false, crate::domain::note::FADE_FRESH + 60).1);
     }
