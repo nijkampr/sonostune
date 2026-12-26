@@ -293,7 +293,7 @@ impl Favourites {
         let mut picked = Picked::default();
         rows(ui, list, &self.open, &self.adding, &mut picked);
         // the playlists come after the favourites: a quiet line says so the first time (a reload keeps what is shown, and says nothing)
-        if self.playlists.is_none() && self.playlists_problem.is_none() {
+        if self.playlists.is_none() && self.playlists_problem.is_none() && !self.ended {
             ui.add_space(6.0);
             ui.label(prose_sized(msg!("window-playlists-reading"), 12.0).color(super::theme::MUTED));
         }
@@ -1055,7 +1055,7 @@ mod tests {
     #[test]
     fn a_reload_while_an_older_read_of_the_playlists_runs_never_ends_with_the_older_answer() {
         use crate::app::favourites::PLAYLISTS;
-        let (sp, answer, mut f) = slow_playlists(vec![radio(0)]);
+        let (sp, answer, f) = slow_playlists(vec![radio(0)]);
         // the list changes on the speaker and the page is asked to read it again, while the first read of the playlists is still out
         sp.put_library(PLAYLISTS, vec![sonos_playlist(2)]);
         f.job_tx.send(Job::Reload).unwrap();
@@ -1066,16 +1066,14 @@ mod tests {
         }
         assert_eq!(favourite_reads(&sp), 2, "the reload read the favourites again");
         drop(answer);
-        let (mut seen, until) = (Vec::new(), Instant::now() + Duration::from_secs(5));
-        while !seen.iter().any(|t| t == "Mix 2") && Instant::now() < until {
-            f.drain();
-            seen.extend(f.playlists.iter().flatten().map(|e| e.title.clone()));
-            std::thread::sleep(Duration::from_millis(5));
+        // every answer the page is sent, one by one: a look at the page alone would miss an older one that comes just before the newer
+        let mut sent = Vec::new();
+        while let Ok(found) = f.list_rx.recv_timeout(if sent.is_empty() { Duration::from_secs(5) } else { Duration::from_millis(200) }) {
+            if let Found::Playlists(Ok(l)) = found {
+                sent.push(l.into_iter().map(|e| e.title).collect::<Vec<_>>());
+            }
         }
-        std::thread::sleep(Duration::from_millis(100));
-        f.drain();
-        assert_eq!(f.playlists.as_ref().map(|l| l.iter().map(|e| e.title.as_str()).collect::<Vec<_>>()), Some(vec!["Mix 2"]));
-        assert!(!seen.iter().any(|t| t == "Mix 1"), "the older answer was never shown: {seen:?}");
+        assert_eq!(sent, vec![vec!["Mix 2".to_string()]], "only the newer answer is sent");
     }
 
     #[test]
@@ -1164,6 +1162,9 @@ mod tests {
         assert!(matches!(notes.as_slice(), [Err(e)] if *e == msg!("window-worker-gone")), "{notes:?}");
         // said once
         assert!(f.drain().is_empty());
+        // and the page doesn't go on saying the playlists are being read
+        f.list = Some(vec![radio(0)]);
+        assert!(!words_of(&mut f).iter().any(|t| t == "reading the sonos playlists"));
         // and the thread ends when the requests stop coming (the page is gone), without a crash
         let (list_tx, list_rx) = channel();
         let (read_tx, read_rx) = channel();

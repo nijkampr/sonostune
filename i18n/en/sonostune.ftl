@@ -4485,6 +4485,8 @@ backup-room-changed = The rooms are not the ones the preview was made for. Run r
 backup-step-failed = { $step } failed ({ $why })
 # { $step } is the step that failed, with the reason.
 backup-failed = Stopped halfway: { $step }.
+# { $step } is why the restore stopped. Shown instead of backup-failed when nothing was written at all.
+backup-failed-untouched = Stopped before anything was changed: { $step }.
 # { $steps } is a list of steps.
 backup-failed-put-back = Written, then put back as they were: { $steps }.
 # { $steps } is a list of steps.
@@ -5948,7 +5950,7 @@ window-phone-favourites-intro = Play starts a favourite in { $room } right away.
 window-section-playlists = Sonos playlists
 # Shown when the Sonos playlists can't be read but the favourites can.
 # { $button } is the name of the button that reads the list again, in the words of the page (window-phone-favourites-reload).
-window-playlists-cant-read = can't read the Sonos playlists right now. Press { $button } to try again.
+window-playlists-cant-read = can't read the Sonos playlists right now. Press '{ $button }' to try again.
 # A quiet line under the favourites while the Sonos playlists are read for the first time.
 window-playlists-reading = reading the Sonos playlists
 
