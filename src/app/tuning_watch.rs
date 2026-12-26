@@ -394,7 +394,8 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
         }
         // what was turned away, each with its own reason; a notice that is not text still woke us, one that is too big did not
         let reasons = s.take_refused();
-        // (its reason can come before its wake-up, so what is not matched yet is kept for the next look)
+        // (its reason can come before its wake-up, so the count is kept for the next look; a wake-up without a text always ends in a new
+        // subscription below, and that starts the count again)
         not_text += reasons.iter().filter(|r| **r == Refused::NotText).count();
         let too_big = reasons.iter().any(|r| matches!(r, Refused::TooBig(_)));
         for what in reasons {
@@ -404,7 +405,6 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
         if missed > not_text {
             let _ = tx.send(Msg::Missed { i, count: missed - not_text });
         }
-        not_text = not_text.saturating_sub(missed);
         // (a wake-up can come after its text, so the text can be ahead)
         kept = kept.max(wakeups);
         // something was lost: ask again at once, because the new subscription starts with everything the speaker holds
