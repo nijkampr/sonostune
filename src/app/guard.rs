@@ -230,10 +230,10 @@ mod tests {
 
     /// Every method of `Speaker` that changes something, by name, with a call of it. A new method of the trait that is not in
     /// one of the two lists makes `every_method_of_the_speaker_is_decided_here` fail, so it can't be forgotten.
-    const WRITES: [&str; 31] = [
+    const WRITES: [&str; 32] = [
         "write", "set_media", "play_url", "play_web", "play", "resume", "stop", "pause", "next", "previous", "seek", "seek_track", "join", "leave", "set_room_volume",
         "snapshot_group_volume", "set_group_volume", "step_room_volume", "step_group_volume", "set_room_mute", "set_group_mute", "join_room", "leave_room", "hand_over", "set_sleep_timer", "play_media", "set_play_mode", "set_crossfade",
-        "create", "update", "destroy",
+        "create", "update", "destroy", "delete_playlist",
     ];
     const READS: [&str; 24] = [
         "player", "read", "software", "input_format", "has_line_in", "battery", "has_fixed_volume", "last_known_fixed", "media", "transport", "now_playing", "grouped_with",
@@ -277,6 +277,7 @@ mod tests {
             "play_media" => g.play_media(&media),
             "set_play_mode" => g.set_play_mode(&crate::domain::playmode::Mode::from_speaker("SHUFFLE")),
             "set_crossfade" => g.set_crossfade(true),
+            "delete_playlist" => g.delete_playlist("SQ:5"),
             "create" => g.create(&alarm()).map(|_| ()),
             "update" => g.update(&alarm()),
             "destroy" => g.destroy("1"),
