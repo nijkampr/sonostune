@@ -1,11 +1,11 @@
 # Made by scripts/packages.sh from a template in packaging/, for one released
 # version. Change the template, not this copy. See docs/packages.md in the
 # sonostune repository.
-PackageIdentifier: Nijkampr.Sonostune
+PackageIdentifier: ItsRene.Sonostune
 PackageVersion: "@VERSION@"
 PackageLocale: en-US
-Publisher: Nijkampr
-PublisherUrl: https://github.com/nijkampr
+Publisher: ItsRene
+PublisherUrl: https://itsrene.nl
 PublisherSupportUrl: https://github.com/nijkampr/sonostune/issues
 PackageName: sonostune
 PackageUrl: https://github.com/nijkampr/sonostune

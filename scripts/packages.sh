@@ -3,7 +3,7 @@
 #   scripts/packages.sh <version> <SHA256SUMS.txt> <out-dir>
 #   scripts/packages.sh 0.5.1 SHA256SUMS.txt out
 # Writes Formula/sonostune.rb and Casks/sonostune.rb (a Homebrew tap) and
-# manifests/n/Nijkampr/Sonostune/<version>/*.yaml (winget-pkgs). The file names
+# manifests/i/ItsRene/Sonostune/<version>/*.yaml (winget-pkgs). The file names
 # are the ones release.yml builds and the sums come from the release's
 # SHA256SUMS.txt. Publishes nothing and reaches no network.
 # Refuses, and writes nothing, when the version is not X.Y.Z, a release file
@@ -78,7 +78,7 @@ fill() {
   fi
 }
 
-winget_dir="$tmp/manifests/n/Nijkampr/Sonostune/$version"
+winget_dir="$tmp/manifests/i/ItsRene/Sonostune/$version"
 mkdir -p "$tmp/Formula" "$tmp/Casks" "$winget_dir"
 fill "$root/packaging/homebrew/Formula/sonostune.rb.in" "$tmp/Formula/sonostune.rb"
 fill "$root/packaging/homebrew/Casks/sonostune.rb.in" "$tmp/Casks/sonostune.rb"

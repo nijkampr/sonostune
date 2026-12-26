@@ -3,7 +3,7 @@
 # sonostune repository.
 # The zip holds sonostune.exe next to the README, the licence and the docs.
 # winget unpacks it and puts the "sonostune" command on the PATH.
-PackageIdentifier: Nijkampr.Sonostune
+PackageIdentifier: ItsRene.Sonostune
 PackageVersion: "@VERSION@"
 InstallerType: zip
 NestedInstallerType: portable
