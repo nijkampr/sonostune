@@ -127,10 +127,11 @@ The window has a Favourites tab with a play button for each one, and a button to
 
 ```bash
 sonostune playlists Friday --delete        # asks first
-sonostune playlists 3 --delete --yes       # by number, without asking
+sonostune playlists Friday --delete --yes  # without asking
+sonostune playlists 3 --delete             # by number
 ```
 
-Give the playlist's number in `sonostune playlists` or its whole name (capitals don't matter). Part of a name is not enough, because a deleted playlist can't be put back. `--delete` is an option, so a playlist that is called "delete" or "rename" is still shown with `sonostune playlists delete`.
+Give the playlist's number in `sonostune playlists` or its whole name (capitals don't matter). Part of a name is not enough, because a deleted playlist can't be put back. A number is a place in the list, so it moves when a playlist is added, renamed or deleted: with `--yes`, use the name. `--delete` is an option, so a playlist that is called "delete" or "rename" is still shown with `sonostune playlists delete`.
 
 - **It asks first.** The question names the playlist and says it can't be put back: `This deletes the Sonos playlist "Friday". It can't be put back. Go on? [y/N]`. Anything but yes changes nothing. `--yes` (or `-y`) skips the question. With no terminal (a script, a pipe) or with `--json` it never asks: it stops with `needs_yes` and changes nothing.
 - **Only Sonos playlists.** A favourite, a playlist from a music service and anything else that is not a Sonos playlist is refused before the speaker is asked anything.
