@@ -4105,6 +4105,9 @@ everywhere-cant-reach-resume = Couldn't reach { $room } to start it again. Check
 # { $room } is a room name. { $why } is what the speaker said, in words.
 everywhere-room-failed = { $room }: { $why }
 
+# { $room } is a room name.
+everywhere-internal = Something went wrong inside sonostune while working on { $room }. Check it in the Sonos app, then try again.
+
 # { $why } is a short reason from the computer.
 everywhere-cant-remember = Paused, but couldn't keep a note of which rooms, so resume won't know them ({ $why }). Start those rooms again from the Sonos app or the window.
 

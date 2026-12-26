@@ -4106,6 +4106,9 @@ everywhere-cant-reach-resume = Kon { $room } niet bereiken om hem weer te starte
 # { $room } is a room name. { $why } is what the speaker said, in words.
 everywhere-room-failed = { $room }: { $why }
 
+# { $room } is a room name.
+everywhere-internal = Er ging iets mis in sonostune bij { $room }. Controleer het in de Sonos-app en probeer het opnieuw.
+
 # { $why } is a short reason from the computer.
 everywhere-cant-remember = Op pauze gezet, maar kon niet bewaren welke kamers, dus hervatten weet ze niet ({ $why }). Start die kamers opnieuw vanuit de Sonos-app of het venster.
 

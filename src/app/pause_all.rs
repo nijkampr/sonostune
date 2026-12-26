@@ -11,8 +11,14 @@ use super::playback::{self, Action, Ours};
 use super::ports::{Speaker, Store};
 use crate::domain::now::clean_text;
 use crate::domain::paused::{self, Paused};
-use crate::domain::{Play, Player, Source};
+use crate::domain::{NowPlaying, Play, Player, Source};
 use crate::i18n::msg;
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
+
+/// How many rooms are worked on at the same time.
+const AT_ONCE: usize = 8;
 
 /// Which of the two to do.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -100,33 +106,100 @@ pub fn run(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, which: Which, 
     }
 }
 
-/// Pause every room that plays.
+/// What one room's work came to, made on a thread of its own. It holds no text: the texts are made on the calling
+/// thread, from this, because the language is chosen per thread in the tests.
+enum Pausing {
+    /// Not playing, or a member that follows its leader: nothing to do and nothing to say.
+    Quiet,
+    Unreached,
+    Left(Why),
+    Paused(Paused),
+    /// The room refused the button, or could not be reached for it.
+    Refused(Box<dyn std::error::Error + Send + Sync>),
+}
+
+enum Resuming {
+    Unreached,
+    /// Someone started, changed or grouped it since.
+    Touched,
+    Started,
+    /// What plays has no pause, so there is no button to press.
+    NoButton(Box<NowPlaying>),
+    Refused(Box<dyn std::error::Error + Send + Sync>),
+}
+
+/// A kept room, the speaker of it among the rooms when there is one, and how `ours` says its address starts.
+type Job<'a> = (Paused, Option<(&'a dyn Speaker, Option<String>)>);
+
+/// Call `work` for each position in `0..count`, on at most `AT_ONCE` threads at the same time, and hand back what each
+/// came to, by position. A room that is slow holds up its own thread only. None: the work of that position panicked
+/// (or no thread could be started for it). Every thread has ended when this returns.
+fn side_by_side<T: Send>(count: usize, work: impl Fn(usize) -> T + Sync) -> Vec<Option<T>> {
+    let next = AtomicUsize::new(0);
+    let done: Mutex<Vec<(usize, T)>> = Mutex::new(Vec::new());
+    std::thread::scope(|s| {
+        for _ in 0..AT_ONCE.min(count) {
+            let worker = || loop {
+                let i = next.fetch_add(1, Ordering::SeqCst);
+                if i >= count {
+                    break;
+                }
+                // a bug in one room's work is that room's failure: the thread goes on with the next room
+                if let Ok(out) = catch_unwind(AssertUnwindSafe(|| work(i))) {
+                    done.lock().unwrap_or_else(PoisonError::into_inner).push((i, out));
+                }
+            };
+            // a thread that can't be started leaves its rooms to the others, and to the report if there are none
+            let _ = std::thread::Builder::new().spawn_scoped(s, worker);
+        }
+    });
+    let mut out: Vec<Option<T>> = (0..count).map(|_| None).collect();
+    for (i, o) in done.into_inner().unwrap_or_else(PoisonError::into_inner) {
+        out[i] = Some(o);
+    }
+    out
+}
+
+fn pause_one(sp: &dyn Speaker, ours: Option<&str>, at: u64) -> Pausing {
+    let Ok(n) = playback::read(sp, ours) else { return Pausing::Unreached };
+    // a member plays what its leader plays: pausing the leader pauses it
+    if matches!(n.source, Source::Following(_)) || !matches!(n.state, Play::Playing | Play::Busy) {
+        return Pausing::Quiet;
+    }
+    // nothing to press: not an error, the room just stays as it is
+    if !n.controls.pause {
+        return Pausing::Left(if n.source == Source::Tv { Why::Tv } else { Why::NoPause });
+    }
+    match sp.pause() {
+        Ok(()) => Pausing::Paused(Paused { uuid: sp.player().uuid.clone(), room: room_of(sp), at, seen: paused::fingerprint(&n) }),
+        Err(e) => Pausing::Refused(e),
+    }
+}
+
+/// Pause every room that plays. The rooms are asked and pressed side by side, so a room that is off or slow does not
+/// keep the others playing. The report lists them in the order of `rooms`, whichever answered first.
 pub fn pause_all(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, at: u64) -> Report {
     let mut report = Report::default();
     let mut fresh: Vec<Paused> = Vec::new();
-    for &sp in rooms {
+    // `ours` is not safe to share between threads: asked here, once for each room
+    let prefixes: Vec<Option<String>> = rooms.iter().map(|&sp| ours(sp)).collect();
+    let outcomes = side_by_side(rooms.len(), |i| pause_one(rooms[i], prefixes[i].as_deref(), at));
+    for (&sp, outcome) in rooms.iter().zip(outcomes) {
         let room = room_of(sp);
-        let Ok(n) = playback::now(sp, ours(sp).as_deref()) else {
-            report.failed.push(msg!("everywhere-cant-reach", room = room));
-            continue;
-        };
-        // a member plays what its leader plays: pausing the leader pauses it
-        if matches!(n.source, Source::Following(_)) || !matches!(n.state, Play::Playing | Play::Busy) {
-            continue;
-        }
-        // nothing to press: not an error, the room just stays as it is
-        if !n.controls.pause {
-            report.left.push((room, if n.source == Source::Tv { Why::Tv } else { Why::NoPause }));
-            continue;
-        }
-        match playback::press(sp, &n, &Vec::<Player>::new, Action::Pause) {
-            Ok(_) => {
-                fresh.push(Paused { uuid: sp.player().uuid.clone(), room: room.clone(), at, seen: paused::fingerprint(&n) });
+        match outcome {
+            None => report.failed.push(msg!("everywhere-internal", room = room)),
+            Some(Pausing::Quiet) => {}
+            Some(Pausing::Unreached) => report.failed.push(msg!("everywhere-cant-reach", room = room)),
+            Some(Pausing::Left(why)) => report.left.push((room, why)),
+            Some(Pausing::Paused(p)) => {
+                fresh.push(p);
                 report.done.push(room);
             }
-            Err(e) => report.failed.push(msg!("everywhere-room-failed", room = room, why = e.to_string())),
+            Some(Pausing::Refused(e)) => report.failed.push(msg!("everywhere-room-failed", room = room, why = playback::next_step(e).to_string())),
         }
     }
+    // written once, here, when every room is done: a program that is killed before this has paused rooms it can't resume,
+    // which is how it was when each room was kept after its own press, because the list was only ever written at the end
     if !fresh.is_empty() {
         // a list that can't be read is still replaced by what was just paused: the old entries only helped a resume
         let kept = store.load_paused().unwrap_or_default();
@@ -137,7 +210,22 @@ pub fn pause_all(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, at: u64)
     report
 }
 
-/// Start again the rooms that were paused, and only those nobody touched since. `at` is the time now.
+fn resume_one(sp: &dyn Speaker, ours: Option<&str>, p: &Paused) -> Resuming {
+    let Ok(n) = playback::read(sp, ours) else { return Resuming::Unreached };
+    if n.state != Play::Paused || matches!(n.source, Source::Following(_)) || paused::fingerprint(&n) != p.seen {
+        return Resuming::Touched;
+    }
+    if !n.controls.pause {
+        return Resuming::NoButton(Box::new(n));
+    }
+    match sp.resume() {
+        Ok(()) => Resuming::Started,
+        Err(e) => Resuming::Refused(e),
+    }
+}
+
+/// Start again the rooms that were paused, and only those nobody touched since. `at` is the time now. The rooms are
+/// asked and pressed side by side; the report keeps the order of the list that was kept.
 pub fn resume_all(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, at: u64) -> Report {
     let mut report = Report { resuming: true, ..Report::default() };
     let kept = match store.load_paused() {
@@ -148,26 +236,43 @@ pub fn resume_all(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, at: u64
         }
     };
     let mut remaining: Vec<Paused> = Vec::new();
-    for p in kept.into_iter().filter(|p| !paused::expired(p, at)) {
+    // each kept room, the speaker of it among `rooms` when there is one, and how `ours` says its address starts
+    let jobs: Vec<Job> = kept
+        .into_iter()
+        .filter(|p| !paused::expired(p, at))
+        .map(|p| {
+            let found = rooms.iter().find(|sp| sp.player().uuid == p.uuid).map(|&sp| (sp, ours(sp)));
+            (p, found)
+        })
+        .collect();
+    let outcomes = side_by_side(jobs.len(), |i| match &jobs[i] {
+        (p, Some((sp, prefix))) => resume_one(*sp, prefix.as_deref(), p),
+        (_, None) => Resuming::Unreached,
+    });
+    for ((p, _), outcome) in jobs.into_iter().zip(outcomes) {
         let room = clean_text(&p.room);
-        let reached = rooms.iter().find(|sp| sp.player().uuid == p.uuid).and_then(|&sp| playback::now(sp, ours(sp).as_deref()).ok().map(|n| (sp, n)));
-        let Some((sp, n)) = reached else {
-            report.failed.push(msg!("everywhere-cant-reach-resume", room = room));
-            remaining.push(p);
-            continue;
-        };
-        if n.state != Play::Paused || matches!(n.source, Source::Following(_)) || paused::fingerprint(&n) != p.seen {
-            report.forgotten.push(room);
-            continue;
-        }
-        match playback::press(sp, &n, &Vec::<Player>::new, Action::Resume) {
-            Ok(_) => report.done.push(room),
-            Err(e) => {
-                report.failed.push(msg!("everywhere-room-failed", room = room, why = e.to_string()));
+        match outcome {
+            None => {
+                report.failed.push(msg!("everywhere-internal", room = room));
+                remaining.push(p);
+            }
+            Some(Resuming::Unreached) => {
+                report.failed.push(msg!("everywhere-cant-reach-resume", room = room));
+                remaining.push(p);
+            }
+            Some(Resuming::Touched) => report.forgotten.push(room),
+            Some(Resuming::Started) => report.done.push(room),
+            Some(Resuming::NoButton(n)) => {
+                let why = playback::refusal(&n, Action::Resume, &Vec::<Player>::new).unwrap_or_default();
+                report.failed.push(msg!("everywhere-room-failed", room = room, why = why));
+                remaining.push(p);
+            }
+            Some(Resuming::Refused(e)) => {
+                report.failed.push(msg!("everywhere-room-failed", room = room, why = playback::next_step(e).to_string()));
                 remaining.push(p);
             }
         }
-    }
+        }
     if let Err(e) = store.save_paused(&remaining) {
         report.warning = Some(msg!("everywhere-cant-forget", why = e.to_string()));
     }
@@ -179,7 +284,9 @@ mod tests {
     use super::*;
     use crate::app::fakes::{FakeSpeaker, MemStore};
     use crate::domain::NowPlaying;
-    use std::sync::atomic::Ordering;
+    use std::sync::atomic::AtomicBool;
+    use std::sync::{Arc, Condvar};
+    use std::time::Duration;
 
     const AT: u64 = 1_000_000;
 
@@ -392,5 +499,243 @@ mod tests {
         let report = resume_all(&store, &refs(&[&k]), &none, AT);
         assert!(report.warning.is_some() && report.any_failed());
         assert!(k.actions().is_empty());
+    }
+
+    /// Rooms count in at one end and wait for each other at the other, so a test proves "at the same time" without a clock:
+    /// the wait only runs out when the code under test would never let the rooms meet.
+    #[derive(Default)]
+    struct Gate {
+        arrived: Mutex<usize>,
+        changed: Condvar,
+    }
+
+    impl Gate {
+        fn arrive(&self) -> usize {
+            let mut n = self.arrived.lock().unwrap();
+            *n += 1;
+            self.changed.notify_all();
+            *n
+        }
+
+        /// Wait until `n` have arrived. False when that did not happen in half a minute (the test is about to fail).
+        fn wait_for(&self, n: usize) -> bool {
+            let (_guard, timeout) = self.changed.wait_timeout_while(self.arrived.lock().unwrap(), Duration::from_secs(30), |a| *a < n).unwrap();
+            !timeout.timed_out()
+        }
+    }
+
+    fn songs(rooms: &[&str]) -> Vec<FakeSpeaker> {
+        rooms.iter().map(|r| speaker(r, &r.to_uppercase(), playing("Song", Source::Queue))).collect()
+    }
+
+    fn kept(store: &MemStore) -> Vec<String> {
+        store.load_paused().unwrap().into_iter().map(|p| p.uuid).collect()
+    }
+
+    #[test]
+    fn a_slow_room_does_not_hold_up_the_others_and_the_report_keeps_the_order() {
+        let list = songs(&["Slow", "A", "B", "C"]);
+        let gate = Arc::new(Gate::default());
+        let released_by_the_others = Arc::new(AtomicBool::new(false));
+        // the first room answers only after the other three have been paused
+        let (g, flag) = (gate.clone(), released_by_the_others.clone());
+        list[0].on_call(move |what| {
+            if what == "now" {
+                flag.store(g.wait_for(3), Ordering::SeqCst);
+            }
+        });
+        for sp in &list[1..] {
+            let g = gate.clone();
+            sp.on_call(move |what| {
+                if what == "pause" {
+                    g.arrive();
+                }
+            });
+        }
+        let store = MemStore::default();
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        let report = pause_all(&store, &refs(&all), &none, AT);
+        assert!(released_by_the_others.load(Ordering::SeqCst), "the rooms after the slow one were not paused while it was still answering");
+        assert_eq!(report.done, ["Slow", "A", "B", "C"], "the order of the rooms, not of who finished first");
+        assert_eq!(kept(&store), ["SLOW", "A", "B", "C"]);
+    }
+
+    #[test]
+    fn resume_does_not_wait_for_a_slow_room_either() {
+        let list = songs(&["Slow", "A", "B"]);
+        let store = MemStore::default();
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        pause_all(&store, &refs(&all), &none, AT);
+        let gate = Arc::new(Gate::default());
+        let released = Arc::new(AtomicBool::new(false));
+        let (g, flag) = (gate.clone(), released.clone());
+        list[0].on_call(move |what| {
+            if what == "now" {
+                flag.store(g.wait_for(2), Ordering::SeqCst);
+            }
+        });
+        for sp in &list[1..] {
+            let g = gate.clone();
+            sp.on_call(move |what| {
+                if what == "play" {
+                    g.arrive();
+                }
+            });
+        }
+        let report = resume_all(&store, &refs(&all), &none, AT + 1);
+        assert!(released.load(Ordering::SeqCst), "the rooms after the slow one were not started while it was still answering");
+        assert_eq!(report.done, ["Slow", "A", "B"]);
+        assert!(kept(&store).is_empty());
+    }
+
+    #[test]
+    fn no_more_rooms_than_the_cap_are_worked_on_at_the_same_time_and_the_cap_is_reached() {
+        assert!((2..=16).contains(&AT_ONCE), "a cap that is sensible for a house: more than one, no flood of connections");
+        let names: Vec<String> = (0..AT_ONCE * 2).map(|i| format!("Room {i}")).collect();
+        let list = songs(&names.iter().map(String::as_str).collect::<Vec<_>>());
+        let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
+        let gate = Arc::new(Gate::default());
+        for sp in &list {
+            let (now, most, gate) = (now.clone(), most.clone(), gate.clone());
+            sp.on_call(move |what| {
+                if what == "now" {
+                    let here = now.fetch_add(1, Ordering::SeqCst) + 1;
+                    most.fetch_max(here, Ordering::SeqCst);
+                    // the first AT_ONCE rooms wait for each other: all of them in at once is what lets them go
+                    gate.arrive();
+                    assert!(gate.wait_for(AT_ONCE), "the rooms never met");
+                    now.fetch_sub(1, Ordering::SeqCst);
+                }
+            });
+        }
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        let report = pause_all(&MemStore::default(), &refs(&all), &none, AT);
+        assert_eq!(report.done.len(), AT_ONCE * 2, "{:?}", report.failed);
+        assert_eq!(most.load(Ordering::SeqCst), AT_ONCE);
+    }
+
+    #[test]
+    fn the_list_is_written_once_after_every_room_is_done_and_holds_exactly_the_paused_rooms() {
+        let list = songs(&["A", "B", "C", "D"]);
+        list[1].fail_buttons(true);
+        let store = Arc::new(MemStore::default());
+        let written_early = Arc::new(AtomicBool::new(false));
+        for sp in &list {
+            let (store, early) = (store.clone(), written_early.clone());
+            sp.on_call(move |_| {
+                if !store.load_paused().unwrap().is_empty() {
+                    early.store(true, Ordering::SeqCst);
+                }
+            });
+        }
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        let report = pause_all(&*store, &refs(&all), &none, AT);
+        assert!(!written_early.load(Ordering::SeqCst), "a room was kept before the others were done");
+        assert_eq!(report.done, ["A", "C", "D"]);
+        assert_eq!(kept(&store), ["A", "C", "D"], "B was not paused, so it is not kept");
+    }
+
+    #[test]
+    fn a_room_that_panics_is_said_and_the_others_are_still_paused_and_kept() {
+        let list = songs(&["A", "Bad", "C", "D"]);
+        list[1].on_call(|what| {
+            if what == "now" {
+                panic!("a bug in one room");
+            }
+        });
+        let store = MemStore::default();
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        let report = pause_all(&store, &refs(&all), &none, AT);
+        assert_eq!(report.done, ["A", "C", "D"]);
+        assert_eq!(report.failed.len(), 1);
+        assert!(report.failed[0].contains("Bad") && report.failed[0].contains("inside sonostune"), "{:?}", report.failed);
+        assert!(report.any_failed());
+        assert_eq!(kept(&store), ["A", "C", "D"]);
+    }
+
+    #[test]
+    fn a_room_that_panics_in_the_press_is_not_kept_and_the_rest_is() {
+        let list = songs(&["A", "Bad", "C"]);
+        list[1].on_call(|what| {
+            if what == "pause" {
+                panic!("a bug in one room");
+            }
+        });
+        let store = MemStore::default();
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        let report = pause_all(&store, &refs(&all), &none, AT);
+        assert_eq!(report.done, ["A", "C"]);
+        assert!(report.failed[0].contains("Bad"));
+        assert_eq!(kept(&store), ["A", "C"]);
+    }
+
+    #[test]
+    fn resume_keeps_a_room_that_panicked_for_the_next_try_and_starts_the_others() {
+        let list = songs(&["A", "Bad", "C"]);
+        let store = MemStore::default();
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        pause_all(&store, &refs(&all), &none, AT);
+        list[1].on_call(|what| {
+            if what == "play" {
+                panic!("a bug in one room");
+            }
+        });
+        let report = resume_all(&store, &refs(&all), &none, AT + 1);
+        assert_eq!(report.done, ["A", "C"]);
+        assert!(report.failed[0].contains("Bad") && report.any_failed());
+        assert_eq!(kept(&store), ["BAD"], "the room that blew up can be tried again");
+    }
+
+    #[test]
+    fn a_failed_read_and_a_failed_press_leave_the_other_rooms_alone_and_in_order() {
+        let list = songs(&["A", "B", "C", "D", "E"]);
+        list[1].fail_reads(true);
+        list[3].fail_buttons(true);
+        let store = MemStore::default();
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        let report = pause_all(&store, &refs(&all), &none, AT);
+        assert_eq!(report.done, ["A", "C", "E"]);
+        assert_eq!(report.failed.len(), 2);
+        assert!(report.failed[0].starts_with("Couldn't reach B"), "{:?}", report.failed);
+        assert!(report.failed[1].starts_with("D: "), "{:?}", report.failed);
+        assert_eq!(kept(&store), ["A", "C", "E"]);
+    }
+
+    #[test]
+    fn a_member_is_still_skipped_when_rooms_are_worked_on_together() {
+        let leader = speaker("Living Room", "L", playing("Song", Source::Queue));
+        let member = speaker("Bath", "B", NowPlaying { state: Play::Playing, ..Default::default() }.with_source(Source::Following("L".into())));
+        let other = speaker("Den", "D", playing("Tune", Source::Queue));
+        let store = MemStore::default();
+        let report = pause_all(&store, &refs(&[&member, &leader, &other]), &none, AT);
+        assert_eq!(report.done, ["Living Room", "Den"]);
+        assert!(member.actions().is_empty());
+        assert_eq!(kept(&store), ["L", "D"]);
+    }
+
+    #[test]
+    fn a_failed_write_after_pausing_in_parallel_still_names_every_paused_room() {
+        let list = songs(&["A", "B", "C"]);
+        let store = MemStore::default();
+        store.fail_paused_saves.store(true, Ordering::SeqCst);
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        let report = pause_all(&store, &refs(&all), &none, AT);
+        assert_eq!(report.done, ["A", "B", "C"]);
+        assert!(report.warning.is_some());
+        assert!(list.iter().all(|s| s.actions() == ["pause"]));
+    }
+
+    #[test]
+    fn the_texts_are_made_on_the_calling_thread_so_they_follow_its_language() {
+        let list = songs(&["A", "B"]);
+        list[0].cut_buttons(true);
+        list[1].fail_reads(true);
+        let all: Vec<&FakeSpeaker> = list.iter().collect();
+        let (dutch, cant_reach, press_failed) = crate::i18n::tests::in_language("nl", || {
+            (pause_all(&MemStore::default(), &refs(&all), &none, AT), msg!("everywhere-cant-reach", room = "B"), msg!("playback-cant-reach"))
+        });
+        assert_eq!(dutch.failed[0], format!("A: {press_failed}"));
+        assert_eq!(dutch.failed[1], cant_reach);
+        assert!(!cant_reach.starts_with("Couldn't"), "{cant_reach}");
     }
 }

@@ -23,14 +23,22 @@ pub enum Action {
 /// What the speaker is playing. `ours` is how the addresses of our own file
 /// server start, so a file we serve reads as a file.
 pub fn now(sp: &dyn Speaker, ours: Option<&str>) -> R<NowPlaying> {
-    let n = sp.now_playing().map_err(|e| -> Box<dyn std::error::Error + Send + Sync> {
-        if e.downcast_ref::<SaidNo>().is_some() {
-            e
-        } else {
-            msg!("playback-cant-reach").into()
-        }
-    })?;
-    Ok(n.with_ours(ours).sanitized())
+    read(sp, ours).map_err(cant_reach)
+}
+
+/// `now` with the speaker's own error, not yet turned into words. For work done on another thread than the one
+/// that makes the texts: pass the error to `cant_reach` there.
+pub(super) fn read(sp: &dyn Speaker, ours: Option<&str>) -> R<NowPlaying> {
+    Ok(sp.now_playing()?.with_ours(ours).sanitized())
+}
+
+/// A read that failed, in words for a person (see `now`).
+pub(super) fn cant_reach(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if e.downcast_ref::<SaidNo>().is_some() {
+        e
+    } else {
+        msg!("playback-cant-reach").into()
+    }
 }
 
 /// Press a button, and say what happened.
@@ -190,7 +198,7 @@ pub(super) fn press(sp: &dyn Speaker, playing: &NowPlaying, rooms: &dyn Fn() -> 
 /// A button that didn't work, in words for a person. A speaker that answered no
 /// has already said what to do; any other failure means it wasn't reached.
 /// Raw error text is never shown.
-fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+pub(super) fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
     if e.downcast_ref::<SaidNo>().is_some() {
         return e;
     }
@@ -198,7 +206,7 @@ fn next_step(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error:
 }
 
 /// Why this can't be done with what's playing, if it can't.
-fn refusal(n: &NowPlaying, action: Action, rooms: &dyn Fn() -> Vec<Player>) -> Option<String> {
+pub(super) fn refusal(n: &NowPlaying, action: Action, rooms: &dyn Fn() -> Vec<Player>) -> Option<String> {
     let c = n.controls;
     let allowed = match action {
         Action::Pause | Action::Resume => c.pause,
