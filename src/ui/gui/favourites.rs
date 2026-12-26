@@ -18,6 +18,7 @@ use super::panel::direct;
 use super::theme::{prose, prose_sized, mono, mono_sized, PAPER};
 use crate::app::favourites::{self, Place, Started};
 use crate::app::inside::{self, Inside};
+use crate::app::playlist_edit::{self, Doomed, NotDone};
 use crate::app::queue::Replacing;
 use crate::domain::library::{Entry, Kind};
 use crate::domain::now::clean_text;
@@ -29,6 +30,8 @@ enum Job {
     Play(Box<Entry>, bool),
     /// Put it in the queue, at the end or after the track that plays now. What plays carries on, so nobody is asked.
     Add(Box<Entry>, Place),
+    /// Delete a Sonos playlist the person agreed to delete.
+    Delete(Doomed),
 }
 
 enum Said {
@@ -37,6 +40,93 @@ enum Said {
     Added(Result<String, String>),
     /// Playing this replaces the songs in the queue: ask first.
     Ask(Box<Entry>, Replacing),
+    /// How a delete ended, and which playlist it was about.
+    Deleted(Doomed, Outcome),
+}
+
+/// How a delete of a Sonos playlist ended. Told apart by the type of the error (never by its words), so the page says each in its own
+/// words and not the command line's, which name terminal commands.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    /// Deleted and read back: what the use case said.
+    Done(String),
+    /// The playlists changed since they were shown: nothing was sent.
+    Changed,
+    /// The speaker said no.
+    SaidNo,
+    /// The speaker said yes and the list still has the playlist.
+    StillListed,
+    /// The answer got lost and the list still has the playlist.
+    LostStillListed,
+    /// The list could not tell: the playlist may be gone.
+    CantTell { answered: bool },
+    /// The demo has no playlists and sends nothing to a speaker.
+    Demo,
+    /// Anything else (the list could not be read before, a speaker that can't delete): nothing was changed. Why.
+    Failed(String),
+}
+
+impl Outcome {
+    /// The delete of this playlist: in the demo nothing is sent, as with every other write.
+    fn run(sp: &dyn crate::app::ports::Speaker, doomed: &Doomed, demo: bool) -> Outcome {
+        if demo {
+            return Outcome::Demo;
+        }
+        Outcome::of(playlist_edit::delete_typed(sp, doomed))
+    }
+
+    fn of(result: Result<String, playlist_edit::Failed>) -> Outcome {
+        use playlist_edit::Failed;
+        match result {
+            Ok(said) => Outcome::Done(said),
+            Err(Failed::Changed(_)) => Outcome::Changed,
+            Err(Failed::SaidNo(_)) => Outcome::SaidNo,
+            Err(Failed::NotDone(NotDone::StillListed { .. })) => Outcome::StillListed,
+            Err(Failed::NotDone(NotDone::LostStillListed { .. })) => Outcome::LostStillListed,
+            Err(Failed::NotDone(NotDone::CantTell { answered, .. })) => Outcome::CantTell { answered },
+            Err(Failed::Other(e)) => Outcome::Failed(e.to_string()),
+        }
+    }
+
+    /// The playlists are read again after it: what is shown has to be the truth. Not after a list that was read and still has the playlist.
+    fn reread(&self) -> bool {
+        matches!(self, Outcome::Done(_) | Outcome::Changed | Outcome::CantTell { .. })
+    }
+
+    /// What the page says about `title`.
+    fn words(&self, title: &str) -> String {
+        match self {
+            Outcome::Done(said) => said.clone(),
+            Outcome::Changed => msg!("window-playlist-delete-changed", title = title),
+            Outcome::SaidNo => msg!("window-playlist-delete-no", title = title),
+            Outcome::StillListed => msg!("window-playlist-delete-still-there", title = title, button = msg!("window-phone-favourites-reload")),
+            Outcome::LostStillListed => msg!("window-playlist-delete-lost", title = title),
+            Outcome::CantTell { answered: true } => msg!("window-playlist-delete-cant-tell", title = title),
+            Outcome::CantTell { answered: false } => msg!("window-playlist-delete-cant-tell-no-answer", title = title),
+            Outcome::Demo => msg!("window-playlist-delete-demo"),
+            Outcome::Failed(why) => msg!("window-playlist-delete-failed", title = title, why = why.as_str()),
+        }
+    }
+}
+
+/// The question before a delete: which playlist, and where and when the tap was that opened it. The yes of a double tap lands where the first
+/// tap was, a moment later: it is not an answer.
+struct Confirm {
+    doomed: Doomed,
+    origin: Option<(f64, egui::Pos2)>,
+}
+
+/// A yes this soon after the question opened ...
+const ECHO_SECS: f64 = 0.8;
+/// ... and this close to the tap that opened it is the same tap twice.
+const ECHO_POINTS: f32 = 48.0;
+
+/// Is a press at `at` (time `now`) the second half of the tap that opened the question at `origin`?
+fn echo(origin: Option<(f64, egui::Pos2)>, now: f64, at: Option<egui::Pos2>) -> bool {
+    match (origin, at) {
+        (Some((then, from)), Some(at)) => now - then < ECHO_SECS && from.distance(at) < ECHO_POINTS,
+        _ => false,
+    }
 }
 
 /// What a read of the speaker found: each list comes on its own, so one that is slow or can't be read doesn't hold back the other.
@@ -78,6 +168,16 @@ fn read_playlists_apart(requests: Receiver<()>, found: Sender<Found>, ctx: egui:
     }
 }
 
+/// Tell the page how a delete ended, and have the playlists read again when what is shown may be wrong. The ending goes first and always: the
+/// delete may have gone through, also when the thread that reads the playlists is gone.
+fn tell_deleted(said: &Sender<Said>, read: &Sender<()>, doomed: Doomed, outcome: Outcome) {
+    let reread = outcome.reread();
+    let _ = said.send(Said::Deleted(doomed, outcome));
+    if reread {
+        let _ = read.send(());
+    }
+}
+
 /// What a draw of the rows picked: a play, an add, the Queue word of a row, or a look inside a playlist (or closing one).
 #[derive(Default)]
 struct Picked {
@@ -88,6 +188,8 @@ struct Picked {
     close_look: bool,
     /// "Show more songs" was pressed.
     more_songs: bool,
+    /// Delete was pressed under a Sonos playlist, with the time and place of the press.
+    delete: Option<(Entry, Option<(f64, egui::Pos2)>)>,
 }
 
 /// The answer of one look inside a playlist, with which look it is the answer to.
@@ -157,6 +259,16 @@ pub struct Favourites {
     query: String,
     /// The songs of a Sonos playlist, open under its row.
     looking: Option<Looking>,
+    /// The question before a Sonos playlist is deleted, and which playlist it is about.
+    delete_ask: super::profile_remove::Remove,
+    confirm: Option<Confirm>,
+    /// The playlist that is being deleted now. While it is, every action is dimmed and a tap on one does nothing: one delete at a time, and a
+    /// double tap sends it once.
+    deleting: Option<Doomed>,
+    /// What the last delete came to, in words, until the next one starts or the list is read again by hand.
+    report: Option<String>,
+    /// That line is new: the page scrolls to it once, because the row that was tapped can be far below it.
+    report_new: bool,
     looks: u64,
     look_tx: Sender<Looked>,
     look_rx: Receiver<Looked>,
@@ -174,7 +286,7 @@ impl Drop for Favourites {
 
 impl Favourites {
     /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `favs` gives the page three favourites (the demo has none), with `queue` the Queue word of the second one open, with `reading` the playlists still on their way and with `unread` the playlists that can't be read, and with `replace`
-    /// the question about replacing the queue before the second one plays.
+    /// the question about replacing the queue before the second one plays, with `actions` the Queue actions of the second Sonos playlist open (Delete among them), with `delete` the question before it is deleted and with `deleted` the line that says the first one was.
     pub fn for_a_picture(&mut self, looks: &[String]) {
         if !looks.iter().any(|l| l == "favs") {
             return;
@@ -236,6 +348,20 @@ impl Favourites {
         if looks.iter().any(|l| l == "filter") {
             self.query = if looks.iter().any(|l| l == "none") { "zzz".into() } else { "Favourite 1".into() };
         }
+        // `actions`: the Queue actions of the second Sonos playlist ("Cooking") are open, with Delete among them; `delete`: and the question before it is deleted;
+        // `deleted`: and the page says the first one was deleted
+        let cooking = self.playlists.as_ref().and_then(|l| l.get(1)).cloned();
+        if let Some(cooking) = cooking.filter(|_| looks.iter().any(|l| l == "actions" || l == "delete")) {
+            self.open = Some((cooking.id.clone(), cooking.uri.clone()));
+            if looks.iter().any(|l| l == "delete") && !self.delete_ask.is_open() && !self.asking.is_open() {
+                if let Ok(doomed) = Doomed::of(&cooking, 2) {
+                    self.open_delete_question(Confirm { doomed, origin: None });
+                }
+            }
+        }
+        if looks.iter().any(|l| l == "deleted") {
+            self.report = Some(Outcome::Done(msg!("playlist-deleted", name = "Friday night")).words("Friday night"));
+        }
         if looks.iter().any(|l| l == "replace") && self.ask.is_none() && !self.asking.is_open() {
             let entry = entry(2, "Sunday morning, the long mix of slow songs for a rainy day", Kind::Playlist);
             self.ask = Some((Box::new(entry), Replacing { room: "Demo room".into(), tracks: 12 }));
@@ -284,6 +410,10 @@ impl Favourites {
                         };
                         let _ = said_tx.send(Said::Added(said));
                     }
+                    Job::Delete(doomed) => {
+                        let outcome = Outcome::run(&*sp, &doomed, crate::adapters::demo::active());
+                        tell_deleted(&said_tx, &read_tx, doomed, outcome);
+                    }
                     Job::Play(entry, agreed) => {
                         let entry = *entry;
                         let name = clean_text(&entry.title);
@@ -309,7 +439,7 @@ impl Favourites {
 
     fn from_parts(list_rx: Receiver<Found>, job_tx: Sender<Job>, said_rx: Receiver<Said>, sp: Arc<dyn Device>, ctx: egui::Context) -> Favourites {
         let (look_tx, look_rx) = channel();
-        Favourites { list: None, problem: None, playlists: None, playlists_problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, bring: None, adding: None, query: String::new(), looking: None, looks: 0, look_tx, look_rx, sp, ctx, drawn: true }
+        Favourites { list: None, problem: None, playlists: None, playlists_problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, bring: None, adding: None, query: String::new(), looking: None, delete_ask: Default::default(), confirm: None, deleting: None, report: None, report_new: false, looks: 0, look_tx, look_rx, sp, ctx, drawn: true }
     }
 
     /// The read of the songs in a playlist is no longer wanted.
@@ -359,6 +489,7 @@ impl Favourites {
         // the page was not drawn since the last time: the person went to another page, so no more of the playlist is read
         if !std::mem::take(&mut self.drawn) {
             self.stop_look();
+            self.close_delete_question();
         }
         for looked in self.look_rx.try_iter().collect::<Vec<_>>() {
             // an answer to an older look (another playlist, or one that was closed) is dropped
@@ -389,9 +520,16 @@ impl Favourites {
         if self.list.is_some() || self.playlists.is_some() {
             self.close_if_gone();
         }
+        // a question about a playlist that the list no longer has is about nothing
+        if let (Some(c), Some(list)) = (&self.confirm, &self.playlists) {
+            if !list.iter().any(|e| e.id == c.doomed.id) {
+                self.close_delete_question();
+            }
+        }
         let mut notes = Vec::new();
         if gone && !std::mem::replace(&mut self.ended, true) {
             self.adding = None;
+            self.deleting = None;
             notes.push(Err(super::worker_gone()));
         }
         let said: Vec<Said> = self.said_rx.try_iter().collect();
@@ -408,9 +546,21 @@ impl Favourites {
                     notes.push(n);
                 }
                 Said::Ask(e, n) => self.take_ask(e, n),
+                Said::Deleted(doomed, outcome) => self.deleted(&doomed, &outcome),
             }
         }
         notes
+    }
+
+    /// A delete ended: the actions work again, the page says how it went, and a playlist that is gone has no row to keep open.
+    fn deleted(&mut self, doomed: &Doomed, outcome: &Outcome) {
+        self.deleting = None;
+        self.report = Some(outcome.words(&doomed.title));
+        self.report_new = true;
+        if matches!(outcome, Outcome::Done(_)) && self.open.as_ref().is_some_and(|k| k.0 == doomed.id) {
+            self.open = None;
+            self.sync_look();
+        }
     }
 
     /// A question from the worker. One is asked at a time: while one waits, another is dropped, so the answer is always about the favourite
@@ -428,6 +578,14 @@ impl Favourites {
         self.drawn = true;
         ui.add(egui::Label::new(prose_sized(msg!("window-phone-favourites-intro", room = room), 12.0).color(super::theme::MUTED)).wrap());
         ui.add_space(8.0);
+        // what the last delete came to: the playlist's row is gone, so the page says it here
+        if let Some(said) = &self.report {
+            let line = ui.add(egui::Label::new(prose_sized(said.as_str(), 12.0).color(PAPER)).wrap());
+            if std::mem::take(&mut self.report_new) {
+                line.scroll_to_me(None);
+            }
+            ui.add_space(8.0);
+        }
         if let Some(p) = &self.problem {
             ui.label(prose_sized(msg!("window-favourites-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
             if w::page_action(ui, &msg!("window-try-again")).clicked() {
@@ -466,7 +624,7 @@ impl Favourites {
             // the box above has Clear the filter
             ui.add(egui::Label::new(prose_sized(msg!("window-filter-none", query = clean_text(&self.query)), 12.0).color(PAPER)).wrap());
         }
-        rows(ui, &shown, &self.open, &self.adding, self.looking.as_ref(), self.bring.as_ref(), &mut picked);
+        rows(ui, &shown, &self.open, (&self.adding, self.deleting.as_ref()), self.looking.as_ref(), self.bring.as_ref(), &mut picked);
         // the playlists come after the favourites: a quiet line says so the first time (a reload keeps what is shown, and says nothing)
         if self.playlists.is_none() && self.playlists_problem.is_none() && !self.ended {
             ui.add_space(6.0);
@@ -478,7 +636,7 @@ impl Favourites {
             ui.add_space(16.0);
             super::theme::first_section(ui);
             super::theme::section_with_gap(ui, &msg!("window-section-playlists"), None, 0.0);
-            rows(ui, &shown_playlists, &self.open, &self.adding, self.looking.as_ref(), self.bring.as_ref(), &mut picked);
+            rows(ui, &shown_playlists, &self.open, (&self.adding, self.deleting.as_ref()), self.looking.as_ref(), self.bring.as_ref(), &mut picked);
         }
         if let (Some(p), None) = (&self.playlists_problem, &self.problem) {
             ui.add_space(6.0);
@@ -486,7 +644,7 @@ impl Favourites {
             ui.label(prose_sized(msg!("window-playlists-cant-read", button = msg!("window-phone-favourites-reload")), 12.0).color(PAPER)).on_hover_text(p);
         }
         self.bring = None;
-        let Picked { play, add, toggled, look, close_look, more_songs } = picked;
+        let Picked { play, add, toggled, look, close_look, more_songs, delete } = picked;
         if close_look {
             // the row stays where it is: what was under it goes, and the page is scrolled to the row if it would leave it out of sight
             self.bring = self.looking.as_ref().map(|l| l.key.clone());
@@ -511,7 +669,7 @@ impl Favourites {
         // the question over the page, opened once when the speaker says a favourite would replace the queue
         let mut agreed = None;
         if let Some((e, r)) = &self.ask {
-            if !self.asking.is_open() {
+            if !self.asking.is_open() && !self.delete_ask.is_open() {
                 let notice = r.notice();
                 let title = clean_text(&e.title);
                 self.asking.ask_about_with("replace", msg!("window-replace-title"), &title, move |t| msg!("window-phone-replace-question", notice = notice.as_str(), title = t), egui::Id::NULL.with("favourites-replace"), (msg!("window-replace-and-play"), msg!("window-keep-queue")));
@@ -523,24 +681,95 @@ impl Favourites {
             None if was_open && !self.asking.is_open() => agreed = Some(false),
             None => {}
         }
+        // the question before a Sonos playlist is deleted: Keep comes first, and Delete is not where the tap on Delete was
+        if let Some((e, origin)) = delete {
+            self.ask_delete(&e, origin);
+        }
+        self.answer_delete(ui.ctx());
         ui.add_space(6.0);
         if w::page_action(ui, &msg!("window-phone-favourites-reload")).on_hover_text(msg!("window-favourites-reload-tip")).clicked() {
+            self.report = None;
             let _ = self.job_tx.send(Job::Reload);
         }
         self.answer(agreed, play);
         if let (Some((e, place)), true) = (add, self.adding.is_none()) {
             // adding replaces nothing, so it neither asks nor clears a question that is waiting. One at a time: until it answers, a second tap does nothing
             self.adding = Some(clean_text(&e.title));
-            let _ = self.job_tx.send(Job::Add(Box::new(e), place));
+            if self.job_tx.send(Job::Add(Box::new(e), place)).is_err() {
+                self.adding = None;
+                self.report = Some(super::worker_gone());
+                self.report_new = true;
+            }
         }
     }
 
-    /// Is the question about replacing the queue up? Back closes it (the answer is keep the queue).
+    /// Open the question before this Sonos playlist is deleted. It starts from the entry that was tapped, by its id, and nothing is asked while a
+    /// delete is on its way or another question is up.
+    fn ask_delete(&mut self, e: &Entry, origin: Option<(f64, egui::Pos2)>) {
+        if self.deleting.is_some() || self.delete_ask.is_open() || self.asking.is_open() {
+            return;
+        }
+        let number = self.playlists.as_ref().and_then(|l| l.iter().position(|p| p.id == e.id)).map_or(0, |n| n + 1);
+        let Ok(doomed) = Doomed::of(e, number) else { return };
+        self.report = None;
+        self.open_delete_question(Confirm { doomed, origin });
+    }
+
+    fn open_delete_question(&mut self, confirm: Confirm) {
+        let title = confirm.doomed.title.clone();
+        self.delete_ask.ask_about_with(&confirm.doomed.id, msg!("window-playlist-delete-title"), &title, |t| msg!("playlist-delete-ask", name = t), egui::Id::NULL.with("playlist-delete"), (msg!("window-playlist-delete-yes"), msg!("window-playlist-delete-keep")));
+        self.confirm = Some(confirm);
+    }
+
+    /// Show the question and take its answer: Delete sends the job, Keep, Escape and Back close it and change nothing.
+    fn answer_delete(&mut self, ctx: &egui::Context) {
+        if !self.delete_ask.is_open() {
+            return;
+        }
+        let yes = self.delete_ask.dialog(ctx).is_some();
+        if !yes {
+            if !self.delete_ask.is_open() {
+                self.confirm = None;
+            }
+            return;
+        }
+        let Some(confirm) = self.confirm.take() else { return };
+        // the second tap of a double tap is not an answer: the question stays
+        let (now, at) = ctx.input(|i| (i.time, i.pointer.interact_pos()));
+        if echo(confirm.origin, now, at) {
+            self.open_delete_question(confirm);
+            return;
+        }
+        // the songs of a playlist that is going are put away
+        if self.looking.as_ref().is_some_and(|l| l.key.0 == confirm.doomed.id) {
+            self.stop_look();
+        }
+        self.deleting = Some(confirm.doomed.clone());
+        if self.job_tx.send(Job::Delete(confirm.doomed)).is_err() {
+            // the worker is gone and nothing was sent: no answer will come to free the page
+            self.deleting = None;
+            self.report = Some(super::worker_gone());
+            self.report_new = true;
+        }
+    }
+
+    /// The question about deleting a playlist goes away without an answer: Back, another room's page, a list that no longer has the playlist.
+    fn close_delete_question(&mut self) {
+        self.delete_ask.close();
+        self.confirm = None;
+    }
+
+    /// Is a question up (replace the queue, or delete a playlist)? Back closes it (the answer is no).
     pub fn question_open(&self) -> bool {
-        self.asking.is_open()
+        self.asking.is_open() || self.delete_ask.is_open()
     }
 
     pub fn close_question(&mut self) {
+        // the question about a delete is the one on top
+        if self.delete_ask.is_open() {
+            self.close_delete_question();
+            return;
+        }
         self.asking.close();
         self.ask = None;
     }
@@ -577,9 +806,11 @@ fn filter_box(ui: &mut egui::Ui, query: &mut String) {
 }
 
 /// The rows of one list: a name with its kind under it, Play at the right, and for what can wait in the queue the quiet Queue word with its two actions.
-fn rows(ui: &mut egui::Ui, list: &[&Entry], open: &Option<(String, String)>, adding: &Option<String>, looking: Option<&Looking>, bring: Option<&(String, String)>, out: &mut Picked) {
+fn rows(ui: &mut egui::Ui, list: &[&Entry], open: &Option<(String, String)>, work: (&Option<String>, Option<&Doomed>), looking: Option<&Looking>, bring: Option<&(String, String)>, out: &mut Picked) {
     use super::phone_widgets as w;
-    let idle = adding.is_none();
+    // what is being added and what is being deleted: while either is, the actions are dimmed
+    let (adding, deleting) = work;
+    let idle = adding.is_none() && deleting.is_none();
     for e in list {
         let e: &Entry = e;
         let title = clean_text(&e.title);
@@ -626,11 +857,23 @@ fn rows(ui: &mut egui::Ui, list: &[&Entry], open: &Option<(String, String)>, add
                             out.look = Some(e.clone());
                         }
                     }
+                    // only a real Sonos playlist can be deleted: never a favourite, even one that points at a playlist, and never a service's
+                    if playlist_edit::is_sonos_playlist_id(&e.id) {
+                        let about = msg!("window-playlist-delete-about", title = title.as_str());
+                        let delete = w::text_action_about(ui, &msg!("window-playlist-delete"), &about).on_hover_text(msg!("window-playlist-delete-tip", title = title.as_str()));
+                        if delete.clicked() {
+                            out.delete = Some((e.clone(), ui.input(|i| i.pointer.interact_pos().map(|at| (i.time, at)))));
+                        }
+                    }
                 });
             });
             // work in progress shows in the open row itself, so nothing above it moves
             if let Some(title) = &adding {
                 ui.add(egui::Label::new(prose_sized(msg!("window-favourite-adding", title = title.as_str()), 12.0).color(super::theme::MUTED)).wrap());
+                ui.add_space(4.0);
+            }
+            if let Some(d) = deleting.filter(|d| d.id == e.id) {
+                ui.add(egui::Label::new(prose_sized(msg!("window-playlist-deleting", title = d.title.as_str()), 12.0).color(super::theme::MUTED)).wrap());
                 ui.add_space(4.0);
             }
         }
@@ -2093,5 +2336,490 @@ mod tests {
         assert!(stop.load(Ordering::SeqCst), "the read was told to stop");
         let w = settled_words(&window, &mut f);
         assert!(w.iter().any(|t| t == "Mix 2") && song_lines(&w) == 0 && !w.iter().any(|t| t.eq_ignore_ascii_case("close the list")), "{w:?}");
+    }
+
+    // ---- deleting a Sonos playlist ----
+
+    use crate::app::favourites::PLAYLISTS;
+
+    /// A page with the favourites and these Sonos playlists read, and the row of the first playlist open.
+    /// A page with one playlist whose worker is gone: nobody takes its jobs. `list_tx` still speaks for the worker's guard.
+    fn page_without_a_worker() -> (Sender<Found>, Sender<Said>, Favourites) {
+        let (list_tx, list_rx) = channel();
+        let (job_tx, job_rx) = channel::<Job>();
+        let (said_tx, said_rx) = channel();
+        drop(job_rx);
+        let mut f = Favourites::from_parts(list_rx, job_tx, said_rx, Arc::new(FakeSpeaker::new()), egui::Context::default());
+        f.list = Some(Vec::new());
+        f.playlists = Some(vec![sonos_playlist(1)]);
+        open_row(&mut f, 1);
+        (list_tx, said_tx, f)
+    }
+
+    #[test]
+    fn how_a_delete_ended_is_said_also_when_the_thread_that_reads_the_playlists_is_gone() {
+        let doomed = || Doomed::of(&sonos_playlist(1), 1).unwrap();
+        let (_list_tx, said_tx, mut f) = page_without_a_worker();
+        let (read_tx, read_rx) = channel();
+        drop(read_rx);
+        f.deleting = Some(doomed());
+        tell_deleted(&said_tx, &read_tx, doomed(), Outcome::Done("gone".into()));
+        f.drain();
+        assert_eq!((f.report.as_deref(), f.deleting.is_none()), (Some("gone"), true));
+        // with that thread there, it is asked to read again only when the list may have changed
+        let (read_tx, read_rx) = channel();
+        tell_deleted(&said_tx, &read_tx, doomed(), Outcome::SaidNo);
+        assert!(read_rx.try_recv().is_err());
+        tell_deleted(&said_tx, &read_tx, doomed(), Outcome::Changed);
+        assert!(read_rx.try_recv().is_ok());
+    }
+
+    #[test]
+    fn a_worker_that_stops_in_the_middle_of_a_delete_frees_the_page_and_says_so() {
+        let (list_tx, _said_tx, mut f) = page_without_a_worker();
+        f.deleting = Some(Doomed::of(&sonos_playlist(1), 1).unwrap());
+        assert!(f.drain().is_empty() && f.deleting.is_some(), "still on its way");
+        list_tx.send(Found::Died).unwrap();
+        let notes = f.drain();
+        assert!(matches!(notes.as_slice(), [Err(e)] if *e == msg!("window-worker-gone")), "{notes:?}");
+        assert!(f.deleting.is_none(), "the actions are not dimmed for good");
+    }
+
+    #[test]
+    fn a_job_that_nobody_takes_does_not_dim_the_page_for_good() {
+        let (_list_tx, _said_tx, mut f) = page_without_a_worker();
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f));
+        answer(&window, &mut f, "delete");
+        assert!(f.deleting.is_none());
+        assert_eq!(f.report, Some(msg!("window-worker-gone")), "and the page says why nothing happened");
+        tap_word(&window, &mut f, "add to the queue");
+        assert!(f.adding.is_none());
+    }
+
+    #[test]
+    fn how_a_delete_ended_is_scrolled_into_view_once() {
+        let (_sp, mut f) = deletable(30);
+        let window = narrow::Window::new();
+        window.context().global_style_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+        let page = |f: &mut Favourites, offset: Option<f32>| {
+            window.frame_in(360.0, 640.0, vec![], &mut |ui| {
+                let mut area = egui::ScrollArea::vertical().id_salt("page");
+                if let Some(o) = offset {
+                    area = area.vertical_scroll_offset(o);
+                }
+                area.show(ui, |ui| f.phone_ui(ui, "Den"));
+            })
+        };
+        page(&mut f, Some(900.0));
+        f.deleted(&Doomed::of(&sonos_playlist(20), 20).unwrap(), &Outcome::SaidNo);
+        let line = |seen: &narrow::Frame| seen.words.iter().find(|(_, t)| t.contains("said no")).map(|(r, _)| *r);
+        page(&mut f, None);
+        page(&mut f, None);
+        let at = line(&page(&mut f, None)).expect("the page says it");
+        assert!(at.top() >= 0.0 && at.bottom() <= 640.0, "in view: {at:?}");
+        // once: scrolling down again is left alone
+        page(&mut f, Some(900.0));
+        page(&mut f, None);
+        assert!(line(&page(&mut f, None)).is_none_or(|r| r.bottom() < 0.0), "the page does not jump back");
+    }
+
+    fn deletable(n: usize) -> (Arc<FakeSpeaker>, Favourites) {
+        let (sp, mut f) = read_both(Some(vec![radio(0)]), Some((1..=n).map(sonos_playlist).collect()));
+        f.open = Some((sonos_playlist(1).id, sonos_playlist(1).uri));
+        (sp, f)
+    }
+
+    fn open_row(f: &mut Favourites, n: usize) {
+        f.open = Some((sonos_playlist(n).id, sonos_playlist(n).uri));
+    }
+
+    /// Press Delete under the open playlist and say if the question is up.
+    fn press_delete_action(window: &narrow::Window, f: &mut Favourites) -> bool {
+        tap_word(window, f, "delete playlist");
+        narrow::settled(window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        f.question_open()
+    }
+
+    /// Answer the question with the word on the answer (Delete or Keep).
+    fn answer(window: &narrow::Window, f: &mut Favourites, word: &str) {
+        let at = word_at(window, f, word);
+        tap(window, f, at);
+    }
+
+    fn wait_for_report(f: &mut Favourites) -> String {
+        assert!(wait_until(f, &|f| f.report.is_some()), "the page said nothing");
+        f.report.clone().unwrap()
+    }
+
+    #[test]
+    fn delete_is_offered_under_a_real_sonos_playlist_and_nowhere_else() {
+        let pointer = Entry { id: "FV:2/7".into(), title: "Pointer".into(), uri: "x-rincon-playlist:RINCON_1#SQ:3".into(), kind: Kind::Playlist, ..Default::default() };
+        let (_sp, mut f) = read_both(Some(vec![playlist(1), pointer.clone(), radio(0)]), Some(vec![sonos_playlist(1)]));
+        let window = narrow::Window::new();
+        // a service's playlist and a favourite that points at a Sonos playlist (it can be looked into) have no Delete; the playlist itself has
+        for (e, delete, look) in [(playlist(1), false, false), (pointer, false, true), (sonos_playlist(1), true, true)] {
+            f.open = Some((e.id.clone(), e.uri.clone()));
+            let words = settled_words(&window, &mut f);
+            assert!(words.iter().any(|t| t.eq_ignore_ascii_case("add to the queue")), "its actions are open: {words:?}");
+            assert_eq!(words.iter().any(|t| t.eq_ignore_ascii_case("delete playlist")), delete, "{}: {words:?}", e.title);
+            assert_eq!(words.iter().any(|t| t.eq_ignore_ascii_case("look inside")), look, "{}: {words:?}", e.title);
+        }
+        // a favourite is never made into a playlist to delete, not even with the id of one in its address
+        assert!(Doomed::of(&radio(0), 1).is_err());
+    }
+
+    #[test]
+    fn delete_asks_first_with_keep_first_and_nothing_is_sent_until_delete() {
+        let (sp, mut f) = deletable(2);
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f), "it asks");
+        let asked = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(asked.text.contains("Delete the playlist?") && asked.text.contains("Mix 1") && asked.text.contains("can't be put back"), "{}", asked.text);
+        let keep = asked.words.iter().position(|(_, t)| t.eq_ignore_ascii_case("keep")).expect("Keep");
+        let yes = asked.words.iter().position(|(_, t)| t.eq_ignore_ascii_case("delete")).expect("Delete");
+        assert!(keep < yes, "the safe answer comes first");
+        assert_eq!(narrow::problem(&asked), None);
+        assert!(sp.destroyed().is_empty(), "nothing is sent while it is asked");
+        // Keep closes it and changes nothing
+        answer(&window, &mut f, "keep");
+        assert!(!f.question_open() && f.deleting.is_none() && f.confirm.is_none());
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(sp.destroyed().is_empty());
+        // asked again, and Delete sends it
+        assert!(press_delete_action(&window, &mut f));
+        answer(&window, &mut f, "delete");
+        let said = wait_for_report(&mut f);
+        assert_eq!(said, "Deleted the Sonos playlist \"Mix 1\".");
+        assert_eq!(sp.destroyed(), ["SQ:1"]);
+        assert!(f.deleting.is_none() && !f.question_open());
+        assert!(f.open.is_none(), "the row of a playlist that is gone is closed");
+        // the list is read again: the page shows the truth
+        assert!(wait_until(&mut f, &|f| f.playlists.as_ref().is_some_and(|l| l.len() == 1)));
+        let words = words_of(&mut f);
+        assert!(words.iter().any(|t| t == "mix 2") && !words.iter().any(|t| t == "mix 1") && words.iter().any(|t| t.contains("deleted the sonos playlist")), "{words:?}");
+    }
+
+    #[test]
+    fn the_question_starts_from_the_entry_that_was_tapped_by_its_id() {
+        // two playlists with one name: the one under the open row is the one that goes
+        let twin = |n: usize| Entry { title: "Mix".into(), ..sonos_playlist(n) };
+        let (sp, mut f) = read_both(Some(vec![radio(0)]), Some(vec![twin(1), twin(2)]));
+        open_row(&mut f, 2);
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f));
+        assert_eq!(f.confirm.as_ref().map(|c| (c.doomed.id.as_str(), c.doomed.number)), Some(("SQ:2", 2)));
+        answer(&window, &mut f, "delete");
+        wait_for_report(&mut f);
+        assert_eq!(sp.destroyed(), ["SQ:2"]);
+    }
+
+    /// The tap on Delete under the playlist is not where Delete is in the question, so a double tap cannot confirm.
+    #[test]
+    fn the_answer_delete_is_not_where_the_first_tap_was() {
+        use crate::i18n::tests::in_language;
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let delete_action = msg!("window-playlist-delete");
+                let yes = msg!("window-playlist-delete-yes");
+                for (width, zoom, points) in narrow::sizes() {
+                    if points >= crate::ui::gui::phone::PHONE_MAX_WIDTH {
+                        continue;
+                    }
+                    let (_sp, mut f) = deletable(2);
+                    let window = narrow::Window::sized(zoom);
+                    let page = narrow::settled(&window, points, &mut |ui| f.phone_ui(ui, "Den"));
+                    let tapped = page.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&delete_action)).unwrap_or_else(|| panic!("{language} {width}: {:?}", page.words)).0.center();
+                    // a tap in a window of this width (`Window::tap` draws at 360)
+                    let button = |pressed| egui::Event::PointerButton { pos: tapped, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                    for events in [vec![egui::Event::PointerMoved(tapped)], vec![button(true)], vec![button(false)], vec![]] {
+                        window.frame_at(points, events, &mut |ui| f.phone_ui(ui, "Den"));
+                    }
+                    let asked = narrow::settled(&window, points, &mut |ui| f.phone_ui(ui, "Den"));
+                    assert!(f.question_open(), "{language} {width}: tapped {tapped:?}: {:?}", page.words);
+                    let at = asked.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(&yes)).unwrap_or_else(|| panic!("{language} {width}: {:?}", asked.words)).0.center();
+                    assert!(at.distance(tapped) > ECHO_POINTS, "{language} {width} (text size {zoom}): Delete at {at:?}, the tap was at {tapped:?}");
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_yes_that_is_the_second_half_of_the_tap_that_opened_the_question_is_no_answer() {
+        let at = egui::pos2(100.0, 200.0);
+        assert!(echo(Some((5.0, at)), 5.1, Some(egui::pos2(110.0, 205.0))), "the same place, a moment later");
+        assert!(!echo(Some((5.0, at)), 6.0, Some(at)), "a person who read the question and pressed Delete");
+        assert!(!echo(Some((5.0, at)), 5.1, Some(egui::pos2(100.0, 300.0))), "somewhere else");
+        assert!(!echo(None, 5.1, Some(at)) && !echo(Some((5.0, at)), 5.1, None), "no place known: a key");
+        // through the page: a press on Delete in the question right where the first tap was changes nothing and the question stays
+        let (sp, mut f) = deletable(2);
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f));
+        let at = word_at(&window, &mut f, "delete");
+        let now = window.context().input(|i| i.time);
+        f.confirm.as_mut().unwrap().origin = Some((now, at));
+        tap(&window, &mut f, at);
+        narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(f.question_open() && f.deleting.is_none(), "the question is still up");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(sp.destroyed().is_empty(), "nothing was sent");
+        // pressed again later, it deletes
+        f.confirm.as_mut().unwrap().origin = Some((now - 10.0, at));
+        tap(&window, &mut f, at);
+        wait_for_report(&mut f);
+        assert_eq!(sp.destroyed(), ["SQ:1"]);
+    }
+
+    #[test]
+    fn one_delete_at_a_time_and_a_double_tap_sends_it_once() {
+        let (sp, mut f) = deletable(2);
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f));
+        // the speaker takes its time
+        let wait = sp.hold_list(PLAYLISTS);
+        answer(&window, &mut f, "delete");
+        assert!(f.deleting.is_some() && !f.question_open(), "it is on its way");
+        let busy = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(busy.text.contains("Deleting Mix 1."), "the open row says so: {}", busy.text);
+        // the Queue words take no press while it works (the same switch dims the actions under the open row)
+        let ready = { let (_sp, mut idle) = deletable(2); narrow::settled(&window, narrow::WIDTH, &mut |ui| idle.phone_ui(ui, "Den")) };
+        assert!(busy.pressable.len() + 2 <= ready.pressable.len(), "dimmed (the Queue words): {} presses against {}", busy.pressable.len(), ready.pressable.len());
+        // another tap on Delete, and a delete asked for another playlist, do nothing
+        tap_word(&window, &mut f, "delete playlist");
+        f.ask_delete(&sonos_playlist(2), None);
+        f.job_tx.send(Job::Reload).unwrap();
+        assert!(!f.question_open() && f.confirm.is_none(), "no second question");
+        drop(wait);
+        let said = wait_for_report(&mut f);
+        assert!(said.starts_with("Deleted"), "{said}");
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(sp.destroyed(), ["SQ:1"], "sent once");
+        // free again
+        f.drain();
+        open_row(&mut f, 2);
+        assert!(press_delete_action(&window, &mut f), "the next one can be asked");
+    }
+
+    #[test]
+    fn the_songs_of_the_playlist_are_closed_when_it_is_deleted_and_stay_for_keep() {
+        let song = |n: usize| inside::Song { number: n, title: format!("Song {n}"), artist: String::new(), album: String::new() };
+        let looking = |stop: &Arc<AtomicBool>| Looking { key: (sonos_playlist(1).id, sonos_playlist(1).uri), title: "Mix 1".into(), serial: 1, stop: stop.clone(), seen: Seen::Songs(Inside { id: "SQ:1".into(), title: "Mix 1".into(), songs: vec![song(1)], total: Some(1), left_out: 0, more: false, cut: inside::Cut::Limit }), shown: inside::SHOW };
+        let (_sp, mut f) = deletable(2);
+        let stop = Arc::new(AtomicBool::new(false));
+        f.looking = Some(looking(&stop));
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f), "Delete is there with the songs open");
+        answer(&window, &mut f, "keep");
+        assert!(f.looking.is_some() && !stop.load(Ordering::SeqCst), "Keep leaves the songs");
+        assert!(press_delete_action(&window, &mut f));
+        answer(&window, &mut f, "delete");
+        assert!(f.looking.is_none() && stop.load(Ordering::SeqCst), "Delete puts them away and stops the read");
+        wait_for_report(&mut f);
+    }
+
+    #[test]
+    fn a_question_left_open_closes_when_the_page_is_left_the_list_loses_the_playlist_or_back_is_pressed() {
+        let window = narrow::Window::new();
+        // Back
+        let (sp, mut f) = deletable(2);
+        assert!(press_delete_action(&window, &mut f));
+        f.close_question();
+        assert!(!f.question_open() && f.confirm.is_none() && f.deleting.is_none());
+        // the page is not drawn any more (another page): the next drain closes it
+        assert!(press_delete_action(&window, &mut f));
+        f.drain();
+        assert!(f.question_open(), "drawn since the last drain: still up");
+        f.drain();
+        assert!(!f.question_open() && f.confirm.is_none(), "not drawn: closed");
+        // the list is read again and no longer has the playlist
+        open_row(&mut f, 1);
+        assert!(press_delete_action(&window, &mut f));
+        sp.put_library(PLAYLISTS, vec![sonos_playlist(2)]);
+        f.job_tx.send(Job::Reload).unwrap();
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.question_open() && Instant::now() < until {
+            draw(&window, &mut f);
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(!f.question_open() && f.confirm.is_none(), "the playlist is gone from the list");
+        std::thread::sleep(Duration::from_millis(50));
+        assert!(sp.destroyed().is_empty(), "none of this sent anything");
+        // a list that still has it keeps the question
+        let (_sp, mut f) = deletable(2);
+        assert!(press_delete_action(&window, &mut f));
+        f.job_tx.send(Job::Reload).unwrap();
+        for _ in 0..30 {
+            draw(&window, &mut f);
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(f.question_open(), "it still has the playlist");
+        // Escape is Keep
+        let escape = |pressed| egui::Event::Key { key: egui::Key::Escape, physical_key: Some(egui::Key::Escape), pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+        for events in [vec![escape(true)], vec![escape(false)], vec![]] {
+            window.frame(events, &mut |ui| f.phone_ui(ui, "Den"));
+        }
+        assert!(!f.question_open() && f.deleting.is_none(), "Escape keeps the playlist");
+    }
+
+    #[test]
+    fn a_question_about_a_delete_goes_first_and_a_question_about_the_queue_waits_for_it() {
+        let (_sp, mut f) = deletable(2);
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f));
+        f.take_ask(Box::new(radio(5)), Replacing { room: "Den".into(), tracks: 3 });
+        narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(!f.asking.is_open() && f.delete_ask.is_open(), "one question at a time");
+        // Back closes the one on top and leaves the other waiting
+        f.close_question();
+        assert!(!f.delete_ask.is_open() && f.ask.is_some());
+        narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(f.asking.is_open(), "now it is asked");
+    }
+
+    /// Delete under Mix 1, the answer, and what the page says.
+    fn deleted_with(set: impl FnOnce(&FakeSpeaker)) -> (Arc<FakeSpeaker>, Favourites, String) {
+        let (sp, mut f) = deletable(2);
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut f));
+        set(&sp);
+        answer(&window, &mut f, "delete");
+        let said = wait_for_report(&mut f);
+        (sp, f, said)
+    }
+
+    #[test]
+    fn each_way_a_delete_can_end_is_said_in_the_pages_own_words_and_none_names_a_terminal_command() {
+        let case = |said: &str, wants: &[&str]| {
+            for w in wants {
+                assert!(said.contains(w), "{said:?} lacks {w:?}");
+            }
+            assert!(!said.contains("sonostune ") && !said.contains("Run "), "no command in a window: {said}");
+        };
+        // the list changed since it was shown (it was deleted in the Sonos app): the page reads it again
+        let (_sp, mut f, said) = deleted_with(|sp| sp.put_library(PLAYLISTS, vec![sonos_playlist(2)]));
+        case(&said, &["changed since you looked", "\"Mix 1\"", "Nothing was deleted"]);
+        assert!(wait_until(&mut f, &|f| f.playlists.as_ref().is_some_and(|l| l.len() == 1)), "list changed: read again");
+        // the speaker says no
+        let (sp, f, said) = deleted_with(|sp| sp.refuse_delete(true));
+        case(&said, &["said no to deleting \"Mix 1\"", "nothing was changed"]);
+        assert_eq!(sp.destroyed(), ["SQ:1"]);
+        // said yes but still listed: no new read, the list that was read is the truth
+        let (_sp, f2, said) = deleted_with(|sp| {
+            sp.keep_on_delete(true);
+            sp.put_library(PLAYLISTS, vec![sonos_playlist(1)]);
+        });
+        case(&said, &["said yes", "still in its list", "Read the list again"]);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(f2.playlists.as_ref().map(|l| l.len()), Some(2), "not read again after a list that still has it");
+        drop(f);
+        // the answer was lost and it is still listed
+        let (_sp, _f, said) = deleted_with(|sp| {
+            sp.keep_on_delete(true);
+            sp.lose_delete_answer(true);
+        });
+        case(&said, &["did not answer", "still in its list", "was not deleted"]);
+        // said yes, and the list can't be read afterwards: can't tell, and the page reads it again
+        let (_sp, mut f, said) = deleted_with(|sp| sp.unreadable_after_delete(true));
+        case(&said, &["said yes", "could not be read afterwards", "can't be said that \"Mix 1\" is gone"]);
+        assert!(wait_until(&mut f, &|f| f.playlists_problem.is_some()), "can't tell: read again");
+        // no answer and no list
+        let (_sp, mut f, said) = deleted_with(|sp| {
+            sp.unreadable_after_delete(true);
+            sp.lose_delete_answer(true);
+        });
+        case(&said, &["did not answer and its list could not be read", "can't be said if \"Mix 1\" is gone"]);
+        assert!(wait_until(&mut f, &|f| f.playlists_problem.is_some()), "no answer and no list: read again");
+        // the list could not be read before: nothing was sent
+        let (sp, _f, said) = deleted_with(|sp| sp.refuse_list(PLAYLISTS));
+        case(&said, &["Couldn't delete \"Mix 1\"", "Nothing was changed"]);
+        assert!(sp.destroyed().is_empty());
+    }
+
+    #[test]
+    fn a_playlist_that_was_deleted_closes_its_open_row_at_once_and_a_failed_delete_leaves_it() {
+        let (_sp, mut f) = deletable(2);
+        let doomed = Doomed::of(&sonos_playlist(1), 1).unwrap();
+        f.deleting = Some(doomed.clone());
+        f.deleted(&doomed, &Outcome::SaidNo);
+        assert!(f.open.is_some() && f.deleting.is_none(), "a failed delete keeps the row, so a retry is one tap");
+        f.deleting = Some(doomed.clone());
+        f.deleted(&doomed, &Outcome::Done("x".into()));
+        assert!(f.open.is_none(), "gone: no row");
+        // another playlist's row stays
+        open_row(&mut f, 2);
+        f.deleted(&doomed, &Outcome::Done("x".into()));
+        assert!(f.open.is_some());
+    }
+
+    #[test]
+    fn which_ends_of_a_delete_read_the_playlists_again() {
+        let again = |o: Outcome| o.reread();
+        assert!(again(Outcome::Done("x".into())) && again(Outcome::Changed) && again(Outcome::CantTell { answered: true }) && again(Outcome::CantTell { answered: false }));
+        assert!(!again(Outcome::SaidNo) && !again(Outcome::StillListed) && !again(Outcome::LostStillListed) && !again(Outcome::Demo) && !again(Outcome::Failed("x".into())));
+    }
+
+    #[test]
+    fn the_demo_sends_nothing_and_says_why() {
+        let sp = FakeSpeaker::new();
+        sp.put_library(PLAYLISTS, vec![sonos_playlist(1)]);
+        let doomed = Doomed::of(&sonos_playlist(1), 1).unwrap();
+        let outcome = Outcome::run(&sp, &doomed, true);
+        assert_eq!(outcome, Outcome::Demo);
+        assert!(sp.destroyed().is_empty() && sp.browses().is_empty(), "nothing was asked of the speaker");
+        assert!(outcome.words("Mix 1").contains("The demo has no real playlists"));
+        // outside the demo the same call goes through
+        assert!(matches!(Outcome::run(&sp, &doomed, false), Outcome::Done(_)));
+    }
+
+    #[test]
+    fn an_answer_that_comes_after_the_room_changed_touches_nothing_of_the_new_room() {
+        // room A is slow to answer; the person moves to room B (a new page) before it does
+        let (sp_a, mut a) = deletable(2);
+        let window = narrow::Window::new();
+        assert!(press_delete_action(&window, &mut a));
+        let wait = sp_a.hold_list(PLAYLISTS);
+        answer(&window, &mut a, "delete");
+        assert!(a.deleting.is_some());
+        drop(a);
+        let (sp_b, mut b) = read_both(Some(vec![radio(0)]), Some(vec![sonos_playlist(7)]));
+        drop(wait);
+        std::thread::sleep(Duration::from_millis(200));
+        for _ in 0..5 {
+            b.drain();
+        }
+        assert_eq!(sp_a.destroyed(), ["SQ:1"], "room A still did what was asked");
+        assert!(sp_b.destroyed().is_empty() && b.report.is_none() && b.deleting.is_none(), "room B heard nothing");
+        assert_eq!(b.playlists.as_ref().map(|l| l.iter().map(|e| e.title.clone()).collect::<Vec<_>>()), Some(vec!["Mix 7".to_string()]));
+    }
+
+    #[test]
+    fn the_delete_question_and_its_row_fit_at_every_width_and_text_size_in_both_languages() {
+        let long = "A playlist with a title that goes on and on, much longer than any phone screen is wide";
+        let (_sp, mut f) = read_both(Some(vec![radio(0)]), Some(vec![Entry { title: long.into(), ..sonos_playlist(1) }, sonos_playlist(2)]));
+        open_row(&mut f, 1);
+        let problems = narrow::everywhere("a Sonos playlist with its actions open", &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        f.open_delete_question(Confirm { doomed: Doomed::of(&Entry { title: long.into(), ..sonos_playlist(1) }, 1).unwrap(), origin: None });
+        let problems = narrow::everywhere("the question before a delete", &mut |ui| f.phone_ui(ui, "Den"));
+        assert!(problems.is_empty(), "{}", problems.join("\n"));
+        // the page's own line after a delete, in each ending
+        for outcome in [Outcome::Changed, Outcome::SaidNo, Outcome::StillListed, Outcome::LostStillListed, Outcome::CantTell { answered: true }, Outcome::CantTell { answered: false }, Outcome::Demo, Outcome::Failed("a reason from the speaker".into())] {
+            f.close_delete_question();
+            f.report = Some(outcome.words(long));
+            let problems = narrow::everywhere("what a delete came to", &mut |ui| f.phone_ui(ui, "Den"));
+            assert!(problems.is_empty(), "{outcome:?}: {}", problems.join("\n"));
+        }
+    }
+
+    #[test]
+    fn the_new_messages_exist_in_the_made_up_language() {
+        use crate::i18n::tests::in_language;
+        in_language("xx", || {
+            for text in [msg!("window-playlist-delete"), msg!("window-playlist-delete-title"), msg!("window-playlist-delete-yes"), msg!("window-playlist-delete-keep"), Outcome::Changed.words("Mix 1"), Outcome::CantTell { answered: true }.words("Mix 1"), Outcome::Failed("why".into()).words("Mix 1"), Outcome::Demo.words("Mix 1")] {
+                assert!(text.starts_with("xx: "), "{text}");
+            }
+        });
     }
 }
