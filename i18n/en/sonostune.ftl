@@ -7431,3 +7431,23 @@ window-inside-more = Show more songs
 window-inside-more-about = Show more songs from { $title }
 # { $shown } is how many songs are on the page now, { $total } how many were read.
 window-inside-shown = { $shown } of { $total } songs shown
+
+## Deleting a Sonos playlist (src/app/playlist_edit.rs)
+
+# { $name } is the name of a Sonos playlist.
+playlist-delete-ask = This deletes the Sonos playlist "{ $name }". It can't be put back.
+# { $name } is the name of a Sonos playlist.
+playlist-deleted = Deleted the Sonos playlist "{ $name }".
+# { $name } is the name of a Sonos playlist. { $command } is a command to type.
+playlist-changed = The playlists changed since you looked, and "{ $name }" is not there as it was. Nothing was deleted. Run { $command } to look again, then retry.
+# { $name } is the name of what was picked. It is not a Sonos playlist, for example a favourite or a playlist from a music service.
+playlist-not-sonos = "{ $name }" is not a Sonos playlist, so sonostune won't delete it. Nothing was changed. Playlists from a music service are removed in that service's own app.
+# { $name } is the name of a Sonos playlist. { $command } is a command to type. The speaker said yes, but the list read back still has it.
+playlist-still-there = The speaker said yes, but "{ $name }" is still in its list. Run { $command } to see if it is gone, then try again if it is not.
+# { $name } is the name of a Sonos playlist. { $command } is a command to type. The speaker said yes, but the list could not be read afterwards.
+playlist-unconfirmed = The speaker said yes, but sonostune could not read the list afterwards, so it can't say that "{ $name }" is gone. Run { $command } to check.
+# { $query } is what was typed. { $command } is a command to type.
+playlist-delete-whole-name = "{ $query }" is only part of a name. To delete a playlist, give its whole name or its number. Run { $command } to see them.
+speaker-cant-edit-playlists = this speaker can't change its playlists
+# { $command } is a command to type.
+speaker-playlist-delete-no = The speaker said no to deleting that playlist. Run { $command } to see if it is still there, then try again.

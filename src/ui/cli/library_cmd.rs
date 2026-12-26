@@ -2,6 +2,7 @@
 
 use super::*;
 use crate::app::inside::{self, Inside};
+use crate::app::playlist_edit;
 use crate::app::library::library_line;
 use crate::app::ports::MediaServer;
 use crate::app::regroup::quoted;
@@ -256,6 +257,22 @@ pub(super) fn look_inside(sp: &UpnpSpeaker, query: &str) -> R<(usize, Inside)> {
     let list = favourites::playlists(sp)?;
     let at = library::pick_index(&list, |e| &e.title, "playlist", query, msg!("pick-empty", noun = "playlist"), msg!("library-see-list", command = "sonostune playlists"))?;
     Ok((at + 1, inside::look(sp, &list[at], inside::WITHIN, &|| false)?))
+}
+
+/// `playlists PLAYLIST --delete`: the playlist is found and named, asked about (unless `--yes`: `ask` answers) and deleted.
+/// A "no" changes nothing. The list is read again before the delete and read back after it (see `playlist_edit`).
+pub(super) fn delete_playlist_run(sp: &dyn Speaker, query: &str, yes: bool, ask: Ask) -> R<Placed> {
+    let doomed = playlist_edit::find(sp, query)?;
+    let room = clean_text(&sp.player().room);
+    if !yes && !ask(&doomed.notice(), &doomed.question())? {
+        return Ok(Placed::new(&room, msg!("cli-nothing-changed")));
+    }
+    Ok(Placed::new(&room, playlist_edit::delete(sp, &doomed)?).title(&doomed.title))
+}
+
+/// [delete_playlist_run] as JSON: the same work, the answer as one line, and no question: it needs `--yes`.
+pub(super) fn json_delete_playlist_on(sp: &dyn Speaker, query: &str, yes: bool) -> R<String> {
+    json_run(|_, ask| delete_playlist_run(sp, query, yes, ask))
 }
 
 /// The songs of a playlist, numbered, with a note when only the first part is there.

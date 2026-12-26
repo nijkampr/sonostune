@@ -842,6 +842,10 @@ impl Speaker for UpnpSpeaker {
         library::page(&body)
     }
 
+    fn delete_playlist(&self, id: &str) -> R<()> {
+        self.call(DIRECTORY, "DestroyObject", &library::destroy_args(id)).map(|_| ()).map_err(library::plain_delete)
+    }
+
     fn play_media(&self, item: &Media) -> R<()> {
         self.set_media(item).and_then(|_| self.play()).map_err(library::plain_play)
     }

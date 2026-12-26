@@ -210,6 +210,18 @@ fn json_codes_in_the_demo_are_the_ones_of_the_real_program() {
 }
 
 #[test]
+fn deleting_a_playlist_in_the_demo_says_it_is_not_there_and_deletes_nothing() {
+    let home = Home::new("playlist-delete");
+    for args in [&["playlists", "Friday", "--delete", "--yes"][..], &["--json", "playlists", "Friday", "--delete", "--yes"]] {
+        let o = home.run(args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}");
+        let text = if args[0] == "--json" { out(&o) } else { err(&o) };
+        assert!(text.contains("not in the demo") && text.contains("sonostune --demo status"), "{args:?}: {text}");
+    }
+    assert!(home.untouched());
+}
+
+#[test]
 fn json_errors_say_demo_too() {
     let home = Home::new("json-error");
     let o = home.run(&["--json", "check"]);
@@ -234,7 +246,7 @@ fn measuring_shows_a_marked_made_up_result_and_plays_nothing() {
 #[test]
 fn a_command_that_is_not_in_the_demo_says_so_and_does_not_search() {
     let home = Home::new("not-here");
-    for args in [&["play", "song.mp3"][..], &["check"], &["paths"], &["alarm"], &["auto", "list"], &["pause", "--all"], &["resume", "--all"], &["events"], &["export", "film"], &["import", "sonostune1:abc"], &["move", "Kitchen"], &["fade", "out", "10m"], &["fade", "in", "1m"]] {
+    for args in [&["play", "song.mp3"][..], &["check"], &["paths"], &["alarm"], &["auto", "list"], &["pause", "--all"], &["resume", "--all"], &["events"], &["export", "film"], &["import", "sonostune1:abc"], &["move", "Kitchen"], &["fade", "out", "10m"], &["fade", "in", "1m"], &["playlists", "Friday", "--delete"], &["playlists", "1", "--delete", "--yes"]] {
         let started = std::time::Instant::now();
         let o = home.run(args);
         assert_eq!(o.status.code(), Some(1), "{args:?}");

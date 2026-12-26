@@ -505,6 +505,109 @@ mod tests {
         assert_eq!(link_flags(false, false, false, false, false), Vec::<String>::new());
     }
 
+    fn sonos_playlist(n: usize, title: &str) -> Entry {
+        Entry { id: format!("SQ:{n}"), title: title.into(), uri: format!("file:///jffs/settings/savedqueues.rsq#{n}"), kind: Kind::Playlist, ..Default::default() }
+    }
+
+    fn with_playlists() -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.put_library(favourites::PLAYLISTS, vec![sonos_playlist(3, "Friday"), sonos_playlist(5, "Cooking")]);
+        sp
+    }
+
+    fn names(sp: &FakeSpeaker) -> Vec<String> {
+        favourites::playlists(sp).unwrap().into_iter().map(|e| e.title).collect()
+    }
+
+    #[test]
+    fn a_playlist_delete_asks_names_the_playlist_and_a_no_changes_nothing() {
+        let sp = with_playlists();
+        let asked = RefCell::new(Vec::new());
+        let no = |notice: &str, question: &str| -> R<bool> {
+            asked.borrow_mut().push((notice.to_string(), question.to_string()));
+            Ok(false)
+        };
+        let placed = delete_playlist_run(&sp, "Cooking", false, &no).unwrap();
+        assert_eq!(placed.message, "Nothing changed.");
+        assert_eq!(asked.into_inner(), [("This deletes the Sonos playlist \"Cooking\". It can't be put back.".to_string(), "This deletes the Sonos playlist \"Cooking\". It can't be put back. Go on? [y/N]".to_string())]);
+        assert!(sp.destroyed().is_empty());
+        assert_eq!(names(&sp), ["Friday", "Cooking"]);
+        // a yes goes ahead
+        let placed = delete_playlist_run(&sp, "2", false, &|_, _| Ok(true)).unwrap();
+        assert_eq!(placed.message, "Deleted the Sonos playlist \"Cooking\".");
+        assert_eq!(sp.destroyed(), ["SQ:5"]);
+        assert_eq!(names(&sp), ["Friday"]);
+    }
+
+    #[test]
+    fn a_playlist_delete_with_yes_never_asks() {
+        let sp = with_playlists();
+        let never = |_: &str, _: &str| -> R<bool> { panic!("asked although --yes was given") };
+        let placed = delete_playlist_run(&sp, "friday", true, &never).unwrap();
+        assert_eq!(placed.message, "Deleted the Sonos playlist \"Friday\".");
+        assert_eq!(names(&sp), ["Cooking"]);
+    }
+
+    #[test]
+    fn json_never_asks_for_a_playlist_delete_and_changes_nothing_without_yes() {
+        let sp = with_playlists();
+        let e = json_delete_playlist_on(&sp, "Cooking", false).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+        assert!(e.downcast_ref::<Unasked>().is_some(), "the question was refused by never_ask");
+        let v: serde_json::Value = serde_json::from_str(&json::error_of(&*e, &e.to_string())).unwrap();
+        assert_eq!(v["error"]["message"], "This deletes the Sonos playlist \"Cooking\". It can't be put back.");
+        assert_eq!(v["error"]["code"], "needs_yes");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("--yes"), "{v}");
+        assert!(sp.destroyed().is_empty());
+        assert_eq!(names(&sp), ["Friday", "Cooking"]);
+        // with yes: one line in the usual shape
+        let line = json_delete_playlist_on(&sp, "Cooking", true).unwrap();
+        assert_eq!(
+            line,
+            r#"{"version":1,"ok":true,"message":"Deleted the Sonos playlist \"Cooking\".","room":"Fake Room","note":null,"title":"Cooking","tracks":null,"position":null}"#
+        );
+        assert_eq!(names(&sp), ["Friday"]);
+    }
+
+    #[test]
+    fn with_no_terminal_a_playlist_delete_is_needs_yes_and_changes_nothing() {
+        // what the plain command does when stdin is not a terminal (ask_from with terminal = false)
+        let sp = with_playlists();
+        let no_terminal = |_: &str, question: &str| -> R<bool> { ask_from(question, false, &mut std::io::empty()) };
+        let e = delete_playlist_run(&sp, "Cooking", false, &no_terminal).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+        assert!(sp.destroyed().is_empty());
+    }
+
+    #[test]
+    fn a_playlist_that_changed_while_the_question_was_asked_is_not_deleted() {
+        let sp = with_playlists();
+        // the person says yes, but meanwhile the Sonos app gave number 5 to another playlist
+        let slow_yes = |_: &str, _: &str| -> R<bool> {
+            sp.put_library(favourites::PLAYLISTS, vec![sonos_playlist(3, "Friday"), sonos_playlist(5, "Wedding")]);
+            Ok(true)
+        };
+        let e = delete_playlist_run(&sp, "Cooking", false, &slow_yes).unwrap_err();
+        assert!(crate::app::playlist_edit::is_changed(&*e), "{e}");
+        assert!(sp.destroyed().is_empty());
+        assert_eq!(names(&sp), ["Friday", "Wedding"]);
+    }
+
+    #[test]
+    fn a_playlist_delete_is_only_ever_about_a_sonos_playlist_and_a_whole_name() {
+        let sp = with_playlists();
+        sp.put_library(favourites::FAVOURITES, vec![radio()]);
+        for q in ["Jazz FM", "Cook", "7"] {
+            assert!(delete_playlist_run(&sp, q, true, &never_ask).is_err(), "{q}");
+        }
+        assert!(sp.destroyed().is_empty());
+        // two with one name: refused with their numbers, nothing deleted
+        sp.put_library(favourites::PLAYLISTS, vec![sonos_playlist(3, "Mix"), sonos_playlist(5, "Mix")]);
+        let e = delete_playlist_run(&sp, "Mix", true, &never_ask).unwrap_err().to_string();
+        assert!(e.contains("1) Mix") && e.contains("2) Mix"), "{e}");
+        assert!(sp.destroyed().is_empty());
+    }
+
     #[test]
     fn json_without_a_note_says_null_and_with_notes_joins_them_in_order() {
         let p = Placed::new("Den", "Done.".into()).then_say("After.".into());

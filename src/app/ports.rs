@@ -204,6 +204,11 @@ pub trait Speaker: Send + Sync {
     fn browse(&self, _id: &str, _start: usize, _count: usize) -> R<Page> {
         Err(msg!("speaker-cant-browse").into())
     }
+    /// Delete the Sonos playlist with this id (`SQ:5`). It can't be put back. The caller has checked that the id is a Sonos
+    /// playlist's: this sends what it is given.
+    fn delete_playlist(&self, _id: &str) -> R<()> {
+        Err(msg!("speaker-cant-edit-playlists").into())
+    }
     /// Point the speaker at something and start it. A refusal is put in plain words.
     fn play_media(&self, item: &Media) -> R<()> {
         self.set_media(item)?;

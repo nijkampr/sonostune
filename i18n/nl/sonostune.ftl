@@ -7505,3 +7505,23 @@ window-inside-more = Toon meer nummers
 window-inside-more-about = Toon meer nummers van { $title }
 # { $shown } is how many songs are on the page now, { $total } how many were read.
 window-inside-shown = { $shown } van { $total } nummers getoond
+
+## Deleting a Sonos playlist (src/app/playlist_edit.rs)
+
+# { $name } is the name of a Sonos playlist.
+playlist-delete-ask = Hiermee verwijder je de Sonos-afspeellijst "{ $name }". Je kunt dit niet terugzetten.
+# { $name } is the name of a Sonos playlist.
+playlist-deleted = De Sonos-afspeellijst "{ $name }" is verwijderd.
+# { $name } is the name of a Sonos playlist. { $command } is a command to type.
+playlist-changed = De afspeellijsten zijn veranderd sinds je ze bekeek, en "{ $name }" staat er niet meer zoals eerst. Er is niets verwijderd. Voer { $command } uit om opnieuw te kijken en probeer het dan nog eens.
+# { $name } is the name of what was picked. It is not a Sonos playlist, for example a favourite or a playlist from a music service.
+playlist-not-sonos = "{ $name }" is geen Sonos-afspeellijst, dus sonostune verwijdert het niet. Er is niets veranderd. Een afspeellijst van een muziekdienst verwijder je in de eigen app van die dienst.
+# { $name } is the name of a Sonos playlist. { $command } is a command to type. The speaker said yes, but the list read back still has it.
+playlist-still-there = De speaker zei ja, maar "{ $name }" staat nog in de lijst. Voer { $command } uit om te zien of hij weg is en probeer het anders nog eens.
+# { $name } is the name of a Sonos playlist. { $command } is a command to type. The speaker said yes, but the list could not be read afterwards.
+playlist-unconfirmed = De speaker zei ja, maar sonostune kon de lijst daarna niet lezen en kan dus niet zeggen dat "{ $name }" weg is. Voer { $command } uit om het te controleren.
+# { $query } is what was typed. { $command } is a command to type.
+playlist-delete-whole-name = "{ $query }" is maar een deel van een naam. Om een afspeellijst te verwijderen geef je de hele naam of het nummer. Voer { $command } uit om ze te zien.
+speaker-cant-edit-playlists = deze speaker kan zijn afspeellijsten niet veranderen
+# { $command } is a command to type.
+speaker-playlist-delete-no = De speaker zei nee tegen het verwijderen van die afspeellijst. Voer { $command } uit om te zien of hij er nog staat en probeer het dan nog eens.

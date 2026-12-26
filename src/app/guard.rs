@@ -194,6 +194,7 @@ impl Speaker for Guarded {
     fn set_play_mode(&self, mode: &crate::domain::playmode::Mode) -> R<()> { self.may_write()?; self.inner.set_play_mode(mode) }
     fn set_crossfade(&self, on: bool) -> R<()> { self.may_write()?; self.inner.set_crossfade(on) }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<Page> { self.inner.browse(id, start, count) }
+    fn delete_playlist(&self, id: &str) -> R<()> { self.may_write()?; self.inner.delete_playlist(id) }
     fn play_media(&self, item: &Media) -> R<()> { self.may_write()?; self.inner.play_media(item) }
 }
 

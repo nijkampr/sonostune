@@ -222,6 +222,14 @@ pub struct FakeSpeaker {
     /// The next listing of this id gets no answer until the sender is dropped.
     held_list: Mutex<Option<(String, std::sync::mpsc::Receiver<()>)>>,
     refuse_queue: AtomicBool,
+    /// The ids of the playlists that were deleted, in order.
+    destroyed: Mutex<Vec<String>>,
+    /// The speaker answers no to deleting a playlist.
+    refuse_delete: AtomicBool,
+    /// The speaker says yes to deleting a playlist and keeps it.
+    keep_on_delete: AtomicBool,
+    /// After a playlist is deleted the speaker stops listing its playlists.
+    unreadable_after_delete: AtomicBool,
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
     silent: AtomicBool,
@@ -472,6 +480,10 @@ impl FakeSpeaker {
             cut_list: Mutex::new(None),
             held_list: Mutex::new(None),
             refuse_queue: AtomicBool::new(false),
+            destroyed: Mutex::new(Vec::new()),
+            refuse_delete: AtomicBool::new(false),
+            keep_on_delete: AtomicBool::new(false),
+            unreadable_after_delete: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
             silent: AtomicBool::new(false),
             reached: Mutex::new(Vec::new()),
@@ -1083,6 +1095,22 @@ impl FakeSpeaker {
         *self.held_list.lock().unwrap() = Some((id.into(), wait));
         go
     }
+    /// The ids of the playlists the speaker was told to delete, in order.
+    pub fn destroyed(&self) -> Vec<String> {
+        self.destroyed.lock().unwrap().clone()
+    }
+    /// The speaker answers no to deleting a playlist.
+    pub fn refuse_delete(&self, on: bool) {
+        self.refuse_delete.store(on, Ordering::SeqCst)
+    }
+    /// The speaker says yes to deleting a playlist and keeps it in its list.
+    pub fn keep_on_delete(&self, on: bool) {
+        self.keep_on_delete.store(on, Ordering::SeqCst)
+    }
+    /// After a playlist is deleted the speaker answers no to listing its playlists.
+    pub fn unreadable_after_delete(&self, on: bool) {
+        self.unreadable_after_delete.store(on, Ordering::SeqCst)
+    }
     /// The speaker answers no to queue changes and to starting what it listed.
     pub fn refuse_queue(&self, on: bool) {
         self.refuse_queue.store(on, Ordering::SeqCst)
@@ -1276,6 +1304,21 @@ impl Speaker for FakeSpeaker {
         let entries: Vec<_> = all.iter().skip(start).take(n).cloned().collect();
         let total = if self.list_without_total.load(Ordering::SeqCst) { entries.len() } else { all.len() };
         Ok(crate::domain::library::Page { returned: entries.len(), total, entries })
+    }
+    fn delete_playlist(&self, id: &str) -> R<()> {
+        self.destroyed.lock().unwrap().push(id.into());
+        if self.refuse_delete.load(Ordering::SeqCst) {
+            return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        if !self.keep_on_delete.load(Ordering::SeqCst) {
+            if let Some(list) = self.library.lock().unwrap().get_mut(super::favourites::PLAYLISTS) {
+                list.retain(|e| e.id != id);
+            }
+        }
+        if self.unreadable_after_delete.load(Ordering::SeqCst) {
+            self.refuse_list(super::favourites::PLAYLISTS);
+        }
+        Ok(())
     }
     fn play_media(&self, item: &Media) -> R<()> {
         if self.refuse_queue.load(Ordering::SeqCst) {
@@ -3224,6 +3267,7 @@ impl Speaker for Arc<FakeSpeaker> {
     fn set_play_mode(&self, m: &crate::domain::playmode::Mode) -> R<()> { (**self).set_play_mode(m) }
     fn set_crossfade(&self, on: bool) -> R<()> { (**self).set_crossfade(on) }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> { (**self).browse(id, start, count) }
+    fn delete_playlist(&self, id: &str) -> R<()> { (**self).delete_playlist(id) }
     fn play_media(&self, item: &Media) -> R<()> { (**self).play_media(item) }
 }
 

@@ -716,11 +716,17 @@ pub(super) enum MoreCmd {
     },
     /// List the speaker's Sonos favourites, numbered. Play one with: sonostune play --favourite 2
     Favourites,
-    /// List the Sonos playlists the speaker keeps, or show the songs in one: sonostune playlists Friday. Play one with: sonostune play --playlist Friday
+    /// List the Sonos playlists the speaker keeps, or show the songs in one: sonostune playlists Friday. Play one with: sonostune play --playlist Friday. Delete one with: sonostune playlists Friday --delete
     Playlists {
         /// A playlist's number or name (see: sonostune playlists): show the songs in it instead of the list
         #[arg(value_name = "PLAYLIST")]
         which: Option<String>,
+        /// Delete this playlist. It asks first, and a deleted playlist can't be put back. Give its whole name or its number
+        #[arg(long, requires = "which")]
+        delete: bool,
+        /// With --delete: delete without asking
+        #[arg(long, short, requires = "delete")]
+        yes: bool,
     },
 
     /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning, or listen while you run Trueplay. Changes nothing

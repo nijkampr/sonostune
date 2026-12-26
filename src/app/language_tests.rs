@@ -747,6 +747,36 @@ fn loading_a_queue_and_playing_a_list_speak_the_language() {
 }
 
 #[test]
+fn deleting_a_playlist_speaks_the_language() {
+    use crate::app::playlist_edit::{delete, find, Doomed};
+    use crate::domain::library::Entry;
+    in_language("xx", || {
+        let entry = |id: &str, title: &str| Entry { id: id.into(), title: title.into(), ..Default::default() };
+        let sp = FakeSpeaker::new();
+        sp.put_library("SQ:", vec![entry("SQ:5", "Cooking"), entry("SQ:6", "Mix"), entry("SQ:7", "Mix")]);
+        let doomed = find(&sp, "1").unwrap();
+        assert!(marked(&doomed.notice()) && marked(&doomed.question()), "{}", doomed.question());
+        for e in [find(&sp, "Coo").unwrap_err().to_string(), find(&sp, "mix").unwrap_err().to_string(), find(&sp, "9").unwrap_err().to_string()] {
+            assert!(marked(&e), "{e}");
+        }
+        let other = Doomed { id: "FV:2/9".into(), ..doomed.clone() };
+        assert!(marked(&delete(&sp, &other).unwrap_err().to_string()));
+        sp.put_library("SQ:", vec![entry("SQ:5", "Other")]);
+        assert!(marked(&delete(&sp, &doomed).unwrap_err().to_string()), "changed");
+        sp.put_library("SQ:", vec![entry("SQ:5", "Cooking")]);
+        sp.keep_on_delete(true);
+        assert!(marked(&delete(&sp, &doomed).unwrap_err().to_string()), "still there");
+        sp.keep_on_delete(false);
+        sp.unreadable_after_delete(true);
+        assert!(marked(&delete(&sp, &doomed).unwrap_err().to_string()), "unconfirmed");
+        let sp = FakeSpeaker::new();
+        sp.put_library("SQ:", vec![entry("SQ:5", "Cooking")]);
+        assert!(marked(&delete(&sp, &doomed).unwrap()), "done");
+        assert!(marked(&crate::app::ports::Speaker::delete_playlist(&crate::adapters::demo::DemoSpeaker::new(), "SQ:5").unwrap_err().to_string()));
+    });
+}
+
+#[test]
 fn looking_inside_a_playlist_speaks_the_language() {
     use crate::app::inside::{look, Cut, Gone, Inside, Song, WITHIN};
     use crate::domain::library::Entry;

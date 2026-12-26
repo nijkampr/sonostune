@@ -96,7 +96,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["play", "http://radio.example/live"], &["play", "https://radio.example/live", "--yes"], &["play", "a.mp3", "--next"],
         &["queue", "play", "2"], &["queue", "remove", "1"], &["queue", "remove", "1", "--yes"], &["queue", "move", "1", "to", "2"], &["queue", "move", "1", "2", "--yes"], &["queue", "clear"], &["queue", "clear", "--yes"], &["queue", "save", "mine"], &["queue", "save", "mine", "--yes"],
         &["library", "nas", "Music/1", "--play"], &["library", "nas", "Music/1", "--add", "--yes"],
-        &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["playlists", "Friday"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
+        &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["playlists", "Friday"], &["playlists", "Friday", "--delete"], &["playlists", "Friday", "--delete", "--yes"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
         #[cfg(feature = "measure")]
         &["compare"],
         #[cfg(feature = "measure")]
@@ -1073,7 +1073,7 @@ fn favourites_and_playlists_parse_and_play_takes_one_thing_at_a_time() {
     Cli::command().debug_assert();
     let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
     assert!(matches!(p(&["favourites"]).unwrap().command, Some(Cmd::More(MoreCmd::Favourites))));
-    assert!(matches!(p(&["playlists"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: None }))));
+    assert!(matches!(p(&["playlists"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: None, delete: false, yes: false }))));
     assert!(matches!(p(&["play", "--favourite", "Radio 2"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { favourite: Some(ref f), file: None, yes: false, .. })) if f == "Radio 2"));
     assert!(matches!(p(&["play", "--playlist", "3", "--yes"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { playlist: Some(ref f), yes: true, .. })) if f == "3"));
     assert!(matches!(p(&["play", "song.flac"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { file: Some(_), favourite: None, playlist: None, .. }))));
@@ -1123,11 +1123,31 @@ fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
 }
 
 #[test]
+fn deleting_a_playlist_is_an_option_so_a_playlist_called_delete_is_still_a_playlist() {
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    let playlists = |args: &[&str]| match p(args).unwrap().command {
+        Some(Cmd::More(MoreCmd::Playlists { which, delete, yes })) => (which, delete, yes),
+        _ => panic!("not the playlists command"),
+    };
+    assert_eq!(playlists(&["playlists", "Friday", "--delete"]), (Some("Friday".into()), true, false));
+    assert_eq!(playlists(&["playlists", "2", "--delete", "--yes"]), (Some("2".into()), true, true));
+    assert_eq!(playlists(&["playlists", "Friday", "--delete", "-y"]), (Some("Friday".into()), true, true));
+    // the words delete and rename are names of playlists, the way they always were
+    assert_eq!(playlists(&["playlists", "delete"]), (Some("delete".into()), false, false));
+    assert_eq!(playlists(&["playlists", "rename"]), (Some("rename".into()), false, false));
+    assert_eq!(playlists(&["playlists", "delete", "--delete"]), (Some("delete".into()), true, false));
+    // a delete needs a playlist, and --yes needs a delete
+    assert!(p(&["playlists", "--delete"]).is_err());
+    assert!(p(&["playlists", "Friday", "--yes"]).is_err());
+    assert!(p(&["playlists", "--yes"]).is_err());
+}
+
+#[test]
 fn a_playlist_can_be_named_to_see_its_songs_and_what_is_shown_is_numbered_with_a_note_for_a_part() {
     use crate::app::inside::{Cut, Inside, Song};
     let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
-    assert!(matches!(p(&["playlists", "Friday"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w) })) if w == "Friday"));
-    assert!(matches!(p(&["playlists", "2"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w) })) if w == "2"));
+    assert!(matches!(p(&["playlists", "Friday"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w), delete: false, yes: false })) if w == "Friday"));
+    assert!(matches!(p(&["playlists", "2"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w), delete: false, yes: false })) if w == "2"));
     assert!(p(&["playlists", "a", "b"]).is_err());
     let song = |n: usize, title: &str, artist: &str| Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
     let mut inside = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: Some(2), left_out: 0, more: false, cut: Cut::Limit };

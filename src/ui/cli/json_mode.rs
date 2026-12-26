@@ -350,8 +350,9 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::More(MoreCmd::Version { check: false }) => json::version(env!("CARGO_PKG_VERSION"), None),
         Cmd::More(MoreCmd::Version { check: true }) => json::version(env!("CARGO_PKG_VERSION"), Some(&crate::app::version::check(&crate::adapters::releases::GithubReleases, env!("CARGO_PKG_VERSION"))?)),
         Cmd::More(MoreCmd::Favourites) => json::favourites(&favourites::favourites(&speaker(room)?)?),
-        Cmd::More(MoreCmd::Playlists { which: None }) => json::playlists(&favourites::playlists(&speaker(room)?)?),
-        Cmd::More(MoreCmd::Playlists { which: Some(q) }) => {
+        Cmd::More(MoreCmd::Playlists { which: None, .. }) => json::playlists(&favourites::playlists(&speaker(room)?)?),
+        Cmd::More(MoreCmd::Playlists { which: Some(q), delete: true, yes }) => json_delete_playlist_on(&speaker(room)?, &q, yes)?,
+        Cmd::More(MoreCmd::Playlists { which: Some(q), delete: false, .. }) => {
             let (number, inside) = look_inside(&speaker(room)?, &q)?;
             json::inside(number, &inside)
         }
