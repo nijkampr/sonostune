@@ -59,7 +59,17 @@ pub(super) fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
 /// needs `--yes`. The note about whose queue it is goes in the answer.
 pub(super) fn json_queue(room: Option<&str>, plan: QueuePlan) -> R<String> {
     let (sp, note) = queue_target(room)?;
-    answer(queue_run(&sp, plan, &never_ask), &note.into_iter().collect::<Vec<_>>())
+    json_queue_on(&sp, note, plan)
+}
+
+/// [json_queue] once the speaker whose queue it is, and the note about that, are known.
+pub(super) fn json_queue_on(sp: &dyn QueueSpeaker, note: Option<String>, plan: QueuePlan) -> R<String> {
+    json_run(|say, ask| {
+        if let Some(note) = &note {
+            say(note);
+        }
+        queue_run(sp, plan, ask)
+    })
 }
 
 /// Change the queue of `sp` (the room whose queue it is). What goes is shown and asked about first (`ask`, unless `--yes`); the

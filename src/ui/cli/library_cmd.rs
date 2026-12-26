@@ -140,9 +140,12 @@ pub(super) fn json_library_put(room: Option<&str>, query: &str, path: Option<&st
     let ms = src.open(server);
     let what = library_playable(&*ms, path, id)?;
     let put_on = real_put_on(room, &own);
-    let mut before = Vec::new();
-    let placed = library_put(server, &what, if play { Mode::Replace } else { Mode::Add }, yes, &put_on, &mut |note| before.push(note.to_string()), &never_ask);
-    answer(placed, &before)
+    json_library_put_on(server, &what, if play { Mode::Replace } else { Mode::Add }, yes, &put_on)
+}
+
+/// [json_library_put] once the music is found: the part after the speaker is known.
+pub(super) fn json_library_put_on(server: &Server, what: &music::Playable, mode: Mode, yes: bool, put_on: PutOn) -> R<String> {
+    json_run(|say, ask| library_put(server, what, mode, yes, put_on, say, ask))
 }
 
 /// What `library SERVER [PATH]` prints for a folder or a song, and whether it was a folder.
@@ -332,23 +335,37 @@ pub(super) fn added_as_placed(added: &favourites::Added) -> Placed {
 /// the queue instead and what plays carries on: nothing is replaced, so nothing is asked.
 /// `say` hears what a person is told before the work is done (whose queue is used).
 pub(super) fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool, place: Option<favourites::Place>, say: &mut dyn FnMut(&str), ask: Ask) -> R<Placed> {
-    // checked before the speaker is asked anything
-    if place.is_some() && yes {
-        return Err(msg!("cli-add-no-yes").into());
-    }
     if let Some(place) = place {
-        return Ok(added_as_placed(&add_entry(&UpnpNetwork, speaker(room)?, favourite, query, place, say)?));
+        return add_placed(room, favourite, query, yes, place, say);
     }
     let (sp, lead) = playing_speaker(room)?;
     play_entry(&sp, &lead, favourite, query, yes, say, ask)
 }
 
+/// `play --favourite` or `--playlist` with a place: added to the queue, nothing replaced. `--yes` makes no sense with it, and that
+/// is said before the speaker is asked anything.
+fn add_placed(room: Option<&str>, favourite: bool, query: &str, yes: bool, place: favourites::Place, say: &mut dyn FnMut(&str)) -> R<Placed> {
+    if yes {
+        return Err(msg!("cli-add-no-yes").into());
+    }
+    Ok(added_as_placed(&add_entry(&UpnpNetwork, speaker(room)?, favourite, query, place, say)?))
+}
+
 /// `play --favourite` and `play --playlist` as JSON: the same work, the answer as one line, and no question: a queue that would be
 /// replaced needs `--yes`.
 pub(super) fn json_play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool, place: Option<favourites::Place>) -> R<String> {
-    let mut before = Vec::new();
-    let placed = play_library(room, favourite, query, yes, place, &mut |note| before.push(note.to_string()), &never_ask);
-    answer(placed, &before)
+    match place {
+        Some(place) => json_run(|say, _| add_placed(room, favourite, query, yes, place, say)),
+        None => {
+            let (sp, lead) = playing_speaker(room)?;
+            json_play_entry_on(&sp, &lead, favourite, query, yes)
+        }
+    }
+}
+
+/// [json_play_library] once the speaker that leads the group is known.
+pub(super) fn json_play_entry_on(sp: &dyn QueueSpeaker, lead: &Lead, favourite: bool, query: &str, yes: bool) -> R<String> {
+    json_run(|say, ask| play_entry(sp, lead, favourite, query, yes, say, ask))
 }
 
 /// Play the favourite or playlist `query` names on `sp`, the room that leads its group.

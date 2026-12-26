@@ -84,6 +84,15 @@ pub(super) fn answer(done: R<Placed>, before: &[String]) -> R<String> {
     })
 }
 
+/// Every `--json` command that may ask goes through here, so none of them names its asker: the work is handed a `say` that collects
+/// what a person would be told first (whose queue it is) and `never_ask`, and the result is the one line, or the error with those
+/// notes ahead of it.
+pub(super) fn json_run(work: impl FnOnce(&mut dyn FnMut(&str), Ask) -> R<Placed>) -> R<String> {
+    let mut before = Vec::new();
+    let placed = work(&mut |note| before.push(note.to_string()), &never_ask);
+    answer(placed, &before)
+}
+
 /// How a command that may ask a question gets its answer: given what the change does and the question to put.
 pub(super) type Ask<'a> = &'a dyn Fn(&str, &str) -> R<bool>;
 
@@ -419,6 +428,54 @@ mod tests {
         let p = queue_run(&sp, QueuePlan::Remove { block: Block { first: 1, last: 2 }, yes: false, expect: None }, &|_, _| Ok(true)).unwrap();
         assert!(p.message.starts_with("Removed tracks 1 to 2"), "{}", p.message);
         assert_eq!(sp.queue().len(), 3);
+    }
+
+    /// The error `never_ask` makes, and not the one `ask_on_terminal` makes with no terminal (that is `needs_yes` too, but with
+    /// another text and not an `Unasked`). Returns the error as the JSON a script reads.
+    fn needs_yes_unasked(done: R<String>) -> serde_json::Value {
+        let e = done.unwrap_err();
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+        let v: serde_json::Value = serde_json::from_str(&json::error_of(&*e, &e.to_string())).unwrap();
+        assert!(e.downcast::<Unasked>().is_ok(), "the question was refused by never_ask");
+        assert_eq!(v["error"]["what_to_do"], "sonostune doesn't ask questions with --json, so nothing was changed. To go on, add --yes (or -y).");
+        v
+    }
+
+    #[test]
+    fn json_queue_never_asks_and_says_whose_queue_it_is() {
+        let (k, l, lead) = group();
+        l.fill_queue(3);
+        let v = needs_yes_unasked(json_queue_on(&l, lead.queue(), QueuePlan::Clear { yes: false }));
+        assert_eq!(v["error"]["message"], "Using Living Room's queue, because Kitchen plays together with Living Room. This empties the queue in Living Room (3 tracks). It can't be put back.");
+        assert_eq!(l.queue().len(), 3);
+        assert!(l.queue_log().is_empty() && l.actions().is_empty() && k.queue_log().is_empty() && k.actions().is_empty(), "nothing was sent");
+        // with yes it is done, and the note is in the answer
+        let line = json_queue_on(&l, lead.queue(), QueuePlan::Clear { yes: true }).unwrap();
+        assert!(line.contains(r#""note":"Using Living Room's queue"#), "{line}");
+    }
+
+    #[test]
+    fn json_play_of_a_favourite_never_asks_and_says_whose_queue_it_is() {
+        let (k, l, lead) = group();
+        l.fill_queue(2);
+        let v = needs_yes_unasked(json_play_entry_on(&l, &lead, true, "2", false));
+        assert_eq!(v["error"]["message"], "Using Living Room's queue, because Kitchen plays together with Living Room. This replaces the queue in Living Room (2 tracks).");
+        assert_eq!(l.queue().len(), 2);
+        assert!(l.queue_log().is_empty() && l.actions().is_empty() && k.queue_log().is_empty() && k.actions().is_empty(), "nothing was sent");
+        assert!(json_play_entry_on(&l, &lead, true, "2", true).unwrap().contains(r#""note":"Using Living Room's queue"#));
+    }
+
+    #[test]
+    fn json_library_put_never_asks_and_says_whose_queue_it_is() {
+        let (k, l, lead) = group();
+        l.fill_queue(4);
+        let nas = Server { name: "NAS".into(), id: "uuid:nas".into(), ..Default::default() };
+        let put_on = |go: &mut dyn FnMut(&dyn QueueSpeaker, &Lead) -> R<Placed>| go(&l, &lead);
+        let v = needs_yes_unasked(json_library_put_on(&nas, &album(2), Mode::Replace, false, &put_on));
+        assert_eq!(v["error"]["message"], "Using Living Room's queue, because Kitchen plays together with Living Room. This replaces the queue in Living Room (4 tracks).");
+        assert_eq!(l.queue().len(), 4);
+        assert!(l.queue_log().is_empty() && l.actions().is_empty() && k.queue_log().is_empty() && k.actions().is_empty(), "nothing was sent");
+        assert!(json_library_put_on(&nas, &album(2), Mode::Add, false, &put_on).unwrap().contains(r#""note":"Using Living Room's queue"#));
     }
 
     #[test]
