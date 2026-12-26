@@ -20,6 +20,7 @@ Four places in a bar at the bottom: **Playing**, **Sound**, **Sleep** and **More
 - **Sound** has every sound setting, your profiles, and the volume limits. **Undo** is always at the top right.
 - **Sleep** is the sleep timer and the fade.
 - **More** is a list. Under it are pages for Rooms, Alarms, Favourites, Say something, Automatic profiles, Language, Check my system and, with Expert settings on, Measure the room. The Expert settings switch comes after This app. The demo has no favourites and no language choice, so those two rows are missing from the picture. **Say something** reads your message with the phone's own voice (see below). Back goes one page back. The queue opens from the button at the top right of Playing.
+- **Back** goes from a page under More to More, and from the other pages to Playing. On Playing it leaves the app the way Home does: the app stays in your recent apps. To close it, swipe it away there.
 - **The small player** sits above the bar on every screen except Playing. It shows the song and a pause or play button. A tap beside the button opens Playing.
 - **Rooms** lists every room with what it is doing, and has the actions for playing together, moving music and pausing everywhere.
 - **Questions first.** Anything that can't be undone asks before it goes: removing a profile, an alarm, a rule, or a track from the queue. Pause everywhere is one tap with no question, and Resume puts back what it paused.
