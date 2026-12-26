@@ -2126,7 +2126,7 @@ mod tests {
         // any other click that fails
         let sp = song("Living room", "RINCON_A");
         sp.fail_buttons(true);
-        let (store, net) = (MemStore::default(), house_of(&[sp.clone()]));
+        let (store, net) = (MemStore::default(), house_of(std::slice::from_ref(&sp)));
         let slow_ours = |_: &dyn Speaker| {
             std::thread::sleep(SLOW);
             None
