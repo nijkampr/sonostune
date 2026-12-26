@@ -36,6 +36,7 @@ pub mod speakerlib;
 pub mod line_in;
 pub mod live;
 pub mod gather;
+pub mod gather_window;
 pub mod grouping;
 pub mod incoming;
 pub mod history;

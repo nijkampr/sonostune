@@ -40,7 +40,8 @@ sonostune ungroup --all
 
 **What is left out.** A room is left out, and the answer names it with the reason, when:
 
-- it plays something of its own (music, a radio station, a Spotify or AirPlay session, even paused), because joining would stop it
+- it plays something of its own (music or a radio station), because joining would stop it
+- it holds a session from another app (the Spotify app or AirPlay), whether it plays or is paused: joining would end the session, stop its music, and sonostune can't put it back. A room with such a session is named for the session, never as one that plays something
 - it plays the TV or the line-in
 - it is busy with something else of ours (a clock rule, a scene, a move)
 - something that was cut short left it changed (the answer names the `sonostune recover` command that puts it back)
@@ -61,6 +62,15 @@ sonostune ungroup --all
 Joining makes a room play what the other room plays. A soundbar that was on the TV loses the TV sound while it is grouped. Run `sonostune ungroup`, then `sonostune tv`, to get it back.
 
 In the window, the Rooms tab shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.
+
+**Several rooms at once in the window and on the phone.** Two actions on the Rooms page do what `group --here` and `ungroup --all` do. They call the same code, so the rules above hold: a room that plays something of its own is left out, a room that leads other rooms is left out, a busy room is left out.
+
+- **Bring rooms here...** opens a list of the other rooms, each with a switch. Rooms that already play together with this room are named above the switches, not in the list. Switch on the rooms and press **Bring 2 rooms here** (the button says how many). It is only there when two or more rooms can join; with one, **Play together with...** does it. The switches and the button are held while the rooms are being brought, and the switches go off when the rooms are sent.
+- **Let every room play on its own** is only there when the group has three rooms or more (counting this room). With two, **Leave the group** does the same. The room that leads the group keeps the music, and a busy room stays in the group and is named.
+
+The window never says "anyway" on its own. When rooms were left out that a yes would bring, the page asks **Bring them anyway?** above the rooms. It names each room and what it loses: the music stops, the TV sound goes off, a line-in stops, a session from another app ends and can't be put back, or the room leaves its other group. **Bring these rooms anyway** brings exactly those rooms and nothing else, and **No, leave them out** closes the question. The question stays until it is answered. Choosing another room drops it too, and so do a new press on the bring button and **Let every room play on its own**. Your yes is only for what the question said: if a room would lose something else by then, it is left out again and the page asks about that. A room that no yes can bring (it leads other rooms, it is busy, something cut it short) is never offered, and the answer says what to do in the window: for a room that something cut short, choose that room on the Rooms page, which puts it back when it opens. Two rooms with the same name are not offered, since the name would not say which one is meant.
+
+The answers name no command. They say what happened and what to press, as the other answers of the window do. A run that left a room out or failed shows on the status line as a problem, as the command's exit code 1 does. Closing the window, choosing another room or leaving the app on a phone is handled as for the other grouping buttons: the run stops after the room it is on, the rooms not tried are named, and what nobody saw is kept for the next room you choose. The demo has one room, so neither action is there.
 
 **Volume in a group.** When a room plays together with others, `sonostune volume 20` sets the whole group, and the rooms keep their balance: a room that was half as loud as another stays half as loud. The command goes to the room that leads the group, which is how Sonos wants it. The rooms are moved the way the Sonos app moves them, so the volume you type is the group's, not each room's. A room on its own works as it always did.
 

@@ -650,6 +650,75 @@ fn wide() {
         }
         None => problems.push(format!("the join button is not in the window, which has {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>())),
     }
+    // bringing several rooms: the fold under the actions, a switch for each room, and the button that says how many
+    {
+        let tap_at = |app: &mut super::App, name: &str, role: Option<Role>| -> bool {
+            // (the action is under the others: bring it into view first)
+            session_of(app).scroll_to(Some(0.0));
+            let frame = frame_of(app, sides, vec![]);
+            let find = |frame: &narrow::Frame| frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)) && role.is_none_or(|r| n.role() == r)).and_then(|n| n.bounds());
+            let Some(first) = find(&frame) else { return false };
+            session_of(app).scroll_to(Some((first.y0 as f32 - 150.0).max(0.0)));
+            let frame = frame_of(app, sides, vec![]);
+            let Some(b) = find(&frame) else { return false };
+            let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+            let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+            }
+            session_of(app).scroll_to(None);
+            true
+        };
+        let gather = msg!("window-rooms-gather");
+        if !tap_at(&mut app, &gather, None) {
+            problems.push("the Bring rooms here action is not in the window".to_string());
+        } else {
+            let frame = frame_of(&mut app, sides, vec![]);
+            if !frame.nodes.iter().any(|n| n.role() == Role::Switch && n.label() == Some("Kitchen")) || !frame.nodes.iter().any(|n| n.label() == Some(&msg!("window-rooms-do-gather-none"))) {
+                problems.push("the gather list has no switch for Kitchen, or the dimmed button".to_string());
+            }
+            problems.extend(check("with the gather list open", &frame, sides));
+            if tap_at(&mut app, "Kitchen", Some(Role::Switch)) && tap_at(&mut app, "Den", Some(Role::Switch)) {
+                let frame = frame_of(&mut app, sides, vec![]);
+                let want = msg!("window-rooms-do-gather", count = 2_i64);
+                if !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&want))) {
+                    problems.push(format!("two rooms are switched on, but there is no {want:?}: {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>()));
+                }
+                problems.extend(check("with two rooms switched on", &frame, sides));
+            } else {
+                problems.push("the switches of the gather list can't be tapped".to_string());
+            }
+        }
+    }
+    // the question about a room that plays something of its own: it names the room, stays until answered, and No closes it without a run
+    {
+        use crate::app::gather::Why;
+        session_of(&mut app).pretend_gather_offer(crate::app::gather_window::Offer::new(vec![("RINCON_TEST0".into(), "Kitchen".into(), Why::Playing)]));
+        session_of(&mut app).scroll_to(Some(0.0));
+        let frame = frame_of(&mut app, sides, vec![]);
+        let yes = msg!("window-gather-offer-yes", count = 1_i64);
+        if !frame.nodes.iter().any(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(&yes))) || !frame.rows.iter().any(|r| r.contains("Kitchen plays something of its own")) {
+            problems.push(format!("the question about a room that plays is not in the window: {:?}", frame.rows));
+        }
+        problems.extend(check("with the question about a room that plays", &frame, sides));
+        let no = msg!("window-gather-offer-no");
+        let b = frame.nodes.iter().find(|n| n.label() == Some(no.as_str())).and_then(|n| n.bounds());
+        match b {
+            Some(b) => {
+                let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+                let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+                for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)]] {
+                    window.frame_in(dp.0, dp.1, events, &mut |ui| app.draw(ui));
+                }
+                frame_of(&mut app, sides, vec![]);
+                if session_of(&mut app).gather_offer_open() {
+                    problems.push("No did not close the question".to_string());
+                }
+            }
+            None => problems.push("the question has no No button".to_string()),
+        }
+        session_of(&mut app).scroll_to(None);
+    }
     // a question from another app's session, in the middle of the window
     session_of(&mut app).pretend_asking();
     let frame = frame_of(&mut app, sides, vec![]);
@@ -3612,6 +3681,73 @@ fn taps_on_the_rooms_page() {
     assert!(tap(&mut app, &["Kitchen"], "Kitchen"), "the other room is a row");
     // the demo has one made-up speaker, so the name stays: a new session is what shows the room was switched (it starts on Playing)
     assert_eq!(session_of(&mut app).screen(), Screen::Playing, "a tap on its row started a session for that room, which opens on Playing");
+}
+
+/// The question "Bring them anyway?" stays on the page until it is answered or the person does something that makes it old: a yes, a
+/// new press on the bring button and Let every room play on its own take it off the page, and switching a room on or off does not.
+#[test]
+fn the_question_about_rooms_that_were_left_out_goes_with_a_yes_a_new_bring_and_letting_every_room_play_alone() {
+    in_a_copy_of_the_program("the_question_about_rooms_that_were_left_out_goes_with_a_yes_a_new_bring_and_letting_every_room_play_alone", the_question_goes_with_what_makes_it_old);
+}
+
+fn the_question_goes_with_what_makes_it_old() {
+    use crate::app::gather::Why;
+    use egui::accesskit::Role;
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = demo_app_once_read(&ctx);
+    session_of(&mut app).open_screen(Screen::Rooms);
+    session_of(&mut app).open_rooms_actions();
+    let window = narrow::Window::new();
+    window.context().enable_accesskit();
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    let (w, h) = (360.0, 780.0);
+    let others = ["Kitchen", "Bath", "Den"];
+    // (the group of the last case: this room with Kitchen and Bath, which makes three)
+    let together = std::cell::Cell::new(false);
+    let draw = |app: &mut super::App, events: Vec<egui::Event>| {
+        session_of(app).pretend_rooms(&others, if together.get() { &["Kitchen", "Bath"] } else { &[] });
+        window.frame_in(w, h, events, &mut |ui| app.draw(ui))
+    };
+    let tap = |app: &mut super::App, name: &str, role: Option<Role>| -> bool {
+        let find = |frame: &narrow::Frame| frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.eq_ignore_ascii_case(name)) && role.is_none_or(|r| n.role() == r)).and_then(|n| n.bounds());
+        session_of(app).scroll_to(Some(0.0));
+        draw(app, vec![]);
+        let first = draw(app, vec![]);
+        let Some(b) = find(&first) else { return false };
+        session_of(app).scroll_to(Some((b.y0 as f32 - 150.0).max(0.0)));
+        draw(app, vec![]);
+        let Some(b) = find(&draw(app, vec![])) else { return false };
+        let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+            draw(app, events);
+        }
+        session_of(app).scroll_to(None);
+        true
+    };
+    let ask = |app: &mut super::App| {
+        session_of(app).pretend_gather_offer(crate::app::gather_window::Offer::new(vec![("RINCON_TEST0".into(), "Kitchen".into(), Why::Playing)]));
+        draw(app, vec![]);
+        assert!(session_of(app).gather_offer_open());
+    };
+    let yes = msg!("window-gather-offer-yes", count = 1_i64);
+    // a yes
+    ask(&mut app);
+    assert!(tap(&mut app, &yes, None), "the yes is on the page");
+    assert!(!session_of(&mut app).gather_offer_open(), "a yes did not take the question off the page");
+    // the list of rooms to bring: switching a room does not touch the question, a new press on the bring button does
+    assert!(tap(&mut app, &msg!("window-rooms-gather"), None), "Bring rooms here is on the page");
+    ask(&mut app);
+    assert!(tap(&mut app, "Kitchen", Some(Role::Switch)) && tap(&mut app, "Den", Some(Role::Switch)));
+    assert!(session_of(&mut app).gather_offer_open(), "switching a room closed the question");
+    assert!(tap(&mut app, &msg!("window-rooms-do-gather", count = 2_i64), None), "the bring button is on the page");
+    assert!(!session_of(&mut app).gather_offer_open(), "a new press on the bring button did not take the question off the page");
+    // a group of three: letting every room play on its own
+    together.set(true);
+    ask(&mut app);
+    assert!(tap(&mut app, &msg!("window-rooms-dissolve"), None), "Let every room play on its own is on the page");
+    assert!(!session_of(&mut app).gather_offer_open(), "letting every room play on its own did not take the question off the page");
 }
 
 /// After a tap on an action of the Rooms page, and again when its answer comes, the page goes to the top, where the working, done or failed line is.

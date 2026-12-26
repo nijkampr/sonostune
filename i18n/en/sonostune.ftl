@@ -7134,8 +7134,8 @@ gather-left-playing = { $count ->
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
 gather-left-session = { $count ->
-    [one] { $rooms } holds a session from another app (the Spotify app or AirPlay). Joining would end it, and sonostune can't put it back, so it was left out.
-   *[other] { $rooms } hold a session from another app (the Spotify app or AirPlay). Joining would end it, and sonostune can't put it back, so they were left out.
+    [one] { $rooms } holds a session from another app (the Spotify app or AirPlay). Joining would end it and stop its music, and sonostune can't put it back, so it was left out.
+   *[other] { $rooms } hold a session from another app (the Spotify app or AirPlay). Joining would end it and stop its music, and sonostune can't put it back, so they were left out.
   }
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
@@ -7226,3 +7226,110 @@ cli-gather-quitting = Quitting at once. A room may be half done, so check the gr
 
 # Ctrl-C is a key combination: keep it. { $why } is the reason from the computer.
 cli-gather-no-ctrlc = Couldn't set up Ctrl-C ({ $why }), so nothing was changed. Try again.
+
+## Several rooms at once on the Rooms page of the window and the phone (src/app/gather_window.rs, src/ui/gui/phone_rooms.rs)
+
+# The action on the Rooms page that opens a list of the other rooms, each with a switch. The ... means it opens a list.
+window-rooms-gather = Bring rooms here...
+
+# Under the action: what it does, said before you tap.
+window-rooms-gather-note = Switch on the rooms that should play together with this room. They play what this room plays. A room that plays something of its own, or plays with other rooms, is left out first, and you are asked before it joins.
+
+# Said over the switches when some rooms play together with this room already. { $rooms } is a list of room names.
+window-rooms-gather-already = Already playing here: { $rooms }.
+
+# The button under the switches. { $count } is how many rooms are switched on.
+window-rooms-do-gather = { $count ->
+    [one] Bring this room here
+   *[other] Bring { $count } rooms here
+  }
+
+# The same button while no room is switched on: it can't be pressed yet.
+window-rooms-do-gather-none = Switch on the rooms to bring
+
+# The action that lets every room of a group of three or more play on its own, and what it does.
+window-rooms-dissolve = Let every room play on its own
+window-rooms-dissolve-note = Every room of this group plays on its own again. The room that leads the group keeps the music. A room that is busy with something else stays in the group.
+window-dissolve-tip = Every room of the group plays on its own again.
+
+# Said at the top of the Rooms page while the action just tapped runs.
+window-rooms-working-dissolve = Taking the group apart...
+
+# The question after rooms were left out that could still join, if the person says yes. The sentences under it say what each room loses.
+window-gather-offer-title = Bring them anyway?
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-playing = { $count ->
+    [one] { $rooms } plays something of its own. If it joins, that stops.
+   *[other] { $rooms } play something of their own. If they join, that stops.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-tv = { $count ->
+    [one] { $rooms } is set to the TV. If it joins, the TV sound goes off there.
+   *[other] { $rooms } are set to the TV. If they join, the TV sound goes off there.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-line-in = { $count ->
+    [one] { $rooms } plays from its line-in. If it joins, that sound stops.
+   *[other] { $rooms } play from their line-in. If they join, that sound stops.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-session = { $count ->
+    [one] { $rooms } holds a session from another app (the Spotify app or AirPlay). If it joins, the session ends, any music from it stops, and sonostune can't put it back.
+   *[other] { $rooms } hold a session from another app (the Spotify app or AirPlay). If they join, the sessions end, any music from them stops, and sonostune can't put them back.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-unreadable = { $count ->
+    [one] Couldn't see what { $rooms } is playing. If it joins, whatever it plays stops.
+   *[other] Couldn't see what { $rooms } are playing. If they join, whatever they play stops.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-in-group = { $count ->
+    [one] { $rooms } plays together with other rooms already. If it joins, it leaves that group.
+   *[other] { $rooms } play together with other rooms already. If they join, they leave those groups.
+  }
+
+# The two answers to the question. { $count } is how many rooms would join.
+window-gather-offer-yes = { $count ->
+    [one] Bring this room anyway
+   *[other] Bring these rooms anyway
+  }
+window-gather-offer-no = No, leave them out
+
+# What the answer says, in words for the window and the phone: no command to type. { $room } is a room name, { $lead } the room that leads the group, { $why } the reason from the speaker.
+window-gather-failed = Couldn't join { $room } to { $lead } ({ $why }). Bring it again to try once more.
+
+# { $rooms } is a list of room names. Said when the person stopped before every room was tried.
+window-gather-not-tried = Stopped before { $rooms } could join. Bring them again to go on.
+
+# { $room } is a room name. { $button } is the name of a button on the Rooms page: keep it exactly as it is.
+window-gather-tv-gone = { $room }'s TV sound is off while it is grouped. To get it back, choose { $room } on the Rooms page and tap { $button }. Then choose TV in the Sonos app.
+
+# { $room } is the room that was left out.
+window-gather-left-cut-short = Something that was cut short has left { $room } changed, so it was left out. Choose { $room } on the Rooms page: it is put back when it opens. Then bring it again.
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names. { $button } is the name of a button on the Rooms page: keep it exactly as it is.
+window-gather-left-leads = { $count ->
+    [one] { $rooms } leads other rooms, and joining would break up that group, so it was left out. To take it out of its group first, choose it on the Rooms page and tap { $button }.
+   *[other] { $rooms } lead other rooms, and joining would break up those groups, so they were left out. To take them out of their groups first, choose each on the Rooms page and tap { $button }.
+  }
+
+# { $room } is the room that something cut short left changed. Nothing was changed.
+window-gather-note-pending = Something that was cut short has left { $room } changed, so nothing was changed. Choose { $room } on the Rooms page: it is put back when it opens. Then try again.
+
+# Nothing was changed: a room that was picked is gone from the network.
+window-gather-room-gone = One of the rooms you picked can't be found now, so nothing was changed. Wait a moment for the list to update, then pick the rooms again.
+
+# { $room } is the room that stays in the group. { $why } is the reason from the speaker.
+window-gather-leave-failed = Couldn't take { $room } out of the group ({ $why }). Try again.
+
+# { $rooms } is a list of room names. Said when the person stopped before every room was tried.
+window-gather-leave-not-tried = Stopped before { $rooms } could leave. Do it again to go on.
+
+# { $room } is the room that stays in the group.
+window-gather-stays-cut-short = Something that was cut short has left { $room } changed, so it stays in the group. Choose { $room } on the Rooms page: it is put back when it opens.
