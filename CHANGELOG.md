@@ -20,7 +20,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Opening the Android app again right after Back
 
-- **The app no longer hangs when you leave it with Back and open it again right away.** It happened when the app was opened from the notification, the widget, the tile or a share, and on Android 11 and older also from its icon. Back now keeps the window, as Home does.
+- **The app no longer freezes when you leave it with Back and open it again right away.** It could happen when you had opened it from the notification, the widget, the tile or a share, and on Android 11 and older also from its icon.
+- **Back on Playing no longer closes the app.** It stays in your recent apps, the same as with the Home button, and opens again as you left it. Automatic profiles and volume limits that work while the app is open carry on until Android ends it. To close it yourself, swipe it away in the recent apps.
 
 ### Several rooms together with one command
 

@@ -62,6 +62,13 @@ public class MainActivity extends GameActivity {
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
+        // An older window of this process that is not destroyed yet. GameActivity keeps one native window per process: super.onCreate below ends the
+        // older one and waits for its Rust loop, and that loop only stops when it is told its window is gone, which its onDestroy does too late.
+        // Without this the app hangs. The process ends after the put-back, as it does for any window that is gone.
+        if (current != null) {
+            Log.w("sonostune", "a window was opened before the last one was gone, ending the old one");
+            Bridge.windowGone();
+        }
         // before the Rust side starts: a search that starts while the question about the home network is on screen waits for its answer
         if (PlayerRules.askForLocalNetwork(Build.VERSION.SDK_INT, Finder.localNetworkAllowed(this), askedLocalNetworkThisRun)) {
             localNetworkQuestion = LocalNetworkGate.expect();
@@ -78,13 +85,6 @@ public class MainActivity extends GameActivity {
         // before the Rust side starts, so its first frame is drawn at the phone's text size
         Bridge.textScale(getResources().getConfiguration().fontScale);
         Bridge.animations(animationsAllowed());
-        // An older window of this process that is not destroyed yet. GameActivity keeps one native window per process: super.onCreate below ends the
-        // older one and waits for its Rust loop, and that loop only stops when it is told its window is gone, which its onDestroy does too late.
-        // Without this the app hangs. The process ends after the put-back, as it does for any window that is gone.
-        if (current != null) {
-            Log.w("sonostune", "a window was opened before the last one was gone, ending the old one");
-            Bridge.windowGone();
-        }
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
         // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
