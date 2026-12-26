@@ -2866,7 +2866,7 @@ json-see-help = Voer sonostune --help uit om de commando's te zien, of sonostune
 json-refused = --json werkt niet met { $command }.
 
 # { $command } is the name of a command. Keep it exactly as it is. The commands listed at the end are command names: keep them as they are.
-json-refused-advice = { $command } blijft draaien, stelt vragen of verandert de wachtrij, dus voer het uit zonder --json. Deze commando's werken wel met --json: rooms, status, now, volume en de andere instellingen, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare.
+json-refused-advice = { $command } blijft draaien of stelt vragen, dus voer het uit zonder --json. Deze commando's werken wel met --json: rooms, status, now, volume en de andere instellingen, profiles, favourites, playlists, queue, library, alarm, auto list, sleep, compare, en play met een favoriet, een Sonos-afspeellijst of een weblink.
 
 # { $command } is the name of a command. Keep it exactly as it is.
 json-refused-once-advice = { $command } toont zijn antwoord als tekst en heeft geen JSON-vorm, dus voer het uit zonder --json.
@@ -3302,6 +3302,9 @@ cli-queue-help = Typ q en Enter om te stoppen met het delen van je nummers. Sla 
 
 # --yes and -y are options: keep them as they are.
 cli-needs-yes = Hier is een ja voor nodig en er is niemand om het te vragen. Voeg --yes (of -y) toe. sonostune leest geen antwoorden uit een pijp.
+
+# Said after what the command would do. --json, --yes and -y are options: keep them as they are.
+cli-json-needs-yes = sonostune stelt geen vragen met --json, dus er is niets veranderd. Wil je doorgaan, voeg dan --yes (of -y) toe.
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-say-what = wat moet ik zeggen? Voeg een paar woorden toe, bijvoorbeeld: { $command }

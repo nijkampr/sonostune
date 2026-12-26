@@ -215,9 +215,13 @@ pub fn move_track(sp: &dyn QueueSpeaker, snap: &Snapshot, from: usize, to: usize
     Ok(msg!("queue-moved", track = snap.named(from), to = (to as i64), room = snap.room.as_str()))
 }
 
-/// What taking these tracks out would do, to show before it is done: the
-/// tracks by number and name (the first ten), then the question.
-pub fn remove_question(snap: &Snapshot, block: Block) -> R<String> {
+/// A notice of what a change would do, as the question the command line asks.
+pub fn ask_about(notice: &str) -> String {
+    format!("{notice} {}", msg!("queue-go-on"))
+}
+
+/// What taking these tracks out would do: the tracks by number and name (the first ten), and that they can't be put back.
+pub fn remove_notice(snap: &Snapshot, block: Block) -> R<String> {
     snap.check(block.first)?;
     snap.check(block.last)?;
     let mut out = if block.count() == 1 {
@@ -233,14 +237,14 @@ pub fn remove_question(snap: &Snapshot, block: Block) -> R<String> {
             out += &format!("\n  {}", msg!("queue-ask-more", count = ((block.count() - 10) as i64)));
         }
     }
-    Ok(format!("{out}\n{} {}", msg!("queue-ask-no-undo"), msg!("queue-go-on")))
+    Ok(format!("{out}\n{}", msg!("queue-ask-no-undo")))
 }
 
-/// What moving a track would do, to show before it is done.
-pub fn move_question(snap: &Snapshot, from: usize, to: usize) -> R<String> {
+/// What moving a track would do.
+pub fn move_notice(snap: &Snapshot, from: usize, to: usize) -> R<String> {
     snap.check(from)?;
     snap.check(to)?;
-    Ok(format!("{} {}", msg!("queue-ask-move", track = snap.named(from), to = (to as i64), room = snap.room.as_str()), msg!("queue-go-on")))
+    Ok(msg!("queue-ask-move", track = snap.named(from), to = (to as i64), room = snap.room.as_str()))
 }
 
 /// With --yes a person can say which track they mean: if the track at `n` is
@@ -270,7 +274,7 @@ impl Emptying {
 
     /// The notice and the question for the command line.
     pub fn question(&self) -> String {
-        format!("{} {}", self.notice(), msg!("queue-go-on"))
+        ask_about(&self.notice())
     }
 }
 
@@ -292,7 +296,8 @@ pub fn clear(sp: &dyn QueueSpeaker, asked_about: &str) -> R<String> {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Saved {
     Done(String),
-    /// A Sonos playlist with this name exists. Saving again makes a second one with the same name.
+    /// A Sonos playlist with this name exists. Saving again makes a second one with the same name. The notice says so;
+    /// `ask_about` makes the question of it.
     NameTaken(String),
 }
 
@@ -305,7 +310,7 @@ pub fn save_checked(sp: &dyn QueueSpeaker, room: &str, name: &str, agreed: bool)
     if !agreed && !name.is_empty() {
         let taken = favourites::playlists(sp).is_ok_and(|l| l.iter().any(|e| clean_text(&e.title).to_lowercase() == name.to_lowercase()));
         if taken {
-            return Ok(Saved::NameTaken(format!("{} {}", msg!("window-queue-name-taken", name = name.as_str()), msg!("queue-go-on"))));
+            return Ok(Saved::NameTaken(msg!("window-queue-name-taken", name = name.as_str())));
         }
     }
     save(sp, &name).map(Saved::Done)

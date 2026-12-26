@@ -305,24 +305,15 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let sp = speaker(room)?;
             print!("{}", inside_table(&look_inside(&sp, &q)?.1));
         }
-        Cmd::More(MoreCmd::Play { favourite: Some(q), yes, add, next, .. }) => play_library(room, true, &q, yes, queue_place(add, next))?,
-        Cmd::More(MoreCmd::Play { playlist: Some(q), yes, add, next, .. }) => play_library(room, false, &q, yes, queue_place(add, next))?,
+        Cmd::More(MoreCmd::Play { favourite: Some(q), yes, add, next, .. }) => play_library(room, true, &q, yes, queue_place(add, next), &mut |note| println!("{note}"), &ask_on_terminal)?.show(&|line| line.to_string()),
+        Cmd::More(MoreCmd::Play { playlist: Some(q), yes, add, next, .. }) => play_library(room, false, &q, yes, queue_place(add, next), &mut |note| println!("{note}"), &ask_on_terminal)?.show(&|line| line.to_string()),
         Cmd::More(MoreCmd::Play { file, timing, shuffle, queue, add, yes, next, .. }) => {
             if next {
-                return Err(msg!("cli-next-needs", flag = "--next", example = "sonostune play --favourite 2 --next", add = "--add").into());
+                return Err(next_needs_a_favourite().into());
             }
             let file = file.ok_or_else(|| msg!("cli-say-what-to-play"))?;
             if link::looks_like_link(&file.to_string_lossy()) {
-                let used: Vec<String> = [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n.to_string()).collect();
-                if !used.is_empty() {
-                    return Err(msg!("cli-link-only", flags = list_comma(&used), count = (used.len() as i64)).into());
-                }
-                // checked before the speaker is asked anything
-                let ready = web::prepare(&WebLinks, &file.to_string_lossy())?;
-                let (sp, lead) = playing_speaker(room)?;
-                web::start(&sp, &ready)?;
-                println!("{}", lead.playing(&ready.title).unwrap_or_else(|| msg!("cli-playing-on", title = ready.title.as_str(), room = sp.player().room.as_str())));
-                println!("{}", paint.dim(&msg!("cli-web-hint", command = "sonostune pause")));
+                play_web(room, &file.to_string_lossy(), &link_flags(queue, add, shuffle, timing, yes))?.show(&|line| paint.dim(line));
                 return Ok(());
             }
             if queue || add {

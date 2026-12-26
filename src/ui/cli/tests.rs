@@ -92,6 +92,10 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["shuffle"], &["shuffle", "on"], &["repeat", "one"], &["repeat"], &["crossfade", "off"], &["group", "Kitchen"], &["group", "--here", "Kitchen", "Bath"], &["group", "--here", "Kitchen", "--anyway"], &["group", "--all"], &["ungroup"], &["ungroup", "--all"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
         &["scene"], &["scene", "list"], &["scene", "ls"], &["scene", "show", "Dinner"], &["scene", "save", "Dinner"], &["scene", "save", "Dinner", "--sound", "--favourite", "Jazz"], &["scene", "save", "Dinner", "--profile", "Music"], &["scene", "run", "Dinner"], &["scene", "run", "Dinner", "--dry-run", "--anyway", "--yes"], &["scene", "remove", "Dinner", "--yes"],
         &["auto", "on"], &["auto", "off"], &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
+        &["play", "--favourite", "2"], &["play", "--favourite", "2", "--yes"], &["play", "--favourite", "2", "--add"], &["play", "--favourite", "2", "--next"], &["play", "--playlist", "Friday"], &["play", "--playlist", "Friday", "--yes"], &["play", "--playlist", "Friday", "--add"], &["play", "--playlist", "Friday", "--next"],
+        &["play", "http://radio.example/live"], &["play", "https://radio.example/live", "--yes"], &["play", "a.mp3", "--next"],
+        &["queue", "play", "2"], &["queue", "remove", "1"], &["queue", "remove", "1", "--yes"], &["queue", "move", "1", "to", "2"], &["queue", "move", "1", "2", "--yes"], &["queue", "clear"], &["queue", "clear", "--yes"], &["queue", "save", "mine"], &["queue", "save", "mine", "--yes"],
+        &["library", "nas", "Music/1", "--play"], &["library", "nas", "Music/1", "--add", "--yes"],
         &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["playlists", "Friday"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
         #[cfg(feature = "measure")]
         &["compare"],
@@ -105,10 +109,8 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["seats", "--room-only"],
     ];
     let refused: &[(&[&str], &str)] = &[
-        (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "http://radio.example/live"], "play"), (&["serve", "a.mp3"], "serve"),
-        (&["tuning", "save"], "tuning"), (&["tuning", "watch"], "tuning"), (&["tuning", "watch", "--for", "30m"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"), (&["queue", "play", "1"], "queue play"),
-        (&["queue", "remove", "1"], "queue remove"), (&["queue", "move", "1", "to", "2"], "queue move"), (&["queue", "clear"], "queue clear"),
-        (&["queue", "save", "mine"], "queue save"), (&["library", "nas", "Music/1", "--play"], "library play"), (&["library", "nas", "Music/1", "--add"], "library add"),
+        (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "Music/"], "play"), (&["play", "a.m3u"], "play"), (&["play", "a.mp3", "--queue"], "play"), (&["play", "a.mp3", "--add"], "play"), (&["play", "a.mp3", "--yes"], "play"), (&["serve", "a.mp3"], "serve"),
+        (&["tuning", "save"], "tuning"), (&["tuning", "watch"], "tuning"), (&["tuning", "watch", "--for", "30m"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"),
         #[cfg(feature = "tray")]
         (&["tray"], "tray"),
         #[cfg(feature = "measure")]
