@@ -3494,6 +3494,32 @@ fn favourites_question() {
 }
 
 #[test]
+fn back_closes_the_question_before_a_playlist_is_deleted_and_stays_on_the_page() {
+    in_a_copy_of_the_program("back_closes_the_question_before_a_playlist_is_deleted_and_stays_on_the_page", delete_question);
+}
+
+fn delete_question() {
+    let (_ctx, mut app) = more_app(Screen::Favourites);
+    session_of(&mut app).pretend_looks(&["plain", "favs", "delete"]);
+    let window = seen_window();
+    let ctx = window.context().clone();
+    let mut problems = Vec::new();
+    let keep = msg!("window-playlist-delete-keep");
+    let frame = until_drawn(&window, &mut app, TALL, |f, s| s.question_open(&ctx) && named(f, &keep).is_some());
+    if !session_of(&mut app).question_open(&ctx) || named(&frame, &keep).is_none() {
+        problems.push(format!("the question about deleting a playlist is not up: {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>()));
+    }
+    // the picture's look asks again whenever the question is gone: it has done its part
+    session_of(&mut app).pretend_looks(&["plain"]);
+    super::back::press();
+    let _ = until_drawn(&window, &mut app, TALL, |_, s| !s.question_open(&ctx));
+    if session_of(&mut app).question_open(&ctx) || session_of(&mut app).screen() != Screen::Favourites {
+        problems.push(format!("Back did not close the question and stay on the page: screen {:?}", session_of(&mut app).screen()));
+    }
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
 fn opening_say_is_silent_and_only_the_button_that_starts_is_held_back_while_stop_always_works() {
     in_a_copy_of_the_program("opening_say_is_silent_and_only_the_button_that_starts_is_held_back_while_stop_always_works", say_page);
 }
@@ -3560,7 +3586,7 @@ fn broken_words() {
     let pages: [(Screen, &[&[&str]]); 10] = [
         (Screen::More, &[&["plain", "phone"]]),
         (Screen::Alarms, &[&["plain", "alarms"], &["plain", "alarms", "ask"]]),
-        (Screen::Favourites, &[&["plain", "favs"], &["plain", "favs", "replace"]]),
+        (Screen::Favourites, &[&["plain", "favs"], &["plain", "favs", "replace"], &["plain", "favs", "actions"], &["plain", "favs", "delete"], &["plain", "favs", "deleted"]]),
         (Screen::Automatic, &[&["plain", "rules"], &["plain", "rules", "ruleask"]]),
         (Screen::Say, &[&["plain"], &["plain", "saying"]]),
         (Screen::Language, &[&["plain"]]),

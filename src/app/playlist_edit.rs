@@ -32,6 +32,15 @@ pub struct Doomed {
 }
 
 impl Doomed {
+    /// The playlist an entry of the playlists list is, by its id: for a caller that starts from the entry a person tapped and not from
+    /// a typed name or a place in the list. `number` is its place in the list, counted from 1. Refused like `find` refuses: only the form
+    /// of a Sonos playlist's id is accepted, so a favourite or a service's playlist is never made into one.
+    pub fn of(entry: &Entry, number: usize) -> R<Doomed> {
+        let doomed = Doomed { id: entry.id.clone(), title: clean_text(&entry.title), number };
+        refuse_other(&doomed)?;
+        Ok(doomed)
+    }
+
     /// What deleting it would do, and that it can't be put back.
     pub fn notice(&self) -> String {
         msg!("playlist-delete-ask", name = self.title.as_str())
@@ -57,6 +66,40 @@ impl std::fmt::Display for PlaylistsChanged {
 }
 
 impl std::error::Error for PlaylistsChanged {}
+
+/// The speaker was asked to delete the playlist and what is known afterwards is not "it is gone". Typed so a window can say it in its own
+/// words and tell the cases apart without reading words. `Display` is the command line's text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum NotDone {
+    /// The speaker said yes, and the list read back still has the playlist.
+    StillListed { title: String },
+    /// The answer got lost, and the list still has the playlist: it was not deleted.
+    LostStillListed { title: String },
+    /// The list could not be read afterwards (or came back cut short), so nobody knows. `answered`: the speaker said yes.
+    CantTell { title: String, answered: bool },
+}
+
+impl NotDone {
+    pub fn title(&self) -> &str {
+        match self {
+            NotDone::StillListed { title } | NotDone::LostStillListed { title } | NotDone::CantTell { title, .. } => title,
+        }
+    }
+}
+
+impl std::fmt::Display for NotDone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.title();
+        f.write_str(&match self {
+            NotDone::StillListed { .. } => msg!("playlist-still-there", name = name, command = SEE),
+            NotDone::LostStillListed { .. } => msg!("playlist-not-deleted", name = name),
+            NotDone::CantTell { answered: true, .. } => msg!("playlist-unconfirmed", name = name, command = SEE),
+            NotDone::CantTell { answered: false, .. } => msg!("playlist-no-answer", name = name, command = SEE),
+        })
+    }
+}
+
+impl std::error::Error for NotDone {}
 
 /// Is this error the playlists having changed under the person?
 pub fn is_changed(e: &(dyn std::error::Error + 'static)) -> bool {
@@ -104,29 +147,59 @@ fn refuse_other(doomed: &Doomed) -> R<()> {
     Err(msg!("playlist-not-sonos", name = doomed.title.as_str()).into())
 }
 
+/// Why a delete did not end in "deleted", told apart by type for a caller that has its own words (the window). The command line
+/// gets the errors themselves (`into_error`), with the texts it always had.
+#[derive(Debug)]
+pub enum Failed {
+    /// The playlists changed since they were shown: nothing was sent.
+    Changed(PlaylistsChanged),
+    /// The speaker said no to the delete itself. The error as it came.
+    SaidNo(Box<dyn std::error::Error + Send + Sync>),
+    /// The speaker was asked and what is known afterwards is not "it is gone".
+    NotDone(NotDone),
+    /// Nothing was sent: the id is not a Sonos playlist's, or the list could not be read before. The error as it came.
+    Other(Box<dyn std::error::Error + Send + Sync>),
+}
+
+impl Failed {
+    /// The error the command line shows.
+    pub fn into_error(self) -> Box<dyn std::error::Error + Send + Sync> {
+        match self {
+            Failed::Changed(c) => Box::new(c),
+            Failed::NotDone(n) => Box::new(n),
+            Failed::SaidNo(e) | Failed::Other(e) => e,
+        }
+    }
+}
+
 /// Delete the playlist. The id must be a Sonos playlist's. The list is read again first and nothing is sent unless that id still
 /// has the name that was shown. Afterwards the list is read back: done is said only when the playlist is no longer in it. The list
 /// also settles it when the speaker's answer got lost, because the delete may have gone through.
 pub fn delete(sp: &dyn Speaker, doomed: &Doomed) -> R<String> {
-    refuse_other(doomed)?;
-    let fresh = favourites::playlists(sp)?;
+    delete_typed(sp, doomed).map_err(Failed::into_error)
+}
+
+/// [delete] with the way it failed told by type.
+pub fn delete_typed(sp: &dyn Speaker, doomed: &Doomed) -> Result<String, Failed> {
+    refuse_other(doomed).map_err(Failed::Other)?;
+    let fresh = favourites::playlists(sp).map_err(Failed::Other)?;
     if !fresh.iter().any(|e| same(e, doomed)) {
-        return Err(Box::new(PlaylistsChanged { title: doomed.title.clone() }));
+        return Err(Failed::Changed(PlaylistsChanged { title: doomed.title.clone() }));
     }
     let lost = match sp.delete_playlist(&doomed.id) {
         Ok(()) => false,
-        Err(e) if e.downcast_ref::<SaidNo>().is_some() => return Err(e),
+        Err(e) if e.downcast_ref::<SaidNo>().is_some() => return Err(Failed::SaidNo(e)),
         Err(_) => true,
     };
     let name = doomed.title.as_str();
     // a list that is shorter than the speaker's own count, or that lost more than this one playlist, says nothing about what is gone
     let after = favourites::whole_playlists(sp).ok().flatten().filter(|after| after.len() + 1 >= fresh.len());
+    let title = doomed.title.clone();
     match (after, lost) {
         (Some(after), _) if !after.iter().any(|e| e.id == doomed.id) => Ok(msg!("playlist-deleted", name = name)),
-        (Some(_), false) => Err(msg!("playlist-still-there", name = name, command = SEE).into()),
-        (Some(_), true) => Err(msg!("playlist-not-deleted", name = name).into()),
-        (None, false) => Err(msg!("playlist-unconfirmed", name = name, command = SEE).into()),
-        (None, true) => Err(msg!("playlist-no-answer", name = name, command = SEE).into()),
+        (Some(_), false) => Err(Failed::NotDone(NotDone::StillListed { title })),
+        (Some(_), true) => Err(Failed::NotDone(NotDone::LostStillListed { title })),
+        (None, answered) => Err(Failed::NotDone(NotDone::CantTell { title, answered: !answered })),
     }
 }
 
@@ -374,6 +447,78 @@ mod tests {
         let e = delete(&sp, &doomed).unwrap_err();
         assert!(e.downcast_ref::<SaidNo>().is_some(), "{e}");
         assert_eq!(titles(&sp), ["Friday", "Cooking", "Mix"]);
+    }
+
+    #[test]
+    fn a_doomed_playlist_is_made_from_the_entry_that_was_tapped_by_its_id() {
+        let e = playlist("SQ:5", "  Cooking ");
+        assert_eq!(Doomed::of(&e, 2).unwrap(), Doomed { id: "SQ:5".into(), title: "Cooking".into(), number: 2 });
+        // a favourite, a service's playlist, a song in a playlist, the list itself and an id that is not one: refused, with the same words as the command line
+        for id in ["FV:2/9", "A:PLAYLISTS/Sunday%20morning", "SQ:5/3", "SQ:", "", "Q:0", "SQ:5</ObjectID>"] {
+            let e = Doomed::of(&playlist(id, "Friday"), 1).unwrap_err().to_string();
+            assert!(e.contains("is not a Sonos playlist") && e.contains("Nothing was changed"), "{id}: {e}");
+        }
+    }
+
+    #[test]
+    fn a_delete_that_is_not_settled_is_typed_and_says_the_same_words_as_before() {
+        let said = |sp: &FakeSpeaker| delete(sp, &find(sp, "Cooking").unwrap()).unwrap_err();
+        let kind = |e: &(dyn std::error::Error + 'static)| e.downcast_ref::<NotDone>().cloned();
+        let title = || "Cooking".to_string();
+        let sp = stocked();
+        sp.keep_on_delete(true);
+        let e = said(&sp);
+        assert_eq!(kind(&*e), Some(NotDone::StillListed { title: title() }), "{e}");
+        assert_eq!(e.to_string(), "The speaker said yes, but \"Cooking\" is still in its list. Run sonostune playlists to see if it is gone, then try again if it is not.");
+        let sp = stocked();
+        sp.keep_on_delete(true);
+        sp.lose_delete_answer(true);
+        let e = said(&sp);
+        assert_eq!(kind(&*e), Some(NotDone::LostStillListed { title: title() }));
+        assert_eq!(e.to_string(), "The speaker did not answer, and \"Cooking\" is still in its list, so it was not deleted. Try again.");
+        let sp = stocked();
+        sp.unreadable_after_delete(true);
+        assert_eq!(kind(&*said(&sp)), Some(NotDone::CantTell { title: title(), answered: true }));
+        let sp = stocked();
+        sp.unreadable_after_delete(true);
+        sp.lose_delete_answer(true);
+        let e = said(&sp);
+        assert_eq!(kind(&*e), Some(NotDone::CantTell { title: title(), answered: false }));
+        assert!(e.to_string().starts_with("The speaker did not answer and its list could not be read"), "{e}");
+        // the other outcomes are not this type
+        let sp = stocked();
+        sp.refuse_delete(true);
+        assert!(kind(&*said(&sp)).is_none());
+        let sp = stocked();
+        let doomed = find(&sp, "Cooking").unwrap();
+        sp.put_library("SQ:", vec![playlist("SQ:3", "Friday")]);
+        assert!(kind(&*delete(&sp, &doomed).unwrap_err()).is_none());
+    }
+
+    #[test]
+    fn a_delete_told_by_type_tells_a_refused_list_from_a_refused_delete() {
+        // the speaker refuses to list: nothing was sent, and it is not "the speaker said no to the delete"
+        let sp = stocked();
+        let doomed = find(&sp, "Cooking").unwrap();
+        sp.refuse_list("SQ:");
+        assert!(matches!(delete_typed(&sp, &doomed), Err(Failed::Other(_))));
+        assert!(sp.destroyed().is_empty());
+        // a made up id is refused before anything is read
+        let odd = Doomed { id: "FV:2/9".into(), title: "Radio".into(), number: 1 };
+        assert!(matches!(delete_typed(&stocked(), &odd), Err(Failed::Other(_))));
+        // the delete refused
+        let sp = stocked();
+        sp.refuse_delete(true);
+        assert!(matches!(delete_typed(&sp, &find(&sp, "Cooking").unwrap()), Err(Failed::SaidNo(_))));
+        // changed
+        let sp = stocked();
+        let doomed = find(&sp, "Cooking").unwrap();
+        sp.put_library("SQ:", vec![playlist("SQ:3", "Friday")]);
+        assert!(matches!(delete_typed(&sp, &doomed), Err(Failed::Changed(_))));
+        // the same errors come out of `delete` as the command line has always had
+        let sp = stocked();
+        sp.refuse_delete(true);
+        assert!(delete(&sp, &find(&sp, "Cooking").unwrap()).unwrap_err().downcast_ref::<SaidNo>().is_some());
     }
 
     #[test]

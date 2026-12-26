@@ -7531,3 +7531,36 @@ playlist-delete-number-or-name = "{ $query }" is het nummer van "{ $name }", en 
 speaker-cant-edit-playlists = deze speaker kan zijn afspeellijsten niet veranderen
 # { $command } is a command to type.
 speaker-playlist-delete-no = De speaker zei nee tegen het verwijderen van die afspeellijst. Voer { $command } uit om te zien of hij er nog staat en probeer het dan nog eens.
+
+## Deleting a Sonos playlist in the window (src/ui/gui/favourites.rs)
+
+# The action under the open Queue word of a Sonos playlist (not of a favourite or a service's playlist). It asks first.
+window-playlist-delete = Afspeellijst verwijderen
+# { $title } is a playlist name. What a screen reader hears for the action.
+window-playlist-delete-about = De afspeellijst { $title } verwijderen
+# { $title } is a playlist name.
+window-playlist-delete-tip = Verwijdert de Sonos-afspeellijst { $title } van de speaker. Je krijgt eerst een vraag. Je kunt dit niet terugzetten.
+# The title of the question before a Sonos playlist is deleted.
+window-playlist-delete-title = De afspeellijst verwijderen?
+# The answer that deletes it.
+window-playlist-delete-yes = Verwijderen
+# The answer that leaves the playlist as it is. It comes first and is the safe one.
+window-playlist-delete-keep = Houden
+# { $title } is a playlist name. A quiet line in the open row while the speaker deletes it.
+window-playlist-deleting = { $title } wordt verwijderd.
+# { $title } is a playlist name. The list was read again before the delete and the playlist was not there as it was shown.
+window-playlist-delete-changed = De afspeellijsten zijn veranderd sinds je keek, en "{ $title }" staat er niet meer zoals eerst. Er is niets verwijderd. De lijst wordt opnieuw gelezen.
+# { $title } is a playlist name. The speaker said no.
+window-playlist-delete-no = De speaker zei nee tegen het verwijderen van "{ $title }", dus er is niets veranderd. Probeer het zo meteen opnieuw.
+# { $title } is a playlist name. { $button } is the name of the button that reads the list again (window-phone-favourites-reload). The speaker said yes but the list still has it.
+window-playlist-delete-still-there = De speaker zei ja, maar "{ $title }" staat nog in zijn lijst. Kies '{ $button }' om dat te controleren en probeer het dan nog eens als de lijst er nog staat.
+# { $title } is a playlist name. The answer got lost and the list still has the playlist.
+window-playlist-delete-lost = De speaker gaf geen antwoord en "{ $title }" staat nog in zijn lijst, dus de lijst is niet verwijderd. Probeer het nog eens.
+# { $title } is a playlist name. The speaker said yes but the list could not be read afterwards. The page reads it again.
+window-playlist-delete-cant-tell = De speaker zei ja, maar zijn lijst kon daarna niet worden gelezen, dus we weten niet of "{ $title }" weg is. De lijst wordt opnieuw gelezen. Staat de afspeellijst er nog, probeer het dan nog eens.
+# { $title } is a playlist name. The answer got lost and the list could not be read either. The page reads it again.
+window-playlist-delete-cant-tell-no-answer = De speaker gaf geen antwoord en zijn lijst kon niet worden gelezen, dus we weten niet of "{ $title }" weg is. De lijst wordt opnieuw gelezen. Staat de afspeellijst er nog, probeer het dan nog eens.
+# { $title } is a playlist name. { $why } is the reason. The delete did not start, so nothing was changed.
+window-playlist-delete-failed = Kon "{ $title }" niet verwijderen ({ $why }). Er is niets veranderd. Probeer het zo meteen opnieuw.
+# The demo has no real playlists. Nothing was sent.
+window-playlist-delete-demo = De demo heeft geen echte afspeellijsten, dus er wordt niets verwijderd. Start sonostune zonder --demo om er een op je speaker te verwijderen.
