@@ -28,6 +28,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **A restore that stops after it added an alarm the speaker gave no number for** no longer asks the speaker to remove "nothing". It looks in the alarm list for the one new alarm that is exactly what it wrote and removes that one. When it can't be sure which one it is, it leaves it and says so: which alarm, and that you remove it in the Sonos app or with `sonostune alarm remove <number>`. That sentence is on a line of its own, below the list of what could not be put back.
 - **A scene you delete after the preview is not brought back by the yes.** The restore stops and says the scene was deleted, as it already does for a scene you saved or changed. The scenes are looked at once more before anything is written, so it stops with nothing written. If a scene changes during the restore, what was written is put back.
+- **A restore that stops before it wrote anything says so.** It says "Stopped before anything was changed" with the reason, where it said "Stopped halfway". With `--json` the `error.code` is then `failed` and not `partly_done`.
 - **A long list of changes scrolls in its own box on the phone**, so the cancel and put-it-back buttons stay near. When the list is longer than the box, a line under it says so until you have scrolled to the end. The window on the computer says the same.
 - **A number that holds a hidden character** is no longer used for the alarm that rings (snooze).
 

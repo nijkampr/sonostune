@@ -77,9 +77,14 @@ impl House {
         if report.is_ok() {
             Ok(report.text())
         } else {
-            Err(Coded::boxed(Code::PartlyDone, report.text()))
+            Err(Coded::boxed(stopped_code(&report), report.text()))
         }
     }
+}
+
+/// The code of a restore that stopped: a script can tell one that changed nothing from one that stopped halfway.
+fn stopped_code(report: &Report) -> Code {
+    if report.untouched { Code::Failed } else { Code::PartlyDone }
 }
 
 /// The command that puts a backup back, from the folder it was made in.
@@ -94,6 +99,12 @@ fn restore_command(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_restore_that_changed_nothing_has_another_code_than_one_that_stopped_halfway() {
+        assert_eq!(stopped_code(&Report { untouched: true, ..Default::default() }), Code::Failed);
+        assert_eq!(stopped_code(&Report::default()), Code::PartlyDone);
+    }
 
     #[test]
     fn the_command_that_puts_a_backup_back_can_be_pasted() {

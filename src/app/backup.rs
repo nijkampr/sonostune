@@ -735,6 +735,8 @@ pub struct Report {
     pub skipped: Vec<String>,
     /// The step that failed and what the speaker or the disk said.
     pub failed: Option<String>,
+    /// It stopped before the first write, so nothing was changed at all. Only set when that is certain: a step that failed may have done half.
+    pub untouched: bool,
     /// Things to say after a restore that worked.
     pub notes: Vec<String>,
 }
@@ -750,7 +752,7 @@ impl Report {
         match &self.failed {
             None => lines.push(msg!("backup-restored", count = (self.written.len() as i64))),
             Some(failed) => {
-                lines.push(msg!("backup-failed", step = failed.as_str()));
+                lines.push(if self.untouched { msg!("backup-failed-untouched", step = failed.as_str()) } else { msg!("backup-failed", step = failed.as_str()) });
                 if !self.put_back.is_empty() {
                     lines.push(msg!("backup-failed-put-back", steps = list_short(&self.put_back)));
                 }
@@ -941,6 +943,7 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
     let mut report = Report::default();
     if let Some(why) = plan.refused() {
         report.failed = Some(why.to_string());
+        report.untouched = true;
         return report;
     }
     // The rooms are held until the restore is done (and put back), so nothing else changes them meanwhile. This comes
@@ -949,12 +952,14 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         Ok(held) => held,
         Err(why) => {
             report.failed = Some(why);
+            report.untouched = true;
             return report;
         }
     };
     // a note may have been left since the preview, in the time the person took to say yes
     if let Some(why) = rule_note_in(&plan.rooms_here, rooms, store) {
         report.failed = Some(why);
+        report.untouched = true;
         return report;
     }
     // the scenes are looked at once more before anything is written: the step that writes them comes after the others, and a scene
@@ -966,6 +971,7 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         };
         if let Some(why) = why {
             report.failed = Some(msg!("backup-step-failed", step = step.words(), why = why));
+            report.untouched = true;
             return report;
         }
     }
@@ -979,7 +985,9 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         let said = step.words();
         // Marked before the check: a second Ctrl-C that comes between the check and the write must wait, not leave.
         stop.note_write();
-        let outcome: R<Option<Undo>> = if stop.stopped() {
+        // looked at once: a press during the step below is not a stop before it
+        let halted = stop.stopped();
+        let outcome: R<Option<Undo>> = if halted {
             Err(msg!("backup-stopped").into())
         } else if stop.left() {
             Err(msg!("backup-left").into())
@@ -1072,6 +1080,7 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
             Ok(None) => {}
             Err(e) => {
                 report.failed = Some(if stop.stopped() { e.to_string() } else { msg!("backup-step-failed", step = said.as_str(), why = e.to_string()) });
+                report.untouched = halted && guard.log.is_empty();
                 report.not_done = plan.steps[i + 1..].iter().map(Step::words).collect();
                 if stop.stopped() {
                     report.not_done.insert(0, said.clone());
@@ -2626,6 +2635,42 @@ mod tests {
         let report = apply_now(&p, &rooms, &l, &store);
         assert!(!report.is_ok() && report.put_back.is_empty() && report.stuck.is_empty(), "{report:?}");
         assert_eq!(l.read().unwrap().volume, 50);
+        assert!(report.untouched && report.text().starts_with("Stopped before anything was changed: "), "{}", report.text());
+    }
+
+    #[test]
+    fn a_restore_says_nothing_was_changed_only_when_that_is_sure() {
+        let (b, _) = made();
+        let first = |report: &Report| report.text().lines().next().unwrap_or_default().to_string();
+        // stopped before the first step
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        let stop = Stopper::default();
+        stop.press();
+        let report = apply(&p, &rooms, &l, &store, &stop);
+        assert!(report.untouched && first(&report).starts_with("Stopped before anything was changed: You stopped"), "{}", report.text());
+        assert_eq!(l.read().unwrap().volume, 50);
+        // a room that something else holds: refused before the first step
+        store.fail_locks.store(true, Ordering::SeqCst);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(report.untouched && first(&report).starts_with("Stopped before anything was changed: "), "{}", report.text());
+        store.fail_locks.store(false, Ordering::SeqCst);
+        // the first write fails: it may have done half, so that is not said, also when nothing could be named
+        l.fail_all_writes(true);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok() && !report.untouched && first(&report).starts_with("Stopped halfway: "), "{}", report.text());
+        // stopped during the first write, whether that write then works or fails: something was written, or may have been
+        for fails in [false, true] {
+            let (l, k, store) = wrecked();
+            l.fail_all_writes(fails);
+            let stop = std::sync::Arc::new(Stopper::default());
+            let pressed = stop.clone();
+            l.on_write(move || pressed.stop());
+            let rooms: [&dyn Speaker; 2] = [&l, &k];
+            let report = apply(&plan(&b, &rooms, &l, &store), &rooms, &l, &store, &stop);
+            assert!(!report.is_ok() && !report.untouched && first(&report).starts_with("Stopped halfway: "), "{fails}: {}", report.text());
+        }
     }
 
     #[test]
