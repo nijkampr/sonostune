@@ -186,12 +186,12 @@ fn fresh_group(sp: &dyn Speaker, rooms: &[Player], lead: &Player) -> Option<Vec<
     Some(group)
 }
 
-/// Hold the room we control, the rooms that are asked and the grouping lock while rooms change, so a measurement, a fade or a rule
-/// can't change them meanwhile. The room we control being busy stops the whole command; another room that is busy, or that holds a
-/// note of something cut short or a clock rule's profile, is returned by id so it is left out with a word of its own.
 /// The locks held, and the uuids of the rooms something else is using.
 type Held = (Vec<Box<dyn Send>>, Vec<String>);
 
+/// Hold the room we control, the rooms that are asked and the grouping lock while rooms change, so a measurement, a fade or a rule
+/// can't change them meanwhile. The room we control being busy stops the whole command; another room that is busy, or that holds a
+/// note of something cut short or a clock rule's profile, is returned by id so it is left out with a word of its own.
 fn hold(store: &dyn Store, me: &Player, others: &[Player]) -> R<Held> {
     // always in one order, so two commands can't wait on each other
     let mut all: Vec<&Player> = others.iter().collect();
