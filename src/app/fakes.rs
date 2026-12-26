@@ -163,6 +163,8 @@ pub struct FakeSpeaker {
     queue_current: AtomicUsize,
     refuse_edits: AtomicBool,
     fail_media: AtomicBool,
+    /// How many more answers about what is loaded come before that question fails; `usize::MAX` means it keeps answering.
+    media_answers_left: AtomicUsize,
     /// Settings whose read fails inside `read` while the rest answers (the speaker has them; this one call failed).
     unread: Mutex<Vec<Setting>>,
     /// From this call of `set_media` on (counted from 1) it is refused; 0 means never.
@@ -205,6 +207,8 @@ pub struct FakeSpeaker {
     browses: Mutex<Vec<(String, usize, usize)>>,
     refuse_library: AtomicBool,
     refuse_lists: Mutex<Vec<String>>,
+    /// The next listing of this id gets no answer until the sender is dropped.
+    held_list: Mutex<Option<(String, std::sync::mpsc::Receiver<()>)>>,
     refuse_queue: AtomicBool,
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
@@ -419,6 +423,7 @@ impl FakeSpeaker {
             queue_current: AtomicUsize::new(0),
             refuse_edits: AtomicBool::new(false),
             fail_media: AtomicBool::new(false),
+            media_answers_left: AtomicUsize::new(usize::MAX),
             unread: Mutex::new(Vec::new()),
             fail_set_media_from: AtomicUsize::new(0),
             set_media_calls: AtomicUsize::new(0),
@@ -448,6 +453,7 @@ impl FakeSpeaker {
             browses: Mutex::new(Vec::new()),
             refuse_library: AtomicBool::new(false),
             refuse_lists: Mutex::new(Vec::new()),
+            held_list: Mutex::new(None),
             refuse_queue: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
             silent: AtomicBool::new(false),
@@ -520,6 +526,10 @@ impl FakeSpeaker {
 
     pub fn fail_media(&self, on: bool) {
         self.fail_media.store(on, Ordering::SeqCst)
+    }
+    /// What is loaded can be read `answers` more times; after that the question fails.
+    pub fn fail_media_after(&self, answers: usize) {
+        self.media_answers_left.store(answers, Ordering::SeqCst)
     }
     /// The speaker refuses to switch source from this call on (counted from 1, from now). 0 lifts it.
     pub fn fail_set_media_from(&self, nth: usize) {
@@ -1023,6 +1033,12 @@ impl FakeSpeaker {
     pub fn refuse_list(&self, id: &str) {
         self.refuse_lists.lock().unwrap().push(id.into());
     }
+    /// The speaker takes its time over listing this one list (a browse id such as `SQ:`): it answers when the returned sender is dropped.
+    pub fn hold_list(&self, id: &str) -> std::sync::mpsc::Sender<()> {
+        let (go, wait) = std::sync::mpsc::channel();
+        *self.held_list.lock().unwrap() = Some((id.into(), wait));
+        go
+    }
     /// The speaker answers no to queue changes and to starting what it listed.
     pub fn refuse_queue(&self, on: bool) {
         self.refuse_queue.store(on, Ordering::SeqCst)
@@ -1196,6 +1212,10 @@ impl Speaker for FakeSpeaker {
     }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> {
         self.browses.lock().unwrap().push((id.into(), start, count));
+        let held = self.held_list.lock().unwrap().take_if(|(l, _)| l == id);
+        if let Some((_, wait)) = held {
+            let _ = wait.recv();
+        }
         if self.refuse_library.load(Ordering::SeqCst) || self.refuse_lists.lock().unwrap().iter().any(|l| l == id) {
             return Err(Box::new(super::ports::SaidNo("no".into())));
         }
@@ -1302,7 +1322,8 @@ impl Speaker for FakeSpeaker {
         Ok(self.state().format)
     }
     fn media(&self) -> R<Media> {
-        if self.fail_media.load(Ordering::SeqCst) {
+        let out_of_answers = self.media_answers_left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| if n == usize::MAX { Some(n) } else { n.checked_sub(1) }).is_err();
+        if self.fail_media.load(Ordering::SeqCst) || out_of_answers {
             return Err(super::ports::Unreachable::boxed("192.0.2.49", "timed out"));
         }
         if self.lag_left.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1)).is_ok() {

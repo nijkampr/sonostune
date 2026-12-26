@@ -37,10 +37,10 @@ enum Said {
     Ask(Box<Entry>, Replacing),
 }
 
-/// What one read of the speaker found: each list on its own, so one that can't be read doesn't hide the other.
-struct Lists {
-    favourites: Result<Vec<Entry>, String>,
-    playlists: Result<Vec<Entry>, String>,
+/// What a read of the speaker found: each list comes on its own, so one that is slow or can't be read doesn't hold back the other.
+enum Found {
+    Favourites(Result<Vec<Entry>, String>),
+    Playlists(Result<Vec<Entry>, String>),
 }
 
 /// What a draw of the rows picked: a play, an add, or the Queue word of a row.
@@ -61,7 +61,7 @@ pub struct Favourites {
     playlists: Option<Vec<Entry>>,
     /// Why the last read of the playlists failed, until a read works.
     playlists_problem: Option<String>,
-    list_rx: Receiver<Lists>,
+    list_rx: Receiver<Found>,
     job_tx: Sender<Job>,
     said_rx: Receiver<Said>,
     /// The favourite waiting for a yes, and what it would replace.
@@ -120,7 +120,14 @@ impl Favourites {
         let (said_tx, said_rx) = channel();
         let ctx = ctx.clone();
         thread::spawn(move || {
-            let read = |sp: &Arc<dyn Device>| list_tx.send(Lists { favourites: favourites::favourites(&**sp).map_err(|e| e.to_string()), playlists: favourites::playlists(&**sp).map_err(|e| e.to_string()) }).is_ok();
+            let read = |sp: &Arc<dyn Device>| {
+                if list_tx.send(Found::Favourites(favourites::favourites(&**sp).map_err(|e| e.to_string()))).is_err() {
+                    return false;
+                }
+                // the favourites show while the playlists are still being read
+                ctx.request_repaint();
+                list_tx.send(Found::Playlists(favourites::playlists(&**sp).map_err(|e| e.to_string()))).is_ok()
+            };
             if !read(&sp) {
                 return;
             }
@@ -165,21 +172,19 @@ impl Favourites {
     /// Take what the worker found. Returns what playing said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
         let (lists, gone) = super::take_all(&self.list_rx);
-        for r in lists {
+        for found in lists {
             // what is shown stays as it was when a list can't be read
-            match r.favourites {
-                Ok(l) => {
+            match found {
+                Found::Favourites(Ok(l)) => {
                     self.list = Some(l);
                     self.problem = None;
                 }
-                Err(e) => self.problem = Some(e),
-            }
-            match r.playlists {
-                Ok(l) => {
+                Found::Favourites(Err(e)) => self.problem = Some(e),
+                Found::Playlists(Ok(l)) => {
                     self.playlists = Some(l);
                     self.playlists_problem = None;
                 }
-                Err(e) => self.playlists_problem = Some(e),
+                Found::Playlists(Err(e)) => self.playlists_problem = Some(e),
             }
         }
         let mut notes = Vec::new();
@@ -856,7 +861,7 @@ mod tests {
         }
         let mut f = Favourites::start(&egui::Context::default(), sp.clone());
         let until = Instant::now() + Duration::from_secs(5);
-        while f.list.is_none() && f.problem.is_none() && Instant::now() < until {
+        while ((f.list.is_none() && f.problem.is_none()) || (f.playlists.is_none() && f.playlists_problem.is_none())) && Instant::now() < until {
             f.drain();
             std::thread::sleep(Duration::from_millis(5));
         }
@@ -880,6 +885,28 @@ mod tests {
         assert_eq!(narrow::problem(&frame), None);
         let problems = narrow::everywhere("favourites", &mut |ui| f.phone_ui(ui, "Den"));
         assert!(problems.is_empty(), "{}", problems.join("\n"));
+    }
+
+    #[test]
+    fn the_favourites_show_while_the_playlists_are_still_being_read() {
+        use crate::app::favourites::PLAYLISTS;
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.put_library(FAVOURITES, vec![radio(0)]);
+        sp.put_library(PLAYLISTS, vec![sonos_playlist(1)]);
+        let answer = sp.hold_list(PLAYLISTS);
+        let mut f = Favourites::start(&egui::Context::default(), sp.clone());
+        let wait = |f: &mut Favourites, done: &dyn Fn(&Favourites) -> bool| {
+            let until = Instant::now() + Duration::from_secs(5);
+            while !done(f) && Instant::now() < until {
+                f.drain();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            done(f)
+        };
+        assert!(wait(&mut f, &|f| f.list.is_some()), "the favourites wait for nothing");
+        assert!(f.playlists.is_none() && f.playlists_problem.is_none());
+        drop(answer);
+        assert!(wait(&mut f, &|f| f.playlists.is_some()), "and the playlists come after them");
     }
 
     #[test]

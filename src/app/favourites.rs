@@ -562,6 +562,21 @@ mod tests {
     }
 
     #[test]
+    fn next_stops_when_there_is_no_track_number_and_what_is_loaded_cannot_be_read_either() {
+        let sp = playing_queue(3, 1, 2);
+        sp.playing_track(0);
+        // the track number is asked first and reads what is loaded once; the question after it gets no answer
+        sp.fail_media_after(1);
+        let log_before = sp.actions();
+        let e = add(&sp, &playlist(), Place::Next).unwrap_err().to_string();
+        sp.fail_media_after(usize::MAX);
+        assert!(e.contains("Couldn't see what plays in Fake Room") && e.contains("Nothing was added"), "{e}");
+        assert_eq!(sp.queue().len(), 3, "not put at the end as if the speaker played something else");
+        assert!(!sp.queue_log().iter().any(|l| l.starts_with("insert")), "{:?}", sp.queue_log());
+        assert_eq!(sp.actions(), log_before);
+    }
+
+    #[test]
     fn next_stops_before_anything_is_added_when_the_queue_plays_but_the_track_number_cannot_be_read() {
         let sp = playing_queue(5, 2, 3);
         sp.playing_track(0);

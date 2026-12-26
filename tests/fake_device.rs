@@ -3591,6 +3591,22 @@ mod group_leader {
     }
 
     #[test]
+    fn next_without_a_track_number_names_the_flag_of_the_command_line_and_adds_nothing() {
+        use sonostune::app::favourites::Place;
+        let (member, kitchen, rooms) = grouped(stocked());
+        kitchen.set("QueueSize", "4");
+        kitchen.set("MediaURI", &the_leader(&rooms, &member).0.player().queue_uri());
+        kitchen.set("Track", "0");
+        let mut told = Vec::new();
+        let e = sonostune::ui::cli::add_to_queue(&rooms, member.speaker(), true, "2", Place::Next, &mut |l| told.push(l.to_string())).unwrap_err().to_string();
+        assert!(e.contains("Couldn't tell which track plays in Kitchen") && e.contains("Use --add to put it at the end"), "{e}");
+        assert!(!e.contains("add to the queue"), "the words of the window: {e}");
+        assert_eq!(told, ["Using Kitchen's queue, because Fake Room plays together with Kitchen."]);
+        assert_eq!(kitchen.get("last:AddURIToQueue"), "", "nothing was added");
+        assert_eq!(member.get("last:AddURIToQueue"), "");
+    }
+
+    #[test]
     fn a_file_is_played_by_the_leader_and_the_member_stays_in_the_group() {
         let (member, kitchen, rooms) = grouped(Fake::start());
         let (sp, _) = the_leader(&rooms, &member);
