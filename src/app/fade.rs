@@ -354,16 +354,21 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         let left = shown(volume(sp).ok());
         // only a volume that goes back to the one the room had is "back": one brought down to a ceiling is "left" there
         let back = want.is_some() && restore;
+        // a volume that was brought down to the limit is not "where the fade got to" (unless it could not be read after)
+        let at_limit = want.is_some() && !restore && left != "unknown";
         said.push(match (&ended, o.way) {
             (Ended::Finished, Way::In) => msg!("fade-done-in", room = room_s, to = last),
             (Ended::Finished, Way::Out) if still_playing => msg!("fade-done-out-playing", room = room_s),
             (Ended::Finished, Way::Out) => msg!("fade-done-out", room = room_s, was = was),
             (Ended::Stopped, _) if back => msg!("fade-stopped", room = room_s, was = was),
+            (Ended::Stopped, _) if at_limit => msg!("fade-stopped-limit", room = room_s, now = left),
             (Ended::Stopped, _) => msg!("fade-stopped-left", room = room_s, now = left),
             (Ended::ByHand, _) => msg!("fade-by-hand", room = room_s, now = left),
             (Ended::Failed, _) if back => msg!("fade-failed-back", room = room_s, was = was),
+            (Ended::Failed, _) if at_limit => msg!("fade-failed-limit", room = room_s, now = left),
             (Ended::Failed, _) => msg!("fade-failed-left", room = room_s, now = left),
             (Ended::Crashed, _) if back => msg!("fade-internal-back", room = room_s, was = was),
+            (Ended::Crashed, _) if at_limit => msg!("fade-internal-limit", room = room_s, now = left),
             (Ended::Crashed, _) => msg!("fade-internal-left", room = room_s, now = left),
         });
         // the volume is theirs, but a fade out that could not pause the music must still say so
@@ -1191,6 +1196,8 @@ mod tests {
         assert!(sp.volumes_written().iter().any(|v| *v > 12), "the fade got above the ceiling first: {:?}", sp.volumes_written());
         assert_eq!((sp.state().volume, store.note_count()), (12, 0), "{}", d.said);
         assert!(!d.trouble && d.said.contains("12") && !d.said.contains("back at"), "{}", d.said);
+        // 12 is the limit it was brought down to, not where the fade got to
+        assert_eq!(d.said, "The fade on Fake Room was stopped. The volume is left at 12, the volume limit of this room.");
         // failed: the speaker stops answering at the same moment
         let (sp, store) = room(10, true);
         let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
@@ -1203,6 +1210,19 @@ mod tests {
         assert_eq!(d.ended, Ended::Failed, "{}", d.said);
         assert_eq!((sp.state().volume, store.note_count()), (12, 0), "{}", d.said);
         assert!(!d.trouble && d.said.contains("12"), "{}", d.said);
+        assert_eq!(d.said, "The fade on Fake Room stopped because the speaker didn't answer. The volume is left at 12, the volume limit of this room.");
+        // crashed: the same
+        let (sp, store) = room(10, true);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+            if n == 5 {
+                lower(&sp, &store, 12);
+                panic!("a bug in the middle of a fade");
+            }
+            true
+        });
+        assert_eq!(d.ended, Ended::Crashed, "{}", d.said);
+        assert_eq!((sp.state().volume, store.note_count()), (12, 0), "{}", d.said);
+        assert_eq!(d.said, "Something went wrong inside sonostune, so the fade on Fake Room stopped. The volume is left at 12, the volume limit of this room. Try again, and if it happens again, restart sonostune.");
         // a ceiling above where the fade got to changes nothing: the volume stays where the fade got to
         let (sp, store) = room(10, true);
         let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
@@ -1225,6 +1245,32 @@ mod tests {
             true
         });
         assert_eq!((d.ended, sp.state().volume), (Ended::ByHand, 25), "{}", d.said);
+    }
+
+    #[test]
+    fn a_volume_that_could_not_be_brought_down_to_a_limit_is_brought_down_by_the_advice_that_was_given() {
+        // a fade in on music that plays keeps no volume to go back to: the note is only there to bring it under the limit,
+        // so `recover` has to do that when the write failed (stopped, failed and crashed alike)
+        for (ended, crash, stop) in [(Ended::Stopped, false, true), (Ended::Failed, false, false), (Ended::Crashed, true, false)] {
+            let (sp, store) = room(10, true);
+            let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+                if n == 5 {
+                    store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(12))).unwrap();
+                    sp.fail_all_writes(true);
+                    assert!(!crash, "a bug in the middle of a fade");
+                    return !stop;
+                }
+                true
+            });
+            assert_eq!(d.ended, ended, "{}", d.said);
+            assert!(sp.state().volume > 12, "{ended:?}: the write failed, so the volume is still above the limit");
+            assert!(d.trouble && d.said.contains("sonostune recover --room") && d.said.contains("not 12"), "{ended:?}: {}", d.said);
+            assert_eq!(store.note_count(), 1, "{ended:?}: the note stays for the next start");
+            // the advice works: recover brings it under the limit and lets the note go
+            sp.clear_write_failures();
+            assert!(matches!(recover::recover_locked(&sp, &store), Recovery::Done(Some(_))), "{ended:?}");
+            assert_eq!((sp.state().volume, store.note_count()), (12, 0), "{ended:?}");
+        }
     }
 
     #[test]

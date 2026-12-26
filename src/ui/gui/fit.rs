@@ -3750,6 +3750,60 @@ fn the_question_goes_with_what_makes_it_old() {
     assert!(!session_of(&mut app).gather_offer_open(), "letting every room play on its own did not take the question off the page");
 }
 
+/// The question "Bring them anyway?" belongs to the room it was asked for: choosing another room takes it off the page, and an offer
+/// that comes in late (the first room's worker was still busy) is not shown on the next room.
+#[test]
+fn choosing_another_room_drops_the_open_question_and_a_late_offer_does_not_show_on_the_next_room() {
+    in_a_copy_of_the_program("choosing_another_room_drops_the_open_question_and_a_late_offer_does_not_show_on_the_next_room", another_room_drops_the_question);
+}
+
+fn another_room_drops_the_question() {
+    use crate::app::gather::Why;
+    crate::adapters::demo::enter();
+    let ctx = egui::Context::default();
+    let mut app = demo_app_once_read(&ctx);
+    session_of(&mut app).open_screen(Screen::Rooms);
+    let window = narrow::Window::new();
+    window.context().enable_accesskit();
+    super::shell::set_insets(0.0, 0.0, 0.0, 0.0, 0.0);
+    let (w, h) = (360.0, 780.0);
+    let others = ["Kitchen"];
+    let draw = |app: &mut super::App, events: Vec<egui::Event>| {
+        session_of(app).pretend_rooms(&others, &[]);
+        window.frame_in(w, h, events, &mut |ui| app.draw(ui))
+    };
+    let offer = || crate::app::gather_window::Offer::new(vec![("RINCON_TEST0".into(), "Kitchen".into(), Why::Playing)]);
+    // the question is open, and an offer of the first room is still on its way
+    session_of(&mut app).pretend_gather_offer(offer());
+    draw(&mut app, vec![]);
+    assert!(session_of(&mut app).gather_offer_open());
+    let first = session_of(&mut app).gather_offer_sender();
+    // a tap on the row of another room
+    for _ in 0..3 {
+        draw(&mut app, vec![]);
+    }
+    let frame = draw(&mut app, vec![]);
+    let b = frame.nodes.iter().find(|n| n.label().is_some_and(|l| l.starts_with("Kitchen")) && n.role() != egui::accesskit::Role::Switch).and_then(|n| n.bounds()).expect("the other room is a row");
+    let at = egui::pos2(((b.x0 + b.x1) / 2.0) as f32, ((b.y0 + b.y1) / 2.0) as f32);
+    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+    for events in [vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![]] {
+        draw(&mut app, events);
+    }
+    assert_eq!(session_of(&mut app).screen(), Screen::Playing, "a tap on its row started a session for that room");
+    assert!(!session_of(&mut app).gather_offer_open(), "the question of the room we left is still open");
+    // the late offer of the first room goes nowhere, and the next room never shows it
+    assert!(first.send(offer()).is_err(), "the room we left still listens");
+    session_of(&mut app).open_screen(Screen::Rooms);
+    for _ in 0..3 {
+        draw(&mut app, vec![]);
+    }
+    assert!(!session_of(&mut app).gather_offer_open(), "a late offer showed on the next room");
+    // (and an offer of this room does show: the check above can fail)
+    session_of(&mut app).gather_offer_sender().send(offer()).unwrap();
+    draw(&mut app, vec![]);
+    assert!(session_of(&mut app).gather_offer_open());
+}
+
 /// After a tap on an action of the Rooms page, and again when its answer comes, the page goes to the top, where the working, done or failed line is.
 #[test]
 fn an_action_on_the_rooms_page_takes_the_page_to_the_top_and_its_answer_does_too() {

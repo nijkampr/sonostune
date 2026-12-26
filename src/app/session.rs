@@ -61,8 +61,13 @@ impl std::error::Error for CantPutBackMany {}
 /// Does the room play a session that can't be put back? Only the start of the address is read. A room that can't be
 /// read says nothing here: what changes it reads it again, and says so.
 pub fn looking(sp: &dyn Speaker) -> Option<CantPutBack> {
-    let media = sp.media().ok()?;
-    Session::of(&media.uri).map(|session| CantPutBack { room: clean_text(&sp.player().room), session, moving: false })
+    read(sp).ok().flatten()
+}
+
+/// [looking], for a caller that must tell "no session" from "can't tell": `Err` when what is loaded can't be read.
+pub fn read(sp: &dyn Speaker) -> crate::R<Option<CantPutBack>> {
+    let media = sp.media()?;
+    Ok(Session::of(&media.uri).map(|session| CantPutBack { room: clean_text(&sp.player().room), session, moving: false }))
 }
 
 /// [looking] for a move.

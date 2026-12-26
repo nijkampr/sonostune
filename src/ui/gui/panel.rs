@@ -1054,6 +1054,9 @@ pub struct Session {
     /// Rooms that bringing rooms here left out, and that a yes would bring: the worker says so here, the Rooms page asks.
     gather_offer_rx: Receiver<crate::app::gather_window::Offer>,
     gather_offer: Option<crate::app::gather_window::Offer>,
+    /// The way the worker of this room says an offer (tests send a late one on it, after another room was chosen).
+    #[cfg(test)]
+    gather_offer_tx: Sender<crate::app::gather_window::Offer>,
     /// The rooms switched on in the list of Bring rooms here (unit ids).
     gather_ticked: Vec<String>,
     /// Every room on the network, for the join menu.
@@ -1560,6 +1563,8 @@ impl Session {
         let (status_tx, status_rx) = channel();
         let (rooms_done_tx, rooms_done_rx) = channel();
         let (offer_tx, offer_rx) = channel::<crate::app::gather_window::Offer>();
+        #[cfg(test)]
+        let offer_tx_kept = offer_tx.clone();
         // a profile that was applied, by name: the phone says so on Playing (never read from the status text)
         let (profile_tx, profile_rx) = channel::<(String, String, u64, Option<String>)>();
         let (rooms_tx, rooms_rx) = channel();
@@ -1954,6 +1959,8 @@ impl Session {
             rooms_done: rooms_done_rx,
             gather_offer_rx: offer_rx,
             gather_offer: None,
+            #[cfg(test)]
+            gather_offer_tx: offer_tx_kept,
             gather_ticked: Vec::new(),
             rooms_rx,
             rooms: Vec::new(),
@@ -2256,6 +2263,12 @@ impl Session {
     #[cfg(test)]
     pub(super) fn open_rooms_actions(&mut self) {
         self.rooms_page.open.actions = true;
+    }
+
+    /// What the worker of this room sends an offer on (tests).
+    #[cfg(test)]
+    pub(super) fn gather_offer_sender(&self) -> Sender<crate::app::gather_window::Offer> {
+        self.gather_offer_tx.clone()
     }
 
     /// Whether the question about rooms that were left out is open (tests).
