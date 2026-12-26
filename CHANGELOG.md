@@ -18,6 +18,11 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **The Favourites page no longer goes on saying it is reading** when the part of sonostune that reads the lists has crashed. It says what happened.
 - **Not tried on a real speaker yet.** The requests are tested against fake answers only. How a streaming service's list shows in the queue count is not known.
 
+### Opening the Android app again right after Back
+
+- **The app no longer freezes when you leave it with Back and open it again right away.** It could happen when you had opened it from the notification, the widget, the tile or a share, and on Android 11 and older also from its icon.
+- **Back on Playing no longer closes the app.** It stays in your recent apps, the same as with the Home button, and opens again as you left it. Automatic profiles and volume limits that work while the app is open carry on until Android ends it. To close it yourself, swipe it away in the recent apps.
+
 ### Several rooms together with one command
 
 - **`group --here Kitchen Bath` makes both rooms join the room you control,** or the room that leads its group. **`group --all`** makes every room that can be joined join. **`ungroup --all`** makes every room of the group play on its own again, and the room that leads keeps the music. `group Kitchen` and `ungroup` work as before.
