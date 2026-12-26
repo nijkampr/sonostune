@@ -464,6 +464,7 @@ pub fn dissolve(sp: &dyn Speaker, rooms: &[Player], store: &dyn Store, stop: &At
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::domain::shell::shell_word;
     use crate::app::fakes::{FakeSpeaker, MemStore};
     use crate::domain::NowPlaying;
     use std::sync::Arc;
@@ -646,7 +647,7 @@ mod tests {
         assert_eq!(r.joined, ["Kitchen", "Bath"]);
         assert_eq!(r.tv_off, ["Kitchen"], "only the TV room lost its sound");
         let t = r.text();
-        assert!(t.contains("Kitchen's TV sound is off while it is grouped") && t.contains("sonostune --room 'Kitchen' ungroup") && t.contains("sonostune --room 'Kitchen' tv"), "{t}");
+        assert!(t.contains("Kitchen's TV sound is off while it is grouped") && t.contains(&format!("sonostune --room {} ungroup", shell_word("Kitchen"))) && t.contains(&format!("sonostune --room {} tv", shell_word("Kitchen"))), "{t}");
     }
 
     #[test]
@@ -693,7 +694,7 @@ mod tests {
             assert_eq!(r.left_out, [("Kitchen".to_string(), Why::LeadsOthers)], "anyway {anyway}");
             assert!(h.sp.changes().is_empty());
             assert!(!r.ok());
-            assert!(r.text().contains("Kitchen leads other rooms") && r.text().contains("sonostune --room 'Kitchen' ungroup") && !r.text().contains("--anyway"), "{}", r.text());
+            assert!(r.text().contains("Kitchen leads other rooms") && r.text().contains(&format!("sonostune --room {} ungroup", shell_word("Kitchen"))) && !r.text().contains("--anyway"), "{}", r.text());
         }
     }
 
@@ -729,7 +730,7 @@ mod tests {
         let note = crate::domain::note::Note { room: "RINCON_L".into(), name: "Living Room".into(), since: crate::app::recover::unix_now(), job: crate::domain::note::Job::Auto { before: Default::default(), wrote: Default::default(), group: None, played: None } };
         h.store.save_note(&note).unwrap();
         let e = h.go(&["Kitchen"], false).unwrap_err().to_string();
-        assert!(e.contains("cut short") && e.contains("sonostune recover --room 'Living Room'"), "{e}");
+        assert!(e.contains("cut short") && e.contains(&format!("sonostune recover --room {}", shell_word("Living Room"))), "{e}");
         assert!(h.sp.changes().is_empty());
     }
 
