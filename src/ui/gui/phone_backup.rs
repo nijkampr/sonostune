@@ -65,7 +65,7 @@ pub fn page(ui: &mut egui::Ui, view: &View) -> Option<Press> {
                 ui.set_width(ui.available_width());
                 // a long list scrolls in its own box: the answers stay near, not at the end of a very long page
                 let most = (ui.ctx().content_rect().height() * 0.3).max(100.0);
-                long_list(ui, egui::ScrollArea::vertical().id_salt("backup-ask-list").max_height(most).auto_shrink([false, true]), text, |ui| {
+                long_list(ui, egui::ScrollArea::vertical().max_height(most).auto_shrink([false, true]), text, |ui| {
                     ui.add(egui::Label::new(egui::RichText::new(*text).monospace().size(12.0).color(PAPER)).wrap().selectable(false));
                 });
             });
@@ -105,6 +105,7 @@ struct LongList {
 /// not been seen to their end. A window of another size (the phone turned, a bar showing) keeps the place in the list and only asks
 /// for the end to be seen again, which counts at once when it is in view. Nothing is said when it all fits. The box has one fixed id
 /// and the list's state is one small entry in egui's temporary memory, so nothing piles up while a window is dragged.
+/// The state is kept under the id of the `ui` it is shown in, and the box's id is fixed: two of these in one `ui` would share both, so each goes in its own (a frame or a `ui.scope`).
 pub(super) fn long_list(ui: &mut egui::Ui, area: egui::ScrollArea, key: &str, add: impl FnOnce(&mut egui::Ui)) {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -379,7 +380,7 @@ mod tests {
                 });
                 top.get()
             };
-            // until the scrolling has died down (it follows the clock, so how long that takes depends on how busy the machine is)
+            // until the scrolling has died down: egui steps a fixed time for each frame (the test input has no time), so it is a number of frames, not of seconds
             let settle = |text: &str, width: f32, height: f32| {
                 let (mut last, mut same) = (f32::NAN, 0);
                 for _ in 0..2000 {

@@ -6022,7 +6022,10 @@ window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }.
 # The heading over the Sonos playlists on the favourites page. Sonos is a name: keep it.
 window-section-playlists = Sonos-afspeellijsten
 # Shown when the Sonos playlists can't be read but the favourites can.
-window-playlists-cant-read = kan de Sonos-afspeellijsten nu niet lezen.
+# { $button } is the name of the button that reads the list again, in the words of the page (window-phone-favourites-reload).
+window-playlists-cant-read = kan de Sonos-afspeellijsten nu niet lezen. Kies { $button } om het opnieuw te proberen.
+# A quiet line under the favourites while the Sonos playlists are read for the first time.
+window-playlists-reading = de Sonos-afspeellijsten worden gelezen
 
 # The line at the top of More, under the sentence that the speaker can't be reached, while it can't be. The rows that need the speaker are dimmed until it is back.
 window-phone-more-lost = De grijze onderdelen werken weer zodra de speaker terug is.
