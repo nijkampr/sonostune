@@ -107,6 +107,7 @@ sonostune play --favourite "Radio 2"    # by name, or a part of it that fits onl
 sonostune playlists                     # the playlists made in the Sonos app
 sonostune playlists Friday              # the songs in one: number, title and artist (a number works too)
 sonostune play --playlist Friday
+sonostune playlists Friday --delete     # delete one, after asking (see below)
 ```
 
 A radio station or a single song starts at once. A playlist or an album goes into the speaker's queue and replaces what was there. If the queue holds songs, sonostune says how many and asks first, the same way `play --queue` does, and a room that follows another room is refused. Add `--yes` to skip the question.
@@ -115,12 +116,31 @@ The window has a Favourites tab with a play button for each one, and a button to
 
 ### Look inside a playlist
 
-`sonostune playlists Friday` shows the songs in a Sonos playlist, numbered, with the artist. It only reads: nothing is played, renamed, changed or deleted. In the window, open **Queue** on a Sonos playlist and tap **Look inside**; the songs come under the playlist, and **Close the list**, right under the first line, puts them away. The page shows 50 songs at a time with a count ("50 of 120 songs shown") and **Show more songs** for the next 50. A second tap on **Queue** closes the songs together with the actions.
+`sonostune playlists Friday` shows the songs in a Sonos playlist, numbered, with the artist. It only reads: nothing is played, renamed, changed or deleted. (Deleting is its own option, see below.) In the window, open **Queue** on a Sonos playlist and tap **Look inside**; the songs come under the playlist, and **Close the list**, right under the first line, puts them away. The page shows 50 songs at a time with a count ("50 of 120 songs shown") and **Show more songs** for the next 50. A second tap on **Queue** closes the songs together with the actions.
 
 - **Only part of a long one.** At most 500 songs are read, a page at a time, and for no more than 20 seconds. When fewer songs were read than the speaker says there are (the playlist is longer, the speaker is slow, it stopped giving songs, or a later part could not be read) the songs read are shown and the answer says how many there are in all and why the rest is missing. Only when the very first part can't be read is it an error. In `--json`, `more` is true in all these cases.
 - **An empty playlist, a playlist that is gone, a speaker that says no and a speaker that is slow** each get a sentence that says what to do (add songs in the Sonos app, run `sonostune playlists` again (the window names its own Read the list again button), try again).
 - **Only Sonos playlists.** A favourite that is a playlist from a music service (Spotify and so on) can't be opened: the speaker keeps its address, not its songs, and we never sign in to a service. Those have no Look inside. A favourite that points at a Sonos playlist can be opened.
 - Not tried on a real speaker yet. The tests run against a fake speaker.
+
+### Delete a playlist
+
+```bash
+sonostune playlists Friday --delete        # asks first
+sonostune playlists 3 --delete --yes       # by number, without asking
+```
+
+Give the playlist's number in `sonostune playlists` or its whole name (capitals don't matter). Part of a name is not enough, because a deleted playlist can't be put back. `--delete` is an option, so a playlist that is called "delete" or "rename" is still shown with `sonostune playlists delete`.
+
+- **It asks first.** The question names the playlist and says it can't be put back: `This deletes the Sonos playlist "Friday". It can't be put back. Go on? [y/N]`. Anything but yes changes nothing. `--yes` (or `-y`) skips the question. With no terminal (a script, a pipe) or with `--json` it never asks: it stops with `needs_yes` and changes nothing.
+- **Only Sonos playlists.** A favourite, a playlist from a music service and anything else that is not a Sonos playlist is refused before the speaker is asked anything.
+- **Two playlists with the same name.** The name is refused and the answer lists their numbers. Use the number.
+- **A playlist that is called "3".** When 3 is also the number of another playlist, it is not clear which one you mean. Nothing is deleted, and the answer says what to type for each of the two.
+- **The list may have changed.** Between your look and the delete, the Sonos app may have deleted or renamed a playlist. The list is read again right before the delete. When that playlist is no longer there under that name, nothing is deleted and it says so. Run `sonostune playlists` and try again.
+- **Done means done.** After the speaker says yes, the list is read back. Only a list without the playlist counts as deleted. If the playlist is still there, or the list can't be read, the answer says exactly that and what to run to check. When the speaker's answer gets lost, the list decides too.
+- **No rename yet.** Renaming a playlist needs a request to the speaker that we have found no reliable description of for Sonos playlists, so it is not offered. Rename in the Sonos app.
+- The demo has no playlists, so `--delete` says it is not in the demo.
+- Not tried on a real speaker. The tests run against a fake speaker.
 
 ### Filter the favourites
 

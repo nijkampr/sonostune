@@ -46,6 +46,19 @@ fn say(e: Box<dyn std::error::Error + Send + Sync>, words: &str) -> Box<dyn std:
     Box::new(SaidNo(words.into()))
 }
 
+/// What DestroyObject is sent: the speaker's own id of the object to delete (`SQ:5`), the only argument it takes.
+pub fn destroy_args(id: &str) -> String {
+    format!("<ObjectID>{}</ObjectID>", super::xml::escape(id))
+}
+
+/// A delete the speaker turned down: it answered, so it is a no with a next step. Not being able to reach it stays as it is.
+pub fn plain_delete(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    if e.downcast_ref::<SoapError>().is_none() {
+        return e;
+    }
+    Box::new(SaidNo(msg!("speaker-playlist-delete-no", command = "sonostune playlists")))
+}
+
 /// The body of a Browse answer as a page of entries.
 pub fn page(body: &str) -> R<Page> {
     let didl = tag(body, "Result").ok_or_else(|| msg!("upnp-reply-missing", tag = "Result", action = "Browse"))?;
@@ -173,6 +186,13 @@ mod tests {
     use crate::domain::library::{How, Kind};
 
     const NS: &str = "xmlns:dc=\"http://purl.org/dc/elements/1.1/\" xmlns:upnp=\"urn:schemas-upnp-org:metadata-1-0/upnp/\" xmlns:r=\"urn:schemas-rinconnetworks-com:metadata-1-0/\" xmlns=\"urn:schemas-upnp-org:metadata-1-0/DIDL-Lite/\"";
+
+    #[test]
+    fn a_delete_sends_only_the_object_id_escaped() {
+        assert_eq!(destroy_args("SQ:5"), "<ObjectID>SQ:5</ObjectID>");
+        // an id never has these in it; if one ever did, it could not break out of its tag
+        assert_eq!(destroy_args("SQ:5</ObjectID><x>&"), "<ObjectID>SQ:5&lt;/ObjectID&gt;&lt;x&gt;&amp;</ObjectID>");
+    }
 
     fn doc(items: &str) -> String {
         format!("<DIDL-Lite {NS}>{items}</DIDL-Lite>")

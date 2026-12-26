@@ -297,11 +297,12 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             let sp = speaker(room)?;
             print!("{}", library_table(&favourites::favourites(&sp)?, true));
         }
-        Cmd::More(MoreCmd::Playlists { which: None }) => {
+        Cmd::More(MoreCmd::Playlists { which: None, .. }) => {
             let sp = speaker(room)?;
             print!("{}", library_table(&favourites::playlists(&sp)?, false));
         }
-        Cmd::More(MoreCmd::Playlists { which: Some(q) }) => {
+        Cmd::More(MoreCmd::Playlists { which: Some(q), delete: true, yes }) => delete_playlist_run(&speaker(room)?, &q, yes, &ask_on_terminal)?.show(&|line| line.to_string()),
+        Cmd::More(MoreCmd::Playlists { which: Some(q), delete: false, .. }) => {
             let sp = speaker(room)?;
             print!("{}", inside_table(&look_inside(&sp, &q)?.1));
         }

@@ -54,6 +54,7 @@ pub mod playlist;
 pub mod playback;
 pub mod ports;
 pub mod queue;
+pub mod playlist_edit;
 pub mod queue_edit;
 pub mod retry;
 pub mod recover;

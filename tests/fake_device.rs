@@ -410,7 +410,7 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     let body = String::from_utf8_lossy(&body).to_string();
 
     // the request line and SOAP header of each alarm call, so a test can see the control path and service used
-    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm" | "Browse" | "AddURIToQueue" | "RemoveAllTracksFromQueue" | "RemoveTrackFromQueue" | "RemoveTrackRangeFromQueue" | "ReorderTracksInQueue" | "SaveQueue") {
+    if matches!(action.as_str(), "ListAlarms" | "CreateAlarm" | "UpdateAlarm" | "DestroyAlarm" | "Browse" | "AddURIToQueue" | "RemoveAllTracksFromQueue" | "RemoveTrackFromQueue" | "RemoveTrackRangeFromQueue" | "ReorderTracksInQueue" | "SaveQueue" | "DestroyObject") {
         store.lock().unwrap().insert(format!("req:{action}"), format!("{} | {}", line.trim(), soap_header));
     }
     if !action.is_empty() {
@@ -683,6 +683,21 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
             s.insert("QueueEdits".into(), format!("{bodies}{action} {body}\n"));
             let next: u64 = sent.parse().unwrap_or(0) + 1;
             put(s, "QueueUpdateID", next.to_string())
+        }
+        // deleting a playlist: the object goes from the list it was in ("lib:SQ:") unless "keep:DestroyObject" is set; 701 is "no such object"
+        "DestroyObject" if s.contains_key("refuse:DestroyObject") => return Err(701),
+        "DestroyObject" => {
+            let id = unescape(&arg("ObjectID")?);
+            let log = s.entry("bodies:DestroyObject".into()).or_default();
+            log.push_str(body);
+            log.push('\n');
+            if !s.contains_key("keep:DestroyObject") {
+                if let Some(list) = s.get("lib:SQ:").cloned() {
+                    let kept: Vec<&str> = list.lines().filter(|l| !l.contains(&format!("id=\"{id}\""))).collect();
+                    s.insert("lib:SQ:".into(), kept.join("\n"));
+                }
+            }
+            String::new()
         }
         "SaveQueue" => {
             s.insert("body:SaveQueue".into(), body.to_string());
@@ -2769,6 +2784,73 @@ fn the_songs_in_a_sonos_playlist_are_read_from_the_speaker_with_nothing_changed(
     fake.set("lib:SQ:5", "");
     let e = inside::look(&sp, &list[0], inside::WITHIN, &|| false).unwrap_err().to_string();
     assert!(e.contains("not on the speaker any more"), "{e}");
+}
+
+/// A playlist as the speaker lists it.
+fn sq_container(n: usize, title: &str) -> String {
+    format!(
+        "<container id=\"SQ:{n}\" parentID=\"SQ:\" restricted=\"true\"><dc:title>{}</dc:title><upnp:class>object.container.playlistContainer</upnp:class><res protocolInfo=\"file:*:audio/mpegurl:*\">file:///jffs/settings/savedqueues.rsq#{n}</res></container>",
+        escape(title)
+    )
+}
+
+#[test]
+fn a_playlist_is_deleted_with_destroy_object_and_only_the_list_read_back_says_it_is_done() {
+    use sonostune::app::playlist_edit;
+    let fake = stocked();
+    fake.set("lib:SQ:", &[sq_container(5, "Friday"), sq_container(7, "Rock & <roll>, \"live\" \\ 80's")].join("\n"));
+    let sp = fake.speaker();
+    let doomed = playlist_edit::find(&sp, "Rock & <roll>, \"live\" \\ 80's").unwrap();
+    assert_eq!((doomed.id.as_str(), doomed.number), ("SQ:7", 2));
+    assert_eq!(fake.get("bodies:DestroyObject"), "", "finding changes nothing");
+    let said = playlist_edit::delete(&sp, &doomed).unwrap();
+    assert_eq!(said, "Deleted the Sonos playlist \"Rock & <roll>, \"live\" \\ 80's\".");
+    // one DestroyObject with the id and nothing else, to the ContentDirectory
+    let req = fake.get("req:DestroyObject");
+    assert!(req.starts_with("POST /MediaServer/ContentDirectory/Control HTTP/1.1") && req.contains("urn:schemas-upnp-org:service:ContentDirectory:1#DestroyObject"), "{req}");
+    assert_eq!(args_of("DestroyObject", fake.get("bodies:DestroyObject").trim()), "<ObjectID>SQ:7</ObjectID>");
+    assert_eq!(favourites::playlists(&sp).unwrap().iter().map(|e| e.title.as_str()).collect::<Vec<_>>(), ["Friday"]);
+    // no queue, transport or favourite was touched
+    for other in ["req:AddURIToQueue", "req:RemoveAllTracksFromQueue", "req:Play", "req:SetAVTransportURI", "req:SaveQueue"] {
+        assert_eq!(fake.get(other), "", "{other}");
+    }
+}
+
+#[test]
+fn a_speaker_that_keeps_the_playlist_after_saying_yes_is_not_told_as_done() {
+    use sonostune::app::playlist_edit;
+    let fake = stocked();
+    fake.set("keep:DestroyObject", "1");
+    let sp = fake.speaker();
+    let doomed = playlist_edit::find(&sp, "Friday").unwrap();
+    let e = playlist_edit::delete(&sp, &doomed).unwrap_err().to_string();
+    assert!(e.contains("still in its list") && !e.contains("Deleted"), "{e}");
+}
+
+#[test]
+fn a_speaker_that_says_no_to_a_delete_says_what_to_do_and_the_playlist_stays() {
+    use sonostune::app::playlist_edit;
+    let fake = stocked();
+    fake.set("refuse:DestroyObject", "1");
+    let sp = fake.speaker();
+    let doomed = playlist_edit::find(&sp, "Friday").unwrap();
+    let e = playlist_edit::delete(&sp, &doomed).unwrap_err();
+    assert!(e.downcast_ref::<sonostune::app::ports::SaidNo>().is_some(), "{e}");
+    assert!(e.to_string().contains("said no to deleting that playlist") && e.to_string().contains("sonostune playlists"), "{e}");
+    assert_eq!(favourites::playlists(&sp).unwrap().len(), 1);
+}
+
+#[test]
+fn a_favourite_or_a_made_up_id_never_reaches_the_speaker() {
+    use sonostune::app::playlist_edit::{self, Doomed};
+    let fake = stocked();
+    let sp = fake.speaker();
+    for id in ["FV:2/1", "FV:2", "SQ:", "SQ:5/1", "A:PLAYLISTS/x", "../x"] {
+        let e = playlist_edit::delete(&sp, &Doomed { id: id.into(), title: "Radio 2".into(), number: 1 }).unwrap_err().to_string();
+        assert!(e.contains("is not a Sonos playlist"), "{id}: {e}");
+    }
+    assert_eq!(fake.get("req:DestroyObject"), "");
+    assert_eq!(fake.get("bodies:Browse"), "", "not even the list was read");
 }
 
 #[test]

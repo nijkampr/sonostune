@@ -84,14 +84,14 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 
 ### Putting music on, and changing the queue
 
-These commands finish at once, and each answers with one line of JSON: `play --favourite`, `play --playlist` (also with `--add` or `--next`), `play` with a web link, `queue play`, `queue remove`, `queue move`, `queue clear`, `queue save`, and `library SERVER PATH` with `--play` or `--add`. The answer is the same shape for all of them:
+These commands finish at once, and each answers with one line of JSON: `play --favourite`, `play --playlist` (also with `--add` or `--next`), `play` with a web link, `queue play`, `queue remove`, `queue move`, `queue clear`, `queue save`, `playlists PLAYLIST --delete`, and `library SERVER PATH` with `--play` or `--add`. The answer is the same shape for all of them:
 
 | Field | What it holds |
 | --- | --- |
 | `ok`, `message` | `true`, and the sentence the plain command prints |
 | `room` | The room the job went to. When the room you asked for plays together with another, that is the room that leads the group, because a member has no queue or music of its own |
 | `note` | What else the plain command says: whose queue was used, where the songs are fetched from, how to stop a web stream. Null when there is nothing |
-| `title` | What was played, added or saved. Null for `queue remove`, `move` and `clear` |
+| `title` | What was played, added, saved or deleted. Null for `queue remove`, `move` and `clear` |
 | `tracks` | How many tracks went in, came out or were played. Null when it isn't known (a favourite that plays at once, or a whole folder the speaker opens itself) |
 | `position` | The place in the queue: the track that plays, the first track removed, the new place of a moved track, or the first track an added favourite got. Null when it has none |
 
@@ -100,7 +100,7 @@ $ sonostune --room Kitchen --json play --playlist Focus --yes
 {"version":1,"ok":true,"message":"Playing Focus in Living Room and Kitchen.","room":"Living Room","note":"Using Living Room's queue, because Kitchen plays together with Living Room.","title":"Focus","tracks":null,"position":null}
 ```
 
-**It never asks.** At a terminal too, `--json` asks no question, because a question on the screen would break the one line. Where the plain command would ask (replacing a queue that holds songs, `queue remove`, `queue move`, `queue clear`, and `queue save` with a name a Sonos playlist already has), nothing changes without `--yes` (or `-y`), and the answer is the error `needs_yes`. Its `message` says what would happen (and first whose queue is used, when that is another room's), and `what_to_do` says to add `--yes`:
+**It never asks.** At a terminal too, `--json` asks no question, because a question on the screen would break the one line. Where the plain command would ask (replacing a queue that holds songs, `queue remove`, `queue move`, `queue clear`, `queue save` with a name a Sonos playlist already has, and `playlists PLAYLIST --delete`), nothing changes without `--yes` (or `-y`), and the answer is the error `needs_yes`. Its `message` says what would happen (and first whose queue is used, when that is another room's), and `what_to_do` says to add `--yes`:
 
 ```
 $ sonostune --json queue clear
@@ -174,6 +174,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 | `export` | `ok` and `message`: the profile as one line of text, starting with `sonostune1:`. `--qr` changes nothing here: a script gets the text |
 | `import` | `ok` and `message`: what was saved, what it sets and what the room leaves out (or that the room couldn't be checked). Errors use the usual shape: a damaged text is `failed` with a message that says to copy it again |
 | `favourites`, `playlists` | a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `service` |
+| `playlists PLAYLIST --delete` | the same answer as the commands that put music on (see above): `message` says the playlist was deleted, `title` is its name, `room` the room asked. Without `--yes` it is `needs_yes` and nothing changes. A playlist that changed since the list was read, one that is still in the list after the speaker said yes, and one that is not a Sonos playlist are errors with a message that says what to do |
 | `playlists PLAYLIST` | `playlist` (`number` in the list of playlists, `id`, `title`), `songs`: a list of `number`, `title`, `artist`, `album`, and `total` (how many it holds: what the speaker says, or the count when the read reached the end; `null` when the speaker gave no number and the read stopped before the end, in which case `more` is true), `left_out` (entries it listed without details, not shown) and `more` (true when fewer songs are here than `total`: a long playlist read up to 500 songs, a speaker that was slow or stopped giving songs, or a later part that could not be read). An empty playlist has an empty `songs`. A playlist that is gone, or a first part that can't be read or is slow, is an error with a message that says what to do |
 | `library` | `servers`: a list of `number`, `name`, `address`, `id`, and `note` (text, or null) |
 | `library SERVER [PATH]` | `server`, `folder` (`id`, `title`; null for one song), `items`: a list of `number`, `id`, `title`, `kind`, `artist`, `album`, `track_number`, `duration_s`, `count`, and `total`, `skipped`, `truncated`, `search` (the words, or null) |
