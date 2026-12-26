@@ -4487,6 +4487,8 @@ backup-room-changed = De kamers zijn niet degene waarvoor het voorbeeld is gemaa
 backup-step-failed = { $step } mislukte ({ $why })
 # { $step } is the step that failed, with the reason.
 backup-failed = Halverwege gestopt: { $step }.
+# { $step } is why the restore stopped. Shown instead of backup-failed when nothing was written at all.
+backup-failed-untouched = Gestopt voordat er iets was veranderd: { $step }.
 # { $steps } is a list of steps.
 backup-failed-put-back = Geschreven en daarna teruggezet zoals het was: { $steps }.
 # { $steps } is a list of steps.
@@ -6023,7 +6025,7 @@ window-phone-favourites-intro = Afspelen start een favoriet meteen in { $room }.
 window-section-playlists = Sonos-afspeellijsten
 # Shown when the Sonos playlists can't be read but the favourites can.
 # { $button } is the name of the button that reads the list again, in the words of the page (window-phone-favourites-reload).
-window-playlists-cant-read = kan de Sonos-afspeellijsten nu niet lezen. Kies { $button } om het opnieuw te proberen.
+window-playlists-cant-read = kan de Sonos-afspeellijsten nu niet lezen. Kies '{ $button }' om het opnieuw te proberen.
 # A quiet line under the favourites while the Sonos playlists are read for the first time.
 window-playlists-reading = de Sonos-afspeellijsten worden gelezen
 
