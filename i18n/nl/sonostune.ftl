@@ -7176,8 +7176,8 @@ gather-already = { $count ->
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
 gather-left-busy = { $count ->
-    [one] { $rooms } is bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en is dus overgeslagen.
-   *[other] { $rooms } zijn bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en zijn dus overgeslagen.
+    [one] { $rooms } is bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en is dus overgeslagen. Probeer het opnieuw als het klaar is.
+   *[other] { $rooms } zijn bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en zijn dus overgeslagen. Probeer het opnieuw als het klaar is.
   }
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
@@ -7226,13 +7226,13 @@ gather-left-leads = { $count ->
 gather-anyway-hint = Wil je ze toch laten aansluiten, voer dan hetzelfde commando uit met { $flag }.
 
 # { $room } is the room that did not join. { $lead } is the room that leads the group. { $why } is the reason from the speaker.
-gather-failed = Kon { $room } niet laten aansluiten bij { $lead } ({ $why }).
+gather-failed = Kon { $room } niet laten aansluiten bij { $lead } ({ $why }). Voer hetzelfde commando nog eens uit om het opnieuw te proberen.
 
 # { $why } is the reason from the speaker or the computer.
 gather-unsure = Kon niet zeker weten dat { $room } is aangesloten bij { $lead } ({ $why }). Kijk in de Sonos-app.
 
 # { $rooms } is a list of room names. Said when Ctrl-C came before every room was tried.
-gather-not-tried = Gestopt voordat deze kamers aan de beurt waren om aan te sluiten: { $rooms }.
+gather-not-tried = Gestopt voordat deze kamers aan de beurt waren om aan te sluiten: { $rooms }. Voer hetzelfde commando nog eens uit om verder te gaan.
 
 # { $room } is a room name. { $ungroup } and { $tv } are commands to type: keep them exactly as they are.
 gather-tv-gone = Het tv-geluid van { $room } staat uit zolang de kamer in een groep zit. Om het terug te krijgen, voer je { $ungroup } uit en daarna { $tv }.
@@ -7251,18 +7251,18 @@ gather-ungrouped = { $count ->
   }
 
 # { $why } is the reason from the speaker.
-gather-leave-failed = Kon { $room } niet uit de groep halen ({ $why }).
+gather-leave-failed = Kon { $room } niet uit de groep halen ({ $why }). Voer hetzelfde commando nog eens uit om het opnieuw te proberen.
 
 # { $why } is the reason from the speaker or the computer.
 gather-leave-unsure = Kon niet zeker weten dat { $room } uit de groep is gegaan ({ $why }). Kijk in de Sonos-app.
 
 # { $rooms } is a list of room names. Said when Ctrl-C came before every room was tried.
-gather-leave-not-tried = Gestopt voordat deze kamers aan de beurt waren om uit de groep te gaan: { $rooms }.
+gather-leave-not-tried = Gestopt voordat deze kamers aan de beurt waren om uit de groep te gaan: { $rooms }. Voer hetzelfde commando nog eens uit om verder te gaan.
 
 # { $count } is how many rooms. { $rooms } is a list of room names.
 gather-stays-busy = { $count ->
-    [one] { $rooms } is bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en blijft dus in de groep.
-   *[other] { $rooms } zijn bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en blijven dus in de groep.
+    [one] { $rooms } is bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en blijft dus in de groep. Probeer het opnieuw als het klaar is.
+   *[other] { $rooms } zijn bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en blijven dus in de groep. Probeer het opnieuw als het klaar is.
   }
 
 # { $lead } is the room that leads the group. { $rooms } is a list of room names.

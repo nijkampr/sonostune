@@ -7097,8 +7097,8 @@ gather-already = { $count ->
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
 gather-left-busy = { $count ->
-    [one] xx: { $rooms } is busy with something else, such as a measurement or a profile that is held, so it was left out.
-   *[other] xx: { $rooms } are busy with something else, such as a measurement or a profile that is held, so they were left out.
+    [one] xx: { $rooms } is busy with something else, such as a measurement or a profile that is held, so it was left out. Try again when it is done.
+   *[other] xx: { $rooms } are busy with something else, such as a measurement or a profile that is held, so they were left out. Try again when they are done.
   }
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
@@ -7147,13 +7147,13 @@ gather-left-leads = { $count ->
 gather-anyway-hint = xx: To join them anyway, run the same command with { $flag }.
 
 # { $room } is the room that did not join. { $lead } is the room that leads the group. { $why } is the reason from the speaker.
-gather-failed = xx: Couldn't join { $room } to { $lead } ({ $why }).
+gather-failed = xx: Couldn't join { $room } to { $lead } ({ $why }). Run the same command again to try once more.
 
 # { $why } is the reason from the speaker or the computer.
 gather-unsure = xx: Couldn't be sure that { $room } joined { $lead } ({ $why }). Check the Sonos app.
 
 # { $rooms } is a list of room names. Said when Ctrl-C came before every room was tried.
-gather-not-tried = xx: Stopped before { $rooms } could join.
+gather-not-tried = xx: Stopped before { $rooms } could join. Run the same command again to go on.
 
 # { $room } is a room name. { $ungroup } and { $tv } are commands to type: keep them exactly as they are.
 gather-tv-gone = xx: { $room }'s TV sound is off while it is grouped. To get it back, run { $ungroup } and then { $tv }.
@@ -7172,18 +7172,18 @@ gather-ungrouped = { $count ->
   }
 
 # { $why } is the reason from the speaker.
-gather-leave-failed = xx: Couldn't take { $room } out of the group ({ $why }).
+gather-leave-failed = xx: Couldn't take { $room } out of the group ({ $why }). Run the same command again to try once more.
 
 # { $why } is the reason from the speaker or the computer.
 gather-leave-unsure = xx: Couldn't be sure that { $room } left the group ({ $why }). Check the Sonos app.
 
 # { $rooms } is a list of room names. Said when Ctrl-C came before every room was tried.
-gather-leave-not-tried = xx: Stopped before { $rooms } could leave.
+gather-leave-not-tried = xx: Stopped before { $rooms } could leave. Run the same command again to go on.
 
 # { $count } is how many rooms. { $rooms } is a list of room names.
 gather-stays-busy = { $count ->
-    [one] xx: { $rooms } is busy with something else, such as a measurement or a profile that is held, so it stays in the group.
-   *[other] xx: { $rooms } are busy with something else, such as a measurement or a profile that is held, so they stay in the group.
+    [one] xx: { $rooms } is busy with something else, such as a measurement or a profile that is held, so it stays in the group. Try again when it is done.
+   *[other] xx: { $rooms } are busy with something else, such as a measurement or a profile that is held, so they stay in the group. Try again when they are done.
   }
 
 # { $lead } is the room that leads the group. { $rooms } is a list of room names.

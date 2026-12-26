@@ -103,8 +103,8 @@ pub struct Gathered {
 }
 
 impl Gathered {
-    /// Did it come to what was asked? A room named and not joined is a failure. With `--all` a playing room left out is not, but
-    /// a failure is, and so is a run where rooms were there to join and none did.
+    /// Did it come to what was asked? A room named and not joined is a failure. With `--all` a room left out is not as long as another
+    /// one joined; a failure is, and so is a run where no room joined although not every room was in the group already.
     pub fn ok(&self) -> bool {
         let clean = self.failed.is_empty() && self.unsure.is_empty() && self.not_tried.is_empty();
         if self.all {
@@ -189,13 +189,15 @@ fn fresh_group(sp: &dyn Speaker, rooms: &[Player], lead: &Player) -> Option<Vec<
 /// The locks held, and the uuids of the rooms something else is using.
 type Held = (Vec<Box<dyn Send>>, Vec<String>);
 
-/// Hold the room we control, the rooms that are asked and the grouping lock while rooms change, so a measurement, a fade or a rule
-/// can't change them meanwhile. The room we control being busy stops the whole command; another room that is busy, or that holds a
-/// note of something cut short or a clock rule's profile, is returned by id so it is left out with a word of its own.
-fn hold(store: &dyn Store, me: &Player, others: &[Player]) -> R<Held> {
+/// Hold the rooms in `must` (the room we control and the room that is joined), the rooms that are asked and the grouping lock while
+/// rooms change, so a measurement, a fade or a rule can't change them meanwhile. A room in `must` that is busy stops the whole
+/// command; another room that is busy, or that holds a note of something cut short or a clock rule's profile, is returned by id so
+/// it is left out with a word of its own.
+fn hold(store: &dyn Store, must: &[&Player], others: &[Player]) -> R<Held> {
+    let needed = |p: &Player| must.iter().any(|m| m.uuid == p.uuid);
     // always in one order, so two commands can't wait on each other
     let mut all: Vec<&Player> = others.iter().collect();
-    all.push(me);
+    all.extend(must);
     all.sort_by(|a, b| a.uuid.cmp(&b.uuid));
     all.dedup_by(|a, b| a.uuid == b.uuid);
     let mut held = Vec::new();
@@ -204,7 +206,7 @@ fn hold(store: &dyn Store, me: &Player, others: &[Player]) -> R<Held> {
         let room = clean_text(&p.room);
         match super::service::lock_for_job(store, &p.uuid) {
             Ok(LockOutcome::Got(lock)) => held.push(lock),
-            Ok(_) if p.uuid == me.uuid => return Err(msg!("scene-room-busy", room = room.as_str()).into()),
+            Ok(_) if needed(p) => return Err(msg!("scene-room-busy", room = room.as_str()).into()),
             Ok(_) => busy.push(p.uuid.clone()),
             Err(e) => return Err(msg!("scene-cant-lock", why = e.to_string()).into()),
         }
@@ -215,7 +217,7 @@ fn hold(store: &dyn Store, me: &Player, others: &[Player]) -> R<Held> {
         Err(e) => return Err(msg!("scene-cant-lock", why = e.to_string()).into()),
     }
     // a clock rule's profile or a note of something cut short sits on the room: a join would be written over by its put-back
-    for p in others.iter().chain(std::iter::once(me)) {
+    for p in others.iter().chain(must.iter().copied()) {
         let room = clean_text(&p.room);
         let said = if let Some(said) = super::recover::held_by_clock_room(store, &p.uuid, &room) {
             Some(said)
@@ -225,7 +227,7 @@ fn hold(store: &dyn Store, me: &Player, others: &[Player]) -> R<Held> {
             None
         };
         if let Some(said) = said {
-            if p.uuid == me.uuid {
+            if needed(p) {
                 return Err(said.into());
             }
             busy.push(p.uuid.clone());
@@ -283,7 +285,8 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
     match asked {
         Asked::Named(wanted_names) => {
             if wanted_names.is_empty() {
-                return Err(find_other(me, rooms, "").expect_err("an empty name is never a room"));
+                // an empty name gives the sentence that says to name a room
+                find_other(me, rooms, "")?;
             }
             for name in wanted_names {
                 let p = find_other(me, rooms, name)?;
@@ -303,14 +306,18 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
             }
         }
     }
-    let (_held, busy) = hold(store, me, &wanted)?;
     let leads = layout(sp, rooms, me)?;
     let lead_uuid = leads.get(&me.uuid).cloned().ok_or_else(|| msg!("group-cant-check", room = mine.as_str()))?;
     let lead = rooms.iter().chain(std::iter::once(me)).find(|p| p.uuid == lead_uuid).cloned().ok_or_else(|| msg!("group-cant-check", room = mine.as_str()))?;
+    let (_held, busy) = hold(store, &[me, &lead], &wanted)?;
+    // read again with the rooms held: the rooms are joined to a room that still leads, and none that leads others now is taken
+    let leads = layout(sp, rooms, me)?;
+    if leads.get(&me.uuid) != Some(&lead.uuid) {
+        return Err(msg!("group-cant-check", room = mine.as_str()).into());
+    }
     let mut out = Gathered { lead: clean_text(&lead.room), all: matches!(asked, Asked::All), ..Gathered::default() };
 
-    // what each room would lose, said before anything is sent
-    let mut to_join: Vec<(Player, bool)> = Vec::new();
+    // one room at a time: what a room plays is looked at right before it joins, so music that starts there while the others join is seen
     for c in &wanted {
         let name = clean_text(&c.room);
         let theirs = leads.get(&c.uuid).cloned().unwrap_or_else(|| c.uuid.clone());
@@ -319,6 +326,10 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
             continue;
         }
         out.wanted += 1;
+        if stop.load(Ordering::SeqCst) {
+            out.not_tried.push(name);
+            continue;
+        }
         let leads_others = rooms.iter().any(|q| q.uuid != c.uuid && leads.get(&q.uuid) == Some(&c.uuid));
         let verdict = if busy.contains(&c.uuid) {
             Err(Why::Busy)
@@ -329,20 +340,14 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
         } else {
             own_state(c, open, anyway)
         };
-        match verdict {
-            Ok(tv) => to_join.push((c.clone(), tv)),
-            Err(why) => out.left_out.push((name, why)),
-        }
-    }
-
-    let mut rest = to_join.into_iter();
-    for (c, was_tv) in rest.by_ref() {
-        let name = clean_text(&c.room);
-        if stop.load(Ordering::SeqCst) {
-            out.not_tried.push(name);
-            continue;
-        }
-        let sent = retry(|| sp.join_room(&c, &lead.uuid));
+        let was_tv = match verdict {
+            Ok(tv) => tv,
+            Err(why) => {
+                out.left_out.push((name, why));
+                continue;
+            }
+        };
+        let sent = retry(|| sp.join_room(c, &lead.uuid));
         // trust the layout, not the answer: a join can land and still answer with an error
         match (sent, sp.coordinator_of(&c.uuid)) {
             (_, Ok(now)) if now == lead.uuid => {
@@ -428,7 +433,7 @@ pub fn dissolve(sp: &dyn Speaker, rooms: &[Player], store: &dyn Store, stop: &At
         return Ok(out);
     }
     // the rooms that leave are held too: one that something else is using stays
-    let (_held, busy) = hold(store, me, &members)?;
+    let (_held, busy) = hold(store, &[me], &members)?;
     // the layout is read again with the rooms held: what is changed is what was seen
     let leads = layout(sp, rooms, me)?;
     if members.iter().any(|m| leads.get(&m.uuid) != Some(&lead.uuid)) {
@@ -474,7 +479,7 @@ mod tests {
         sp: Arc<FakeSpeaker>,
         rooms: Vec<Player>,
         others: HashMap<String, Arc<FakeSpeaker>>,
-        store: MemStore,
+        store: Arc<MemStore>,
     }
 
     fn quiet() -> NowPlaying {
@@ -492,7 +497,7 @@ mod tests {
                 o.set_now(quiet());
                 others.insert(r.uuid.clone(), o);
             }
-            House { sp, rooms, others, store: MemStore::default() }
+            House { sp, rooms, others, store: Arc::new(MemStore::default()) }
         }
         fn room(&self, name: &str) -> Player {
             self.rooms.iter().find(|r| r.room == name).unwrap().clone()
@@ -511,10 +516,10 @@ mod tests {
         }
         fn go(&self, asked: &[&str], anyway: bool) -> R<Gathered> {
             let asked = Self::names(asked);
-            gather(&*self.sp, &self.rooms, &self.open(), &self.store, Asked::Named(&asked), anyway, &NEVER)
+            gather(&*self.sp, &self.rooms, &self.open(), &*self.store, Asked::Named(&asked), anyway, &NEVER)
         }
         fn all(&self, anyway: bool) -> R<Gathered> {
-            gather(&*self.sp, &self.rooms, &self.open(), &self.store, Asked::All, anyway, &NEVER)
+            gather(&*self.sp, &self.rooms, &self.open(), &*self.store, Asked::All, anyway, &NEVER)
         }
         fn lead_of(&self, name: &str) -> String {
             self.sp.coordinator_of(&self.room(name).uuid).unwrap()
@@ -729,6 +734,93 @@ mod tests {
     }
 
     #[test]
+    fn when_the_room_that_leads_our_group_is_busy_nothing_is_sent() {
+        let h = House::new();
+        h.follow("Living Room", "Den");
+        h.store.foreign.lock().unwrap().push("RINCON_D".into());
+        let e = h.go(&["Kitchen"], true).unwrap_err().to_string();
+        assert!(e.contains("Den is busy"), "{e}");
+        assert!(h.sp.changes().is_empty());
+    }
+
+    /// The locks of these rooms and of grouping that can't be had now.
+    fn taken(store: &MemStore) -> Vec<&'static str> {
+        ["RINCON_L", "RINCON_K", "RINCON_B", "RINCON_D", "grouping"].into_iter().filter(|r| !matches!(store.lock_raw(r), Ok(LockOutcome::Got(_)))).collect()
+    }
+
+    /// What `taken` saw at each join or leave.
+    fn watch_locks(h: &House) -> Arc<std::sync::Mutex<Vec<Vec<&'static str>>>> {
+        let seen = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let (list, store) = (seen.clone(), h.store.clone());
+        h.sp.after_step(move |_| list.lock().unwrap().push(taken(&store)));
+        seen
+    }
+
+    #[test]
+    fn the_rooms_and_the_grouping_are_held_while_rooms_join_and_free_after_every_way_out() {
+        let h = House::new();
+        h.follow("Living Room", "Den");
+        let seen = watch_locks(&h);
+        h.go(&["Kitchen", "Bath"], false).unwrap();
+        // ours, the ones that join and the one that leads
+        assert_eq!(*seen.lock().unwrap(), vec![vec!["RINCON_L", "RINCON_K", "RINCON_B", "RINCON_D", "grouping"]; 2]);
+        assert!(taken(&h.store).is_empty(), "free after it worked");
+        h.sp.refuse_room("RINCON_K");
+        h.follow("Kitchen", "Kitchen");
+        assert!(!h.go(&["Kitchen"], false).unwrap().ok());
+        assert!(taken(&h.store).is_empty(), "free after a room that failed");
+        h.store.foreign.lock().unwrap().push("RINCON_L".into());
+        assert!(h.go(&["Kitchen"], false).is_err());
+        h.store.foreign.lock().unwrap().clear();
+        assert!(taken(&h.store).is_empty(), "free after a refusal");
+    }
+
+    #[test]
+    fn the_rooms_and_the_grouping_are_held_while_a_group_is_taken_apart_and_free_after() {
+        let h = House::new();
+        h.follow("Kitchen", "Living Room");
+        h.follow("Bath", "Living Room");
+        let seen = watch_locks(&h);
+        dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
+        assert_eq!(*seen.lock().unwrap(), vec![vec!["RINCON_L", "RINCON_K", "RINCON_B", "grouping"]; 2]);
+        assert!(taken(&h.store).is_empty());
+    }
+
+    #[test]
+    fn a_layout_that_changed_before_the_rooms_were_held_changes_nothing() {
+        // the first look (Living Room, Kitchen, Bath, Den) says Living Room leads itself; by the second it follows Den
+        let h = House::new();
+        h.follow("Living Room", "Den");
+        h.sp.script_coordinators(&["RINCON_L", "RINCON_K", "RINCON_B", "RINCON_D"]);
+        let e = h.go(&["Kitchen"], false).unwrap_err().to_string();
+        assert!(e.contains("Couldn't check how Living Room is grouped"), "{e}");
+        assert!(h.sp.changes().is_empty());
+        // taking apart: Kitchen was with us at the first look, and is not any more
+        let h = House::new();
+        h.sp.script_coordinators(&["RINCON_L", "RINCON_L", "RINCON_B", "RINCON_D"]);
+        let e = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap_err().to_string();
+        assert!(e.contains("Couldn't check how Living Room is grouped"), "{e}");
+        assert!(h.sp.changes().is_empty());
+        // a room that began to lead others between the two looks is left alone
+        let h = House::new();
+        h.follow("Bath", "Kitchen");
+        h.sp.script_coordinators(&["RINCON_L", "RINCON_K", "RINCON_B", "RINCON_D"]);
+        let r = h.go(&["Kitchen"], true).unwrap();
+        assert_eq!(r.left_out, [("Kitchen".to_string(), Why::LeadsOthers)]);
+        assert!(h.sp.changes().is_empty());
+    }
+
+    #[test]
+    fn music_that_starts_in_a_room_while_another_joins_is_seen() {
+        let h = House::new();
+        let bath = h.others["RINCON_B"].clone();
+        h.sp.after_step(move |_| bath.set_now(NowPlaying { state: Play::Playing, source: Source::Queue, ..NowPlaying::default() }));
+        let r = h.go(&["Kitchen", "Bath"], false).unwrap();
+        assert_eq!((r.joined, r.left_out), (vec!["Kitchen".to_string()], vec![("Bath".to_string(), Why::Playing)]));
+        assert_eq!(h.sp.changes(), ["RINCON_K joins RINCON_L"]);
+    }
+
+    #[test]
     fn a_layout_that_cannot_be_read_changes_nothing() {
         let h = House::new();
         h.sp.fail_group_check(true);
@@ -875,7 +967,7 @@ mod tests {
             }
         });
         let asked = House::names(&["Kitchen", "Bath", "Den"]);
-        let r = gather(&*h.sp, &h.rooms, &h.open(), &h.store, Asked::Named(&asked), false, &stop).unwrap();
+        let r = gather(&*h.sp, &h.rooms, &h.open(), &*h.store, Asked::Named(&asked), false, &stop).unwrap();
         assert_eq!(r.joined, ["Kitchen"]);
         assert_eq!(r.not_tried, ["Bath", "Den"]);
         assert!(!r.ok());
@@ -890,7 +982,7 @@ mod tests {
         let h = House::new();
         let stop = AtomicBool::new(true);
         let asked = House::names(&["Kitchen"]);
-        let r = gather(&*h.sp, &h.rooms, &h.open(), &h.store, Asked::Named(&asked), false, &stop).unwrap();
+        let r = gather(&*h.sp, &h.rooms, &h.open(), &*h.store, Asked::Named(&asked), false, &stop).unwrap();
         assert_eq!(r.not_tried, ["Kitchen"]);
         assert!(h.sp.changes().is_empty());
     }
@@ -911,7 +1003,7 @@ mod tests {
         for n in ["Kitchen", "Bath"] {
             h.follow(n, "Living Room");
         }
-        let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
         assert_eq!(r.left, ["Kitchen", "Bath"]);
         assert!(r.ok());
         assert_eq!(h.sp.changes(), ["RINCON_K leaves", "RINCON_B leaves"], "the leader was not touched");
@@ -925,7 +1017,7 @@ mod tests {
         for n in ["Living Room", "Kitchen", "Bath"] {
             h.follow(n, "Den");
         }
-        let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
         assert_eq!(r.lead, "Den");
         assert_eq!(r.left, ["Living Room", "Kitchen", "Bath"]);
         assert_eq!(h.lead_of("Den"), "RINCON_D");
@@ -936,7 +1028,7 @@ mod tests {
     #[test]
     fn dissolving_a_room_on_its_own_does_nothing_and_says_so() {
         let h = House::new();
-        let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
         assert!(r.alone && r.ok() && r.left.is_empty());
         assert_eq!(r.text(), "Living Room isn't grouped with any other room. Nothing changed.");
         assert!(h.sp.changes().is_empty());
@@ -949,7 +1041,7 @@ mod tests {
             h.follow(n, "Living Room");
         }
         h.sp.refuse_room("RINCON_B");
-        let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
         assert_eq!(r.left, ["Kitchen", "Den"]);
         assert_eq!(r.failed.len(), 1);
         assert!(!r.ok());
@@ -968,7 +1060,7 @@ mod tests {
                 sp.set_coordinator("RINCON_K", "RINCON_L");
             }
         });
-        let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
         assert!(r.left.is_empty() && !r.failed.is_empty(), "{r:?}");
     }
 
@@ -982,7 +1074,7 @@ mod tests {
                 sp.fail_coordinator(true);
             }
         });
-        let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
         assert_eq!(r.unsure.len(), 1);
         assert!(!r.ok() && r.group.is_none());
         assert!(r.text().contains("Couldn't be sure that Kitchen left the group"), "{}", r.text());
@@ -1001,7 +1093,7 @@ mod tests {
                 flag.store(true, Ordering::SeqCst);
             }
         });
-        let r = dissolve(&*h.sp, &h.rooms, &h.store, &stop).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &stop).unwrap();
         assert_eq!(r.left, ["Kitchen"]);
         assert_eq!(r.not_tried, ["Bath", "Den"]);
         assert!(!r.ok());
@@ -1015,7 +1107,7 @@ mod tests {
             h.follow(n, "Living Room");
         }
         h.store.foreign.lock().unwrap().push("RINCON_K".into());
-        let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
         assert_eq!(r.left, ["Bath"]);
         assert_eq!(r.busy, ["Kitchen"]);
         assert!(!r.ok());
@@ -1041,9 +1133,9 @@ mod tests {
         let h = House::new();
         h.follow("Kitchen", "Living Room");
         in_language("xx", || {
-            let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+            let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
             assert!(r.text().lines().all(|l| l.contains("xx: ")), "{}", r.text());
-            let r = dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).unwrap();
+            let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
             assert!(r.text().starts_with("xx: "), "{}", r.text());
         });
     }
@@ -1053,7 +1145,7 @@ mod tests {
         let h = House::new();
         h.follow("Kitchen", "Living Room");
         h.sp.fail_group_check(true);
-        assert!(dissolve(&*h.sp, &h.rooms, &h.store, &NEVER).is_err());
+        assert!(dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).is_err());
         assert!(h.sp.changes().is_empty());
     }
 }
