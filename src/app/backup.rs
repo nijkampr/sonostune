@@ -1527,6 +1527,30 @@ mod tests {
     }
 
     #[test]
+    fn an_alarm_with_no_number_that_is_not_what_we_wrote_is_never_taken_away() {
+        let (b, _) = made();
+        // after the create, the only new alarm in the list is not ours: the person's own, a different time, or ours stored with one field different
+        type Change = Box<dyn Fn(&mut Vec<Alarm>) + Send + Sync>;
+        let cases: [(&str, Change); 2] = [
+            ("another time", Box::new(|list| *list = vec![alarm_at(9, 0, "RINCON_L", 25)])),
+            ("one field", Box::new(|list| list.iter_mut().for_each(|a| a.volume = "26".into()))),
+        ];
+        for (name, change) in cases {
+            let (l, k, store) = wrecked();
+            let rooms: [&dyn Speaker; 2] = [&l, &k];
+            let p = plan(&b, &rooms, &l, &store);
+            l.hide_new_alarm_number(true);
+            k.fail_join(true);
+            let racing = crate::app::fakes::Racing::after_create(&l, || l.edit_alarms(|list| change(list)));
+            let report = apply_now(&p, &rooms, &racing, &store);
+            assert!(!report.is_ok());
+            assert!(!l.alarm_calls().iter().any(|c| c.starts_with("destroy")), "{name}: {:?}", l.alarm_calls());
+            assert_eq!(l.stored_alarms().len(), 1, "{name}: the person's alarm is still there");
+            assert!(report.stuck.iter().any(|s| s.contains("Sonos app") && s.contains("07:30")), "{name}: {report:?}");
+        }
+    }
+
+    #[test]
     fn an_alarm_refused_by_the_speaker_stops_the_restore_and_puts_the_settings_back() {
         let (b, _) = made();
         let (l, k, store) = wrecked();

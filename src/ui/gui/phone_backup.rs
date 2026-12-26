@@ -86,32 +86,48 @@ pub fn page(ui: &mut egui::Ui, view: &View) -> Option<Press> {
     pressed
 }
 
+/// What `long_list` remembers about one list between passes.
+#[derive(Clone, PartialEq)]
+struct LongList {
+    /// The list's text, hashed: a new text is a new question.
+    text: u64,
+    /// The last pass it was drawn in: one that was skipped means the question was closed and opened again.
+    pass: u64,
+    /// The box's width and the window's height, in whole pixels.
+    size: (i32, i32),
+    /// The end of the list has been in view since the text or the size last changed.
+    seen_end: bool,
+}
+
 /// A list in a box that scrolls (the phone's page and the computer's window ask the same question the same way). When the content is
-/// taller than the box, one line under it says so, until the end of the list has been in view. `key` is the list's text: a new list
-/// is a new question. So is the same list shown again (it was not drawn in the pass before: the question was closed and opened) and the
-/// same list in a window of another size (the phone turned): each starts at the top and has not been seen to its end. Nothing is said
-/// when it all fits.
+/// taller than the box, one line under it says so, until the end of the list has been in view. `key` is the list's text. A new text,
+/// and the same text shown again (it was not drawn in the pass before: the question was closed and opened), start at the top and have
+/// not been seen to their end. A window of another size (the phone turned, a bar showing) keeps the place in the list and only asks
+/// for the end to be seen again, which counts at once when it is in view. Nothing is said when it all fits. The box has one fixed id
+/// and the list's state is one small entry in egui's temporary memory, so nothing piles up while a window is dragged.
 pub(super) fn long_list(ui: &mut egui::Ui, area: egui::ScrollArea, key: &str, add: impl FnOnce(&mut egui::Ui)) {
     use std::hash::{Hash, Hasher};
     let mut hasher = std::collections::hash_map::DefaultHasher::new();
     key.hash(&mut hasher);
     let (pass, screen) = (ui.ctx().cumulative_pass_nr(), ui.ctx().content_rect().size());
-    let (width, height) = (ui.available_width().round() as i32, screen.y.round() as i32);
-    let gate = ui.scope_id().with("long-list-showing");
-    let (mut showing, last) = ui.data(|d| d.get_temp::<(u64, u64)>(gate)).unwrap_or((0, 0));
-    if pass > last + 1 {
-        showing += 1;
+    let size = (ui.available_width().round() as i32, screen.y.round() as i32);
+    let memory = ui.scope_id().with("long-list");
+    let before = ui.data(|d| d.get_temp::<LongList>(memory)).filter(|s| s.text == hasher.finish() && pass <= s.pass + 1);
+    let fresh = before.is_none();
+    let mut state = before.unwrap_or(LongList { text: hasher.finish(), pass, size, seen_end: false });
+    if state.size != size {
+        state.size = size;
+        state.seen_end = false;
     }
-    ui.data_mut(|d| d.insert_temp(gate, (showing, pass)));
-    let out = area.id_salt((hasher.finish(), showing, width, height)).show(ui, add);
-    if out.content_size.y <= out.inner_rect.height() + 1.0 {
-        return;
-    }
-    let seen = out.id.with("end-seen");
+    state.pass = pass;
+    let area = if fresh { area.vertical_scroll_offset(0.0) } else { area };
+    let out = area.id_salt("long-list").show(ui, add);
+    let overflows = out.content_size.y > out.inner_rect.height() + 1.0;
     if out.state.clamped_offset().y + out.inner_rect.height() >= out.content_size.y - 1.0 {
-        ui.data_mut(|d| d.insert_temp(seen, true));
+        state.seen_end = true;
     }
-    if !ui.data(|d| d.get_temp::<bool>(seen)).unwrap_or(false) {
+    ui.data_mut(|d| d.insert_temp(memory, state.clone()));
+    if overflows && !state.seen_end {
         reason(ui, &msg!("window-backup-list-longer"));
     }
 }
@@ -344,6 +360,59 @@ mod tests {
                 window.frame_in(500.0, 700.0, vec![], &mut |_| {});
             }
             assert!(shown(&two, 500.0, 700.0), "opened again: part of it is hidden again");
+        });
+    }
+
+    #[test]
+    fn a_small_resize_keeps_the_place_in_the_list_and_a_new_text_or_a_list_shown_again_starts_at_the_top() {
+        in_language("en", || {
+            let window = narrow::Window::new();
+            let (one, two) = (long_text(), long_text().replace("Scene number", "Another scene"));
+            // where the content starts: the higher it is, the further the list is scrolled
+            let top = std::cell::Cell::new(0.0_f32);
+            let draw = |text: &str, width: f32, height: f32, events: Vec<egui::Event>| {
+                window.frame_in(width, height, events, &mut |ui| {
+                    long_list(ui, egui::ScrollArea::vertical().max_height(320.0), text, |ui| {
+                        top.set(ui.min_rect().top());
+                        ui.add(egui::Label::new(text).wrap());
+                    });
+                });
+                top.get()
+            };
+            // until the scrolling has died down (it follows the clock, so how long that takes depends on how busy the machine is)
+            let settle = |text: &str, width: f32, height: f32| {
+                let (mut last, mut same) = (f32::NAN, 0);
+                for _ in 0..2000 {
+                    let now = draw(text, width, height, vec![egui::Event::PointerGone]);
+                    same = if now == last { same + 1 } else { 0 };
+                    last = now;
+                    if same >= 5 {
+                        break;
+                    }
+                }
+                last
+            };
+            let wheel = |dy: f32| vec![egui::Event::PointerMoved(egui::pos2(100.0, 100.0)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, dy), phase: egui::TouchPhase::Move, source: egui::MouseWheelSource::Wheel, modifiers: egui::Modifiers::NONE }];
+            let start = settle(&one, 600.0, 900.0);
+            for _ in 0..3 {
+                draw(&one, 600.0, 900.0, wheel(-300.0));
+            }
+            let halfway = settle(&one, 600.0, 900.0);
+            assert!(halfway < start - 100.0, "scrolled down: {halfway} from {start}");
+            // a window a few pixels smaller (a bar shows): the same place
+            let after = settle(&one, 597.0, 880.0);
+            assert!((after - halfway).abs() < 1.0, "the place is kept: {after} against {halfway}");
+            // another text starts at the top
+            assert!((settle(&two, 597.0, 880.0) - start).abs() < 1.0, "a new text starts at the top");
+            for _ in 0..3 {
+                draw(&two, 597.0, 880.0, wheel(-300.0));
+            }
+            assert!(settle(&two, 597.0, 880.0) < start - 100.0, "scrolled again");
+            // the same text after the question was closed (nothing drawn for a few passes)
+            for _ in 0..3 {
+                window.frame_in(597.0, 880.0, vec![], &mut |_| {});
+            }
+            assert!((draw(&two, 597.0, 880.0, vec![]) - start).abs() < 1.0, "shown again: at the top");
         });
     }
 
