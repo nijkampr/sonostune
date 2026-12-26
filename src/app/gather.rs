@@ -4,7 +4,7 @@
 //! Joining takes away what a room played. So a room that plays something of its own, shows the TV or a line-in, holds a session
 //! from another app, or can't be read is left out and named with the reason, unless the person said `--anyway`. A room that plays
 //! together with other rooms is left out too (joining would take it out of that group; with `--anyway` it goes), and a room that
-//! leads other rooms is never taken apart, as in a scene. Every refusal about names is made before anything is sent. One room that
+//! leads other rooms only goes with `--anyway` and when every room it leads was asked for too: those join first. Every refusal about names is made before anything is sent. One room that
 //! fails does not stop the others, and the answer says how the group looks afterwards, from a fresh reading of the layout.
 //! No volume is changed, and nothing is put back when the person stops: rooms that joined stay joined, and the answer says so.
 
@@ -35,8 +35,10 @@ pub enum Asked<'a> {
 /// Why a room was left out. Fixed words in `--json`, never translated.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
-    /// Something else is using the room (a measurement, a fade, a held profile, a note of something cut short).
+    /// Something else is using the room (a measurement, a fade, a held profile).
     Busy,
+    /// Something that was cut short left the room changed: waiting does not help, `recover` does.
+    CutShort,
     /// What it plays can't be read.
     Unreadable,
     /// It shows the TV.
@@ -55,12 +57,13 @@ pub enum Why {
 
 impl Why {
     /// The order the reasons are said in.
-    const ORDER: [Why; 8] = [Why::Playing, Why::Tv, Why::LineIn, Why::Session, Why::Unreadable, Why::InGroup, Why::LeadsOthers, Why::Busy];
+    const ORDER: [Why; 9] = [Why::Playing, Why::Tv, Why::LineIn, Why::Session, Why::Unreadable, Why::InGroup, Why::LeadsOthers, Why::Busy, Why::CutShort];
 
     /// The word `--json` uses.
     pub fn word(self) -> &'static str {
         match self {
             Why::Busy => "busy",
+            Why::CutShort => "cut_short",
             Why::Unreadable => "unreadable",
             Why::Tv => "tv",
             Why::LineIn => "line_in",
@@ -71,9 +74,9 @@ impl Why {
         }
     }
 
-    /// Does `--anyway` bring the room? A room that is busy, or that leads rooms that stay behind, never goes.
+    /// Does `--anyway` bring the room? A room that is busy or was left changed, or that leads rooms that stay behind, never goes.
     fn anyway_joins(self) -> bool {
-        !matches!(self, Why::Busy | Why::LeadsOthers)
+        !matches!(self, Why::Busy | Why::CutShort | Why::LeadsOthers)
     }
 }
 
@@ -126,12 +129,17 @@ impl Gathered {
         }
         for why in Why::ORDER {
             let rooms: Vec<String> = self.left_out.iter().filter(|(_, w)| *w == why).map(|(r, _)| r.clone()).collect();
-            if !rooms.is_empty() {
-                lines.push(left_line(why, &rooms));
+            match why {
+                // the command that helps names one room, so each has a line of its own
+                Why::CutShort => lines.extend(rooms.iter().map(|room| left_line(why, std::slice::from_ref(room)))),
+                _ if rooms.is_empty() => {}
+                _ => lines.push(left_line(why, &rooms)),
             }
         }
-        if self.left_out.iter().any(|(_, w)| w.anyway_joins()) {
-            lines.push(msg!("gather-anyway-hint", flag = ANYWAY));
+        // the rooms are named: others in the list may be ones that never come along
+        let could: Vec<String> = self.left_out.iter().filter(|(_, w)| w.anyway_joins()).map(|(r, _)| r.clone()).collect();
+        if !could.is_empty() {
+            lines.push(msg!("gather-anyway-hint", rooms = names(&could), flag = ANYWAY));
         }
         lines.extend(self.failed.iter().map(|(room, why)| msg!("gather-failed", room = room.as_str(), lead = lead, why = why.as_str())));
         lines.extend(self.unsure.iter().map(|(room, why)| msg!("gather-unsure", room = room.as_str(), lead = lead, why = why.as_str())));
@@ -150,6 +158,11 @@ fn ungroup_command(room: &str) -> String {
     format!("sonostune {} ungroup", regroup::option("--room", room))
 }
 
+fn recover_command(room: &str) -> String {
+    format!("sonostune recover {}", regroup::option("--room", room))
+}
+
+/// The line for the rooms left out for one reason.
 fn left_line(why: Why, rooms: &[String]) -> String {
     let (count, list) = (rooms.len() as i64, names(rooms));
     match why {
@@ -160,6 +173,7 @@ fn left_line(why: Why, rooms: &[String]) -> String {
         Why::Playing => msg!("gather-left-playing", count = count, rooms = list),
         Why::Session => msg!("gather-left-session", count = count, rooms = list),
         Why::InGroup => msg!("gather-left-in-group", count = count, rooms = list),
+        Why::CutShort => msg!("gather-left-cut-short", room = list, command = recover_command(&rooms[0])),
         Why::LeadsOthers => msg!("gather-left-leads", count = count, rooms = list, command = ungroup_command(&rooms[0])),
     }
 }
@@ -186,8 +200,8 @@ fn fresh_group(sp: &dyn Speaker, rooms: &[Player], lead: &Player) -> Option<Vec<
     Some(group)
 }
 
-/// The locks held, and the uuids of the rooms something else is using.
-type Held = (Vec<Box<dyn Send>>, Vec<String>);
+/// The locks held, and the rooms that can't be touched, by uuid, with the reason (`Busy` or `CutShort`).
+type Held = (Vec<Box<dyn Send>>, HashMap<String, Why>);
 
 /// Hold the rooms in `must` (the room we control and the room that is joined), the rooms that are asked and the grouping lock while
 /// rooms change, so a measurement, a fade or a rule can't change them meanwhile. A room in `must` that is busy stops the whole
@@ -201,13 +215,15 @@ fn hold(store: &dyn Store, must: &[&Player], others: &[Player]) -> R<Held> {
     all.sort_by(|a, b| a.uuid.cmp(&b.uuid));
     all.dedup_by(|a, b| a.uuid == b.uuid);
     let mut held = Vec::new();
-    let mut busy = Vec::new();
+    let mut busy = HashMap::new();
     for p in all {
         let room = clean_text(&p.room);
         match super::service::lock_for_job(store, &p.uuid) {
             Ok(LockOutcome::Got(lock)) => held.push(lock),
             Ok(_) if needed(p) => return Err(msg!("scene-room-busy", room = room.as_str()).into()),
-            Ok(_) => busy.push(p.uuid.clone()),
+            Ok(_) => {
+                busy.insert(p.uuid.clone(), Why::Busy);
+            }
             Err(e) => return Err(msg!("scene-cant-lock", why = e.to_string()).into()),
         }
     }
@@ -219,18 +235,19 @@ fn hold(store: &dyn Store, must: &[&Player], others: &[Player]) -> R<Held> {
     // a clock rule's profile or a note of something cut short sits on the room: a join would be written over by its put-back
     for p in others.iter().chain(must.iter().copied()) {
         let room = clean_text(&p.room);
-        let said = if let Some(said) = super::recover::held_by_clock_room(store, &p.uuid, &room) {
-            Some(said)
+        let found = if let Some(said) = super::recover::held_by_clock_room(store, &p.uuid, &room) {
+            Some((Why::Busy, said))
         } else if !matches!(store.load_note(&p.uuid), Ok(None)) {
-            Some(msg!("gather-note-pending", room = room.as_str(), command = format!("sonostune recover {}", regroup::option("--room", &room))))
+            Some((Why::CutShort, msg!("gather-note-pending", room = room.as_str(), command = recover_command(&room))))
         } else {
             None
         };
-        if let Some(said) = said {
+        if let Some((why, said)) = found {
             if needed(p) {
                 return Err(said.into());
             }
-            busy.push(p.uuid.clone());
+            // a room that is in use right now is only busy: its note is of the job that runs
+            busy.entry(p.uuid.clone()).or_insert(why);
         }
     }
     Ok((held, busy))
@@ -311,9 +328,14 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
     let lead = rooms.iter().chain(std::iter::once(me)).find(|p| p.uuid == lead_uuid).cloned().ok_or_else(|| msg!("group-cant-check", room = mine.as_str()))?;
     let (_held, busy) = hold(store, &[me, &lead], &wanted)?;
     // read again with the rooms held: the rooms are joined to a room that still leads, and none that leads others now is taken
-    let leads = layout(sp, rooms, me)?;
+    let mut leads = layout(sp, rooms, me)?;
     if leads.get(&me.uuid) != Some(&lead.uuid) {
         return Err(msg!("group-cant-check", room = mine.as_str()).into());
+    }
+    let leads_others = |leads: &HashMap<String, String>, uuid: &str| rooms.iter().any(|q| q.uuid != uuid && leads.get(&q.uuid).is_some_and(|l| l == uuid));
+    if anyway {
+        // a room that leads others comes after them: when they all came along it leads nobody any more and can join too
+        wanted.sort_by_key(|c| leads_others(&leads, &c.uuid));
     }
     let mut out = Gathered { lead: clean_text(&lead.room), all: matches!(asked, Asked::All), ..Gathered::default() };
 
@@ -330,10 +352,9 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
             out.not_tried.push(name);
             continue;
         }
-        let leads_others = rooms.iter().any(|q| q.uuid != c.uuid && leads.get(&q.uuid) == Some(&c.uuid));
-        let verdict = if busy.contains(&c.uuid) {
-            Err(Why::Busy)
-        } else if leads_others {
+        let verdict = if let Some(why) = busy.get(&c.uuid) {
+            Err(*why)
+        } else if leads_others(&leads, &c.uuid) {
             Err(Why::LeadsOthers)
         } else if theirs != c.uuid {
             if anyway { Ok(false) } else { Err(Why::InGroup) }
@@ -354,6 +375,7 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
                 if was_tv {
                     out.tv_off.push(name.clone());
                 }
+                leads.insert(c.uuid.clone(), lead.uuid.clone());
                 out.joined.push(name);
             }
             (Err(e), Ok(_)) => out.failed.push((name, e.to_string())),
@@ -375,6 +397,8 @@ pub struct Dissolved {
     pub left: Vec<String>,
     /// Rooms that stay because something else is using them.
     pub busy: Vec<String>,
+    /// Rooms that stay because something that was cut short left them changed.
+    pub cut_short: Vec<String>,
     pub failed: Vec<(String, String)>,
     pub unsure: Vec<(String, String)>,
     pub not_tried: Vec<String>,
@@ -385,7 +409,7 @@ pub struct Dissolved {
 impl Dissolved {
     /// Every room of the group left.
     pub fn ok(&self) -> bool {
-        self.failed.is_empty() && self.unsure.is_empty() && self.not_tried.is_empty() && self.busy.is_empty()
+        self.failed.is_empty() && self.unsure.is_empty() && self.not_tried.is_empty() && self.busy.is_empty() && self.cut_short.is_empty()
     }
 
     pub fn text(&self) -> String {
@@ -399,6 +423,7 @@ impl Dissolved {
         if !self.busy.is_empty() {
             lines.push(msg!("gather-stays-busy", count = (self.busy.len() as i64), rooms = names(&self.busy)));
         }
+        lines.extend(self.cut_short.iter().map(|room| msg!("gather-stays-cut-short", room = room.as_str(), command = recover_command(room))));
         lines.extend(self.failed.iter().map(|(room, why)| msg!("gather-leave-failed", room = room.as_str(), why = why.as_str())));
         lines.extend(self.unsure.iter().map(|(room, why)| msg!("gather-leave-unsure", room = room.as_str(), why = why.as_str())));
         if !self.not_tried.is_empty() {
@@ -441,8 +466,8 @@ pub fn dissolve(sp: &dyn Speaker, rooms: &[Player], store: &dyn Store, stop: &At
     }
     for m in members {
         let name = clean_text(&m.room);
-        if busy.contains(&m.uuid) {
-            out.busy.push(name);
+        if let Some(why) = busy.get(&m.uuid) {
+            if *why == Why::CutShort { &mut out.cut_short } else { &mut out.busy }.push(name);
             continue;
         }
         if stop.load(Ordering::SeqCst) {
@@ -715,8 +740,15 @@ mod tests {
         let note = crate::domain::note::Note { room: "RINCON_D".into(), name: "Den".into(), since: crate::app::recover::unix_now(), job: crate::domain::note::Job::Auto { before: Default::default(), wrote: Default::default(), group: None, played: None } };
         h.store.save_note(&note).unwrap();
         let r = h.go(&["Den"], true).unwrap();
-        assert_eq!(r.left_out, [("Den".to_string(), Why::Busy)]);
+        assert_eq!(r.left_out, [("Den".to_string(), Why::CutShort)]);
+        let recover = format!("sonostune recover --room {}", shell_word("Den"));
+        assert!(r.text().contains(&recover) && !r.text().contains("Try again when it is done"), "waiting does not help: {}", r.text());
         assert!(h.sp.changes().is_empty());
+        // while something uses the room, its note is of the job that runs: busy, and no advice to put the room back
+        h.store.foreign.lock().unwrap().push("RINCON_D".into());
+        let r = h.go(&["Den"], true).unwrap();
+        assert_eq!(r.left_out, [("Den".to_string(), Why::Busy)]);
+        assert!(!r.text().contains("recover"), "{}", r.text());
     }
 
     #[test]
@@ -1113,6 +1145,56 @@ mod tests {
         assert_eq!(r.busy, ["Kitchen"]);
         assert!(!r.ok());
         assert_eq!(h.lead_of("Kitchen"), "RINCON_L");
+        // a room that something cut short left changed stays too, and the answer names the way out
+        let h = House::new();
+        for n in ["Kitchen", "Bath"] {
+            h.follow(n, "Living Room");
+        }
+        let note = crate::domain::note::Note { room: "RINCON_K".into(), name: "Kitchen".into(), since: crate::app::recover::unix_now(), job: crate::domain::note::Job::Auto { before: Default::default(), wrote: Default::default(), group: None, played: None } };
+        h.store.save_note(&note).unwrap();
+        let r = dissolve(&*h.sp, &h.rooms, &*h.store, &NEVER).unwrap();
+        assert_eq!((r.left.clone(), r.busy.clone(), r.cut_short.clone()), (House::names(&["Bath"]), vec![], House::names(&["Kitchen"])));
+        assert!(!r.ok() && r.text().contains(&format!("sonostune recover --room {}", shell_word("Kitchen"))), "{}", r.text());
+        assert_eq!(h.lead_of("Kitchen"), "RINCON_L");
+    }
+
+    #[test]
+    fn a_group_whose_rooms_were_all_asked_for_comes_along_whole_with_anyway() {
+        // Kitchen leads Bath, and is named first
+        let h = House::new();
+        h.follow("Bath", "Kitchen");
+        let r = h.go(&["Kitchen", "Bath"], true).unwrap();
+        assert!(r.ok(), "{}", r.text());
+        assert_eq!(r.joined, ["Bath", "Kitchen"], "the room that leads comes last");
+        assert_eq!((h.lead_of("Kitchen"), h.lead_of("Bath")), ("RINCON_L".into(), "RINCON_L".into()));
+        // the same for every room of the house
+        let h = House::new();
+        h.follow("Bath", "Kitchen");
+        let r = h.all(true).unwrap();
+        assert!(r.ok() && r.left_out.is_empty() && r.joined.len() == 3, "{}", r.text());
+        // not without the option
+        let h = House::new();
+        h.follow("Bath", "Kitchen");
+        let r = h.go(&["Kitchen", "Bath"], false).unwrap();
+        assert_eq!(r.left_out, [("Kitchen".to_string(), Why::LeadsOthers), ("Bath".to_string(), Why::InGroup)]);
+        assert!(h.sp.changes().is_empty());
+        // a room of the group that does not come along keeps its leader
+        let h = House::new();
+        h.follow("Bath", "Kitchen");
+        h.sp.refuse_room("RINCON_B");
+        let r = h.go(&["Kitchen", "Bath"], true).unwrap();
+        assert!(r.failed.iter().any(|(room, _)| room == "Bath"), "{}", r.text());
+        assert_eq!(r.left_out, [("Kitchen".to_string(), Why::LeadsOthers)]);
+        assert_eq!(h.lead_of("Kitchen"), "RINCON_K");
+    }
+
+    #[test]
+    fn the_hint_about_anyway_names_only_the_rooms_it_brings() {
+        let h = House::new();
+        h.at("Den").set_now(NowPlaying { state: Play::Playing, source: Source::Queue, ..NowPlaying::default() });
+        h.store.foreign.lock().unwrap().push("RINCON_K".into());
+        let r = h.go(&["Kitchen", "Den"], false).unwrap();
+        assert!(r.text().contains("To join Den anyway, run the same command with --anyway."), "{}", r.text());
     }
 
     #[test]

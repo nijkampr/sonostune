@@ -279,7 +279,12 @@ impl Favourites {
         let list: &[Entry] = match &self.list {
             Some(list) => list,
             None if self.problem.is_none() => {
-                ui.label(mono(msg!("window-favourites-reading")));
+                // a worker that crashed before its first answer reads nothing any more: the page says that, not that it is still reading
+                if self.ended {
+                    ui.add(egui::Label::new(prose_sized(super::worker_gone(), 12.0).color(PAPER)).wrap());
+                } else {
+                    ui.label(mono(msg!("window-favourites-reading")));
+                }
                 return;
             }
             // nothing at all to show but the problem and its try again
@@ -1162,6 +1167,10 @@ mod tests {
         assert!(matches!(notes.as_slice(), [Err(e)] if *e == msg!("window-worker-gone")), "{notes:?}");
         // said once
         assert!(f.drain().is_empty());
+        // before there is a list the page says what happened, not that it is still reading
+        let words = words_of(&mut f);
+        assert!(!words.iter().any(|t| t == &msg!("window-favourites-reading").to_lowercase()), "{words:?}");
+        assert!(words.iter().any(|t| t == &msg!("window-worker-gone").to_lowercase()), "{words:?}");
         // and the page doesn't go on saying the playlists are being read
         f.list = Some(vec![radio(0)]);
         assert!(!words_of(&mut f).iter().any(|t| t == "reading the sonos playlists"));

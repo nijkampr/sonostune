@@ -50,7 +50,7 @@ pub(super) fn group_plan(rooms: Vec<String>, here: bool, all: bool, anyway: bool
 }
 
 /// Ctrl-C, SIGTERM and SIGHUP: the rooms that changed stay as they are, the others are not tried, and the answer says which.
-/// A later press quits at once.
+/// A second press says so again, a third quits at once.
 fn stop_on_signal() -> R<Arc<AtomicBool>> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();

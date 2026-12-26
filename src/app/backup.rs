@@ -986,13 +986,19 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         // Marked before the check: a second Ctrl-C that comes between the check and the write must wait, not leave.
         stop.note_write();
         // looked at once: a press during the step below is not a stop before it
-        let halted = stop.stopped();
-        let outcome: R<Option<Undo>> = if halted {
-            Err(msg!("backup-stopped").into())
+        let halted = if stop.stopped() {
+            Some(msg!("backup-stopped"))
         } else if stop.left() {
-            Err(msg!("backup-left").into())
+            Some(msg!("backup-left"))
         } else if stop.blocked() {
-            Err(msg!("backup-blocked").into())
+            Some(msg!("backup-blocked"))
+        } else {
+            None
+        };
+        // this step was not tried
+        let before = halted.is_some();
+        let outcome: R<Option<Undo>> = if let Some(why) = halted {
+            Err(why.into())
         } else {
             (|| match step {
                 Step::Set { room, setting, from, to, .. } => {
@@ -1079,10 +1085,10 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
             Ok(Some(undo)) => guard.log.push((said, undo)),
             Ok(None) => {}
             Err(e) => {
-                report.failed = Some(if stop.stopped() { e.to_string() } else { msg!("backup-step-failed", step = said.as_str(), why = e.to_string()) });
-                report.untouched = halted && guard.log.is_empty();
+                report.failed = Some(if before || stop.stopped() { e.to_string() } else { msg!("backup-step-failed", step = said.as_str(), why = e.to_string()) });
+                report.untouched = before && guard.log.is_empty();
                 report.not_done = plan.steps[i + 1..].iter().map(Step::words).collect();
-                if stop.stopped() {
+                if before || stop.stopped() {
                     report.not_done.insert(0, said.clone());
                 }
                 // the step that failed may have changed something before it failed: it is put back first, and named only
@@ -1991,7 +1997,11 @@ mod tests {
         let p = plan(&b, &rooms, &l, &store);
         let flag = Arc::new(AtomicBool::new(true));
         let report = apply(&p, &rooms, &l, &store, &Stopper::blocked_by(flag.clone()));
-        assert!(!report.is_ok() && report.text().contains("A measurement started"), "{}", report.text());
+        assert!(!report.is_ok() && report.untouched && report.text().starts_with("Stopped before anything was changed: A measurement started, so the restore stopped."), "{}", report.text());
+        assert_eq!(report.not_done.len(), p.steps.len(), "the first step was not tried either: {:?}", report.not_done);
+        // the same when the person left the app before the first step
+        let report = apply(&p, &rooms, &l, &store, &Stopper::default().left_by(flag.clone()));
+        assert!(report.untouched && report.text().starts_with("Stopped before anything was changed: You left the app"), "{}", report.text());
         assert_eq!((l.state().sound(), k.state().sound()), was);
         assert!(l.writes().is_empty() && store.saved_profiles().is_empty());
         // not blocked: it goes through

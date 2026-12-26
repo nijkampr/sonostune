@@ -4513,9 +4513,9 @@ backup-join-may-skip = xx: A room is not joined to a room that is playing when y
 backup-nothing-restorable = xx: None of the rooms in this backup can be used, so nothing was put back, not even the profiles and rules. Switch the speakers on and check that they are on this network (run { $command } to see them), then run restore again.
 backup-stopped = xx: You stopped the restore.
 # Said when a measurement started while a restore was running. The speakers belong to the measurement then.
-backup-blocked = xx: A measurement started, so the restore stopped. What was written is put back.
+backup-blocked = xx: A measurement started, so the restore stopped.
 # Said when the person left the app (the phone) while a restore ran. Like backup-blocked, for another reason.
-backup-left = xx: You left the app, so the restore stopped. What was written is put back.
+backup-left = xx: You left the app, so the restore stopped.
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = xx: Automatic profiles have changed the sound of { $room } and have not put it back yet. Turn automatic profiles off, wait until the sound is back, then put the backup back.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
@@ -7145,8 +7145,11 @@ gather-left-leads = { $count ->
    *[other] xx: { $rooms } lead other rooms, and joining would break up those groups, so they were left out. To take a room out of its group first, run for example: { $command }
   }
 
-# { $flag } is an option to type: keep it exactly as it is.
-gather-anyway-hint = xx: To join them anyway, run the same command with { $flag }.
+# { $room } is the room that was left out. { $command } is a command to type: keep it exactly as it is.
+gather-left-cut-short = xx: Something that was cut short has left { $room } changed, so it was left out. To put the room back, type: { $command }
+
+# { $rooms } is a list of room names, only the ones the option brings. { $flag } is an option to type: keep it exactly as it is.
+gather-anyway-hint = xx: To join { $rooms } anyway, run the same command with { $flag }.
 
 # { $room } is the room that did not join. { $lead } is the room that leads the group. { $why } is the reason from the speaker.
 gather-failed = xx: Couldn't join { $room } to { $lead } ({ $why }). Run the same command again to try once more.
@@ -7187,6 +7190,9 @@ gather-stays-busy = { $count ->
     [one] xx: { $rooms } is busy with something else, such as a measurement or a profile that is held, so it stays in the group. Try again when it is done.
    *[other] xx: { $rooms } are busy with something else, such as a measurement or a profile that is held, so they stay in the group. Try again when they are done.
   }
+
+# { $room } is the room that stays. { $command } is a command to type: keep it exactly as it is.
+gather-stays-cut-short = xx: Something that was cut short has left { $room } changed, so it stays in the group. To put the room back, type: { $command }
 
 # { $lead } is the room that leads the group. { $rooms } is a list of room names.
 gather-still-with = xx: { $lead } still plays together with { $rooms }.
