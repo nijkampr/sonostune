@@ -325,6 +325,8 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
     let mut big_asked: Option<Instant> = None;
     // notices that came (their wake-ups) and notices whose text we got: the wake-up comes after the text
     let (mut wakeups, mut kept) = (0usize, 0usize);
+    // notices that are not text and were told already, with a wake-up that is still to come
+    let mut not_text = 0usize;
     let (mut last_wall, mut last_tick) = ((plan.clock)(), Instant::now());
     while !over() {
         let now = Instant::now();
@@ -349,7 +351,7 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
                     renew_at = now + (s.timeout() / 2).max(Duration::from_millis(1));
                     sub = Some(Goodbye(s));
                     last_up = Some(now);
-                    (wakeups, kept, told_down) = (0, 0, false);
+                    (wakeups, kept, not_text, told_down) = (0, 0, 0, false);
                     let _ = tx.send(Msg::Up(i));
                 }
                 Err(e) => {
@@ -392,7 +394,8 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
         }
         // what was turned away, each with its own reason; a notice that is not text still woke us, one that is too big did not
         let reasons = s.take_refused();
-        let not_text = reasons.iter().filter(|r| **r == Refused::NotText).count();
+        // (its reason can come before its wake-up, so what is not matched yet is kept for the next look)
+        not_text += reasons.iter().filter(|r| **r == Refused::NotText).count();
         let too_big = reasons.iter().any(|r| matches!(r, Refused::TooBig(_)));
         for what in reasons {
             let _ = tx.send(Msg::Refused { i, what });
@@ -401,6 +404,7 @@ fn listen(i: usize, unit: &Unit, tx: Sender<Msg>, stop: &AtomicBool, done: &Atom
         if missed > not_text {
             let _ = tx.send(Msg::Missed { i, count: missed - not_text });
         }
+        not_text = not_text.saturating_sub(missed);
         // (a wake-up can come after its text, so the text can be ahead)
         kept = kept.max(wakeups);
         // something was lost: ask again at once, because the new subscription starts with everything the speaker holds
@@ -1160,6 +1164,22 @@ mod tests {
         assert_eq!(watched.units[0].missed, 2);
         assert!(said.contains(&Happened::Missed { speaker: "Main speaker".into(), count: 1 }));
         assert!(said.iter().any(|h| h.text().contains("without text we can read")));
+    }
+
+    #[test]
+    fn a_reason_that_comes_before_its_wake_up_is_one_notice_and_not_two() {
+        let r = room();
+        r.bar.first_notice(&notice(&tuning("A", "0.1")));
+        r.sub.first_notice(&notice(""));
+        let (result, said) = run(&r.units(), &MemStore::default(), plan(None), |_, said| {
+            until("ready", || ready(said));
+            r.bar.refused_without_waking(Refused::NotText);
+            until("the reason", || said.lock().unwrap().iter().any(|h| matches!(h, Happened::Refused { what: Refused::NotText, .. })));
+            r.bar.notify();
+            until("a second subscription", || r.bar.subscribes().len() == 2);
+        });
+        assert_eq!(result.unwrap().units[0].missed, 1);
+        assert!(!said.iter().any(|h| matches!(h, Happened::Missed { .. })), "it was told already, with its reason");
     }
 
     #[test]
