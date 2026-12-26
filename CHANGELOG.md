@@ -24,6 +24,11 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A room that plays something of its own is left out and named, with the reason.** That covers music, the TV, the line-in, a Spotify or AirPlay session, a room we can't read, a room that is busy, a room in another group and a room that leads a group. `--anyway` joins them anyway, except a busy room. A room that leads others comes along only when every room it leads was asked for too, and joins last. A room that something cut short left changed is named with the `sonostune recover` command that puts it back.
 - **One room failing doesn't stop the others.** The answer says who joined, who was already there, who was left out and who failed, and how the group looks afterwards. The exit code is 1 when a room you named did not join, when `--all` brought no room at all, and when a room of `ungroup --all` stayed.
 - **No volume changes.** A room that joins plays at its own volume, so a loud room can be loud for the group. `--json` lists the rooms with fixed reason words, see Scripts.
+- **The window and the phone bring several rooms here in one go.** On the Rooms page, **Bring rooms here...** opens a list of the other rooms with a switch each, and one button brings the rooms that are on. It uses the same code as `group --here`. It is only there when two or more rooms can join, and not in the demo.
+- **A room that plays something of its own is asked about, never joined unasked.** The page says which rooms were left out and what each loses (the music, the TV sound, a line-in, a session from another app, its other group). **Bring these rooms anyway** brings those rooms and no others. **No, leave them out** closes the question.
+- **Let every room play on its own** is a new action for a group of three rooms or more. With two, Leave the group does it. It uses the same code as `ungroup --all`.
+- **The answers in the window name no command.** A room that something cut short left changed says to choose that room on the Rooms page, which puts it back. Closing the window, choosing another room or leaving the app stops the run and names the rooms not tried, as the other grouping buttons do.
+- **Not tried on a real speaker.** The tests use fake speakers and the pictures the demo.
 
 ### Restoring a backup
 

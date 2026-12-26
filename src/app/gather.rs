@@ -8,11 +8,13 @@
 //! fails does not stop the others, and the answer says how the group looks afterwards, from a fresh reading of the layout.
 //! No volume is changed, and nothing is put back when the person stops: rooms that joined stay joined, and the answer says so.
 
+use super::coded::{Code, Worded};
 use super::grouping::{find_other, names};
 use super::playback::{self, Open};
 use super::ports::{LockOutcome, Speaker, Store};
 use super::regroup;
 use super::retry::retry;
+use super::scene::Voice;
 use crate::domain::now::clean_text;
 use crate::domain::{Play, Player, Source};
 use crate::i18n::msg;
@@ -57,7 +59,7 @@ pub enum Why {
 
 impl Why {
     /// The order the reasons are said in.
-    const ORDER: [Why; 9] = [Why::Playing, Why::Tv, Why::LineIn, Why::Session, Why::Unreadable, Why::InGroup, Why::LeadsOthers, Why::Busy, Why::CutShort];
+    pub const ORDER: [Why; 9] = [Why::Playing, Why::Tv, Why::LineIn, Why::Session, Why::Unreadable, Why::InGroup, Why::LeadsOthers, Why::Busy, Why::CutShort];
 
     /// The word `--json` uses.
     pub fn word(self) -> &'static str {
@@ -75,7 +77,7 @@ impl Why {
     }
 
     /// Does `--anyway` bring the room? A room that is busy or was left changed, or that leads rooms that stay behind, never goes.
-    fn anyway_joins(self) -> bool {
+    pub fn anyway_joins(self) -> bool {
         !matches!(self, Why::Busy | Why::CutShort | Why::LeadsOthers)
     }
 }
@@ -119,6 +121,16 @@ impl Gathered {
 
     /// The whole story in short sentences, one per line.
     pub fn text(&self) -> String {
+        self.said(Voice::Command)
+    }
+
+    /// The same for the window and the phone: no command and no option anywhere, and no hint about `--anyway` (the window asks about it
+    /// in a question of its own, see `gather_window`).
+    pub fn window_text(&self) -> String {
+        self.said(Voice::Window)
+    }
+
+    fn said(&self, voice: Voice) -> String {
         let mut lines = Vec::new();
         let lead = self.lead.as_str();
         if !self.joined.is_empty() {
@@ -131,23 +143,32 @@ impl Gathered {
             let rooms: Vec<String> = self.left_out.iter().filter(|(_, w)| *w == why).map(|(r, _)| r.clone()).collect();
             match why {
                 // the command that helps names one room, so each has a line of its own
-                Why::CutShort => lines.extend(rooms.iter().map(|room| left_line(why, std::slice::from_ref(room)))),
+                Why::CutShort => lines.extend(rooms.iter().map(|room| left_line(why, std::slice::from_ref(room), voice))),
                 _ if rooms.is_empty() => {}
-                _ => lines.push(left_line(why, &rooms)),
+                _ => lines.push(left_line(why, &rooms, voice)),
             }
         }
         // the rooms are named: others in the list may be ones that never come along
         let could: Vec<String> = self.left_out.iter().filter(|(_, w)| w.anyway_joins()).map(|(r, _)| r.clone()).collect();
-        if !could.is_empty() {
+        if !could.is_empty() && voice == Voice::Command {
             lines.push(msg!("gather-anyway-hint", rooms = names(&could), flag = ANYWAY));
         }
-        lines.extend(self.failed.iter().map(|(room, why)| msg!("gather-failed", room = room.as_str(), lead = lead, why = why.as_str())));
+        lines.extend(self.failed.iter().map(|(room, why)| match voice {
+            Voice::Command => msg!("gather-failed", room = room.as_str(), lead = lead, why = why.as_str()),
+            Voice::Window => msg!("window-gather-failed", room = room.as_str(), lead = lead, why = why.as_str()),
+        }));
         lines.extend(self.unsure.iter().map(|(room, why)| msg!("gather-unsure", room = room.as_str(), lead = lead, why = why.as_str())));
         if !self.not_tried.is_empty() {
-            lines.push(msg!("gather-not-tried", rooms = names(&self.not_tried)));
+            lines.push(match voice {
+                Voice::Command => msg!("gather-not-tried", rooms = names(&self.not_tried)),
+                Voice::Window => msg!("window-gather-not-tried", rooms = names(&self.not_tried)),
+            });
         }
         for room in &self.tv_off {
-            lines.push(msg!("gather-tv-gone", room = room.as_str(), ungroup = ungroup_command(room), tv = format!("sonostune {} tv", regroup::option("--room", room))));
+            lines.push(match voice {
+                Voice::Command => msg!("gather-tv-gone", room = room.as_str(), ungroup = ungroup_command(room), tv = format!("sonostune {} tv", regroup::option("--room", room))),
+                Voice::Window => msg!("window-gather-tv-gone", room = room.as_str()),
+            });
         }
         lines.push(group_line(lead, self.group.as_deref()));
         lines.join("\n")
@@ -163,7 +184,7 @@ fn recover_command(room: &str) -> String {
 }
 
 /// The line for the rooms left out for one reason.
-fn left_line(why: Why, rooms: &[String]) -> String {
+fn left_line(why: Why, rooms: &[String], voice: Voice) -> String {
     let (count, list) = (rooms.len() as i64, names(rooms));
     match why {
         Why::Busy => msg!("gather-left-busy", count = count, rooms = list),
@@ -173,7 +194,9 @@ fn left_line(why: Why, rooms: &[String]) -> String {
         Why::Playing => msg!("gather-left-playing", count = count, rooms = list),
         Why::Session => msg!("gather-left-session", count = count, rooms = list),
         Why::InGroup => msg!("gather-left-in-group", count = count, rooms = list),
+        Why::CutShort if voice == Voice::Window => msg!("window-gather-left-cut-short", room = list),
         Why::CutShort => msg!("gather-left-cut-short", room = list, command = recover_command(&rooms[0])),
+        Why::LeadsOthers if voice == Voice::Window => msg!("window-gather-left-leads", count = count, rooms = list, button = msg!("window-rooms-leave")),
         Why::LeadsOthers => msg!("gather-left-leads", count = count, rooms = list, command = ungroup_command(&rooms[0])),
     }
 }
@@ -244,7 +267,8 @@ fn hold(store: &dyn Store, must: &[&Player], others: &[Player]) -> R<Held> {
         };
         if let Some((why, said)) = found {
             if needed(p) {
-                return Err(said.into());
+                // the window has no command to type: it says what to press
+                return Err(if why == Why::CutShort { Worded::boxed(Code::Failed, said, msg!("window-gather-note-pending", room = room.as_str())) } else { said.into() });
             }
             // a room that is in use right now is only busy: its note is of the job that runs
             busy.entry(p.uuid.clone()).or_insert(why);
@@ -413,6 +437,15 @@ impl Dissolved {
     }
 
     pub fn text(&self) -> String {
+        self.said(Voice::Command)
+    }
+
+    /// The same for the window and the phone: no command anywhere.
+    pub fn window_text(&self) -> String {
+        self.said(Voice::Window)
+    }
+
+    fn said(&self, voice: Voice) -> String {
         if self.alone {
             return msg!("group-not-grouped", room = self.lead.as_str());
         }
@@ -423,11 +456,20 @@ impl Dissolved {
         if !self.busy.is_empty() {
             lines.push(msg!("gather-stays-busy", count = (self.busy.len() as i64), rooms = names(&self.busy)));
         }
-        lines.extend(self.cut_short.iter().map(|room| msg!("gather-stays-cut-short", room = room.as_str(), command = recover_command(room))));
-        lines.extend(self.failed.iter().map(|(room, why)| msg!("gather-leave-failed", room = room.as_str(), why = why.as_str())));
+        lines.extend(self.cut_short.iter().map(|room| match voice {
+            Voice::Command => msg!("gather-stays-cut-short", room = room.as_str(), command = recover_command(room)),
+            Voice::Window => msg!("window-gather-stays-cut-short", room = room.as_str()),
+        }));
+        lines.extend(self.failed.iter().map(|(room, why)| match voice {
+            Voice::Command => msg!("gather-leave-failed", room = room.as_str(), why = why.as_str()),
+            Voice::Window => msg!("window-gather-leave-failed", room = room.as_str(), why = why.as_str()),
+        }));
         lines.extend(self.unsure.iter().map(|(room, why)| msg!("gather-leave-unsure", room = room.as_str(), why = why.as_str())));
         if !self.not_tried.is_empty() {
-            lines.push(msg!("gather-leave-not-tried", rooms = names(&self.not_tried)));
+            lines.push(match voice {
+                Voice::Command => msg!("gather-leave-not-tried", rooms = names(&self.not_tried)),
+                Voice::Window => msg!("window-gather-leave-not-tried", rooms = names(&self.not_tried)),
+            });
         }
         match &self.group {
             None => lines.push(msg!("gather-group-unknown")),

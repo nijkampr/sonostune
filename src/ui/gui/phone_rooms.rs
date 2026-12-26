@@ -165,11 +165,18 @@ pub struct Actions {
     pub line_in_own: bool,
     /// Other rooms that have a line-in.
     pub line_in: Vec<Pick>,
+    /// Rooms to bring here in one go, each with a switch: the rooms that could join, and only when there are two or more (with one, Play
+    /// together with does it).
+    pub gather: Vec<Pick>,
+    /// The names of the other rooms that play together with this room already, said over the switches.
+    pub already: Vec<String>,
+    /// The group is three rooms or more: one action lets every room play on its own. With two, Leave the group does it.
+    pub dissolve: bool,
 }
 
 impl Actions {
     pub fn any(&self) -> bool {
-        !self.join.is_empty() || self.leave || !self.move_here.is_empty() || !self.move_to.is_empty() || self.line_in_own || !self.line_in.is_empty()
+        !self.join.is_empty() || self.leave || self.dissolve || !self.gather.is_empty() || !self.move_here.is_empty() || !self.move_to.is_empty() || self.line_in_own || !self.line_in.is_empty()
     }
 }
 
@@ -185,7 +192,25 @@ pub fn actions_from(here: &str, lines: &[Line], c: &Choices, own_line_in: bool) 
         move_to: picks(&c.move_to),
         line_in_own: own_line_in,
         line_in: picks(&c.line_in),
+        gather: if c.join.len() >= 2 { picks(&c.join) } else { Vec::new() },
+        already: lines.iter().filter(|l| l.together && l.id != here).map(|l| short_name(&l.name, PAIR)).collect(),
+        dissolve: c.leave && lines.iter().filter(|l| l.together).count() >= 3,
     }
+}
+
+/// The switch of a room was pressed: on becomes off and off becomes on.
+pub fn toggled(ticked: &mut Vec<String>, id: &str) {
+    match ticked.iter().position(|t| t == id) {
+        Some(at) => {
+            ticked.remove(at);
+        }
+        None => ticked.push(id.to_string()),
+    }
+}
+
+/// The rooms that are switched on and still there to bring, in the order of the list. A room that joined, or went, since is not.
+pub fn brought(ticked: &[String], list: &[Pick]) -> Vec<String> {
+    list.iter().filter(|p| ticked.contains(&p.id)).map(|p| p.id.clone()).collect()
 }
 
 /// The actions for the room `here`, from the rooms listed (for the tests: the page gets its choices from the members).
@@ -199,6 +224,7 @@ pub fn actions(here: &str, lines: &[Line], line_in_rooms: &[Player], own_line_in
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Menu {
     Join,
+    Gather,
     MoveHere,
     MoveTo,
     LineIn,
@@ -249,6 +275,17 @@ pub struct Model {
     pub working: Option<Working>,
     /// The last look could not read the rooms: the list may be out of date.
     pub stale: bool,
+    /// The rooms switched on in the list of Bring rooms here (unit ids).
+    pub ticked: Vec<String>,
+    /// Rooms that were left out and that a yes would bring: the question shows until it is answered.
+    pub offer: Option<OfferShown>,
+}
+
+/// The question about rooms that were left out: what each loses, and which rooms a yes brings.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct OfferShown {
+    pub text: String,
+    pub ids: Vec<String>,
 }
 
 /// The button that started an action, said by what it is about.
@@ -261,6 +298,12 @@ pub enum Key {
     MoveHere(String),
     MoveTo(String),
     LineIn(Option<String>),
+    /// Bring the rooms that are switched on.
+    Gather,
+    /// Bring the rooms of the question too.
+    GatherAnyway,
+    /// Let every room of the group play on its own.
+    Dissolve,
 }
 
 /// An action that runs: the words at the top of the page, and the button that keeps its pressed look while the others that would clash are dimmed.
@@ -289,6 +332,16 @@ pub struct Reply {
     /// The slider that moves this room only, when the levels of the group can't be read.
     pub this_room_volume: Option<i64>,
     pub level_all: bool,
+    /// A switch of the list of Bring rooms here was pressed (the room's unit id).
+    pub tick: Option<String>,
+    /// Bring these rooms here (the ones that are switched on).
+    pub gather: Option<Vec<String>>,
+    /// Yes to the question: bring these rooms too, although what they play stops.
+    pub gather_anyway: Option<Vec<String>>,
+    /// No to the question.
+    pub gather_no: bool,
+    /// Let every room of the group play on its own.
+    pub dissolve: bool,
     /// The button that started an action.
     pub key: Option<Key>,
 }
@@ -425,6 +478,9 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
             ui.add(egui::Label::new(prose_sized(msg!("window-searching"), 14.0)).wrap());
         });
     }
+    if let Some(offer) = &m.offer {
+        offer_block(ui, offer, &m.working, &mut reply);
+    }
     if open.actions && !m.actions.any() {
         *open = Open::default();
     }
@@ -475,7 +531,7 @@ pub fn show(ui: &mut egui::Ui, m: &Model, open: &mut Open) -> Reply {
             }
         }
         if here && open.actions && m.actions.any() {
-            actions_block(ui, &m.actions, &m.working, open, &mut reply);
+            actions_block(ui, &m.actions, &m.ticked, &m.working, open, &mut reply);
         }
     }
     if m.lines.iter().any(|l| l.twin) {
@@ -548,10 +604,11 @@ fn head(ui: &mut egui::Ui, label: &str, open: Option<bool>) -> egui::Response {
 
 /// What can be done with the room that is controlled, under its row. Each action is a block of its own: its name, then (when it opens) what it does
 /// in a sentence, then the buttons that each say their result.
-fn actions_block(ui: &mut egui::Ui, a: &Actions, working: &Option<Working>, open: &mut Open, reply: &mut Reply) {
+fn actions_block(ui: &mut egui::Ui, a: &Actions, ticked: &[String], working: &Option<Working>, open: &mut Open, reply: &mut Reply) {
     // a list that has no room left to pick from is not left open
     let empty = match open.menu {
         Some(Menu::Join) => a.join.is_empty(),
+        Some(Menu::Gather) => a.gather.is_empty(),
         Some(Menu::MoveHere) => a.move_here.is_empty(),
         Some(Menu::MoveTo) => a.move_to.is_empty(),
         Some(Menu::LineIn) => !a.line_in_own && a.line_in.is_empty(),
@@ -598,6 +655,14 @@ fn actions_block(ui: &mut egui::Ui, a: &Actions, working: &Option<Working>, open
         note(ui, msg!("window-rooms-leave-note"));
         ui.add_space(4.0);
     }
+    if a.dissolve {
+        if text_button(ui, working, Key::Dissolve, &msg!("window-rooms-dissolve"), &msg!("window-dissolve-tip")) {
+            reply.dissolve = true;
+            reply.key = Some(Key::Dissolve);
+        }
+        note(ui, msg!("window-rooms-dissolve-note"));
+        ui.add_space(4.0);
+    }
     if !a.move_here.is_empty() {
         if fold(ui, open, Menu::MoveHere, msg!("window-rooms-move-here"), None) {
             note(ui, msg!("window-rooms-move-here-note"));
@@ -638,6 +703,49 @@ fn actions_block(ui: &mut egui::Ui, a: &Actions, working: &Option<Working>, open
         }
         ui.add_space(12.0);
     }
+    // (last, so the actions that were there before keep their place on a small screen)
+    if !a.gather.is_empty() {
+        if fold(ui, open, Menu::Gather, msg!("window-rooms-gather"), None) {
+            note(ui, msg!("window-rooms-gather-note"));
+            if !a.already.is_empty() {
+                phone_widgets::note(ui, &msg!("window-rooms-gather-already", rooms = list_and(&a.already)));
+                ui.add_space(8.0);
+            }
+            // the switches are held while the rooms are being brought
+            ui.add_enabled_ui(working.is_none(), |ui| {
+                for p in &a.gather {
+                    if phone_widgets::switch(ui, &p.shown, ticked.contains(&p.id)).clicked() {
+                        reply.tick = Some(p.id.clone());
+                    }
+                }
+            });
+            ui.add_space(6.0);
+            let chosen = brought(ticked, &a.gather);
+            if chosen.is_empty() {
+                ui.add_enabled_ui(false, |ui| phone_widgets::button(ui, &msg!("window-rooms-do-gather-none")));
+            } else if do_button(ui, working, Key::Gather, &msg!("window-rooms-do-gather", count = (chosen.len() as i64))) {
+                reply.gather = Some(chosen);
+                reply.key = Some(Key::Gather);
+            }
+        }
+        ui.add_space(12.0);
+    }
+}
+
+/// The question about the rooms that were left out: what each of them loses, and the two answers. It stays until it is answered.
+fn offer_block(ui: &mut egui::Ui, offer: &OfferShown, working: &Option<Working>, reply: &mut Reply) {
+    ui.add_space(10.0);
+    label(ui, &msg!("window-gather-offer-title"));
+    ui.add(egui::Label::new(prose_sized(offer.text.clone(), 14.0).color(PAPER)).wrap());
+    ui.add_space(8.0);
+    if do_button(ui, working, Key::GatherAnyway, &msg!("window-gather-offer-yes", count = (offer.ids.len() as i64))) {
+        reply.gather_anyway = Some(offer.ids.clone());
+        reply.key = Some(Key::GatherAnyway);
+    }
+    if working.is_none() && phone_widgets::text_action(ui, &super::theme::capitalised(&msg!("window-gather-offer-no"))).clicked() {
+        reply.gather_no = true;
+    }
+    ui.add_space(8.0);
 }
 
 /// The volume of the group and of each room, last on the page.
@@ -719,17 +827,22 @@ pub struct Picture {
     pub stale: bool,
     /// The room has no TV input (so the note of Play together has no TV sentence).
     pub no_tv: bool,
+    /// The rooms whose switch is on under Bring rooms here.
+    pub ticked: Vec<String>,
+    /// The question about rooms that were left out.
+    pub offer: Option<crate::app::gather_window::Offer>,
 }
 
 /// The words of `SONOSTUNE_LOOK` that are for this page: `rooms` (three other rooms, one playing, one paused, one quiet), `group` (this room plays
 /// with Kitchen, Den and Bedroom play together elsewhere), `same` (two rooms called Kitchen), `lost` (Bedroom does not answer), `longname` (the
 /// name of Kitchen is 300 letters long), `levels` (the group's volume and each room's), `fixed` (the volume of every room is fixed), `unreadable`
 /// (the levels can't be read), `searching`, `gone` (this room can't be reached), `actions`, and `join`, `movehere`, `moveto` or `linein` (that list
-/// is open). Also `roomresume` (Resume what I paused is offered), `roomworkmove` and `roomworkpause` (that action runs), `roomdonemove`, `roomfailmove`,
+/// is open). `gather` (Bring rooms here is open, with Kitchen and Den switched on), `gatheroffer` (the same, and the question about a room that plays
+/// something of its own), `roomthree` (the group is three rooms, so Let every room play on its own is there). Also `roomresume` (Resume what I paused is offered), `roomworkmove` and `roomworkpause` (that action runs), `roomdonemove`, `roomfailmove`,
 /// `roomdonepause` and `roomfailpause` (the line at the top says how it went). None when none of them is there.
 pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
     let has = |w: &str| looks.iter().any(|l| l == w);
-    const WORDS: [&str; 25] = ["roomnotv", "roomstale", "rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone", "roomresume", "roomworkmove", "roomworkpause", "roomdonemove", "roomfailmove", "roomdonepause", "roomfailpause"];
+    const WORDS: [&str; 28] = ["gather", "gatheroffer", "roomthree", "roomnotv", "roomstale", "rooms", "group", "roomsame", "roomlost", "roomlong", "levels", "fixed", "unreadable", "roomsearch", "roomgone", "actions", "join", "movehere", "moveto", "linein", "roomalone", "roomresume", "roomworkmove", "roomworkpause", "roomdonemove", "roomfailmove", "roomdonepause", "roomfailpause"];
     if !WORDS.iter().any(|w| has(w)) {
         return None;
     }
@@ -738,7 +851,7 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
     let kitchen = room(if has("roomlong") { &long } else { "Kitchen" }, "RINCON_KITCHEN");
     let den = room("Den", "RINCON_DEN");
     let bedroom = room("Bedroom", "RINCON_BEDROOM");
-    let grouped = has("group") || has("levels") || has("fixed") || has("unreadable");
+    let grouped = has("group") || has("roomthree") || has("levels") || has("fixed") || has("unreadable");
     // after Pause everywhere the rooms that played say Paused (the real page looks again a moment after the press)
     let played = if has("roomdonepause") { RoomState::Paused } else { RoomState::Playing };
     let mut all: Vec<(Player, RoomState, Vec<Player>)> = vec![(here.clone(), played, Vec::new())];
@@ -760,17 +873,22 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
     };
     let mut together = Vec::new();
     if grouped && !has("roomalone") {
-        link(&mut all, &[here.uuid.as_str(), "RINCON_KITCHEN"]);
-        link(&mut all, &["RINCON_DEN", "RINCON_BEDROOM"]);
-        together = vec![clean_text(&kitchen.room)];
+        if has("roomthree") {
+            link(&mut all, &[here.uuid.as_str(), "RINCON_KITCHEN", "RINCON_DEN"]);
+            together = vec![clean_text(&kitchen.room), "Den".to_string()];
+        } else {
+            link(&mut all, &[here.uuid.as_str(), "RINCON_KITCHEN"]);
+            link(&mut all, &["RINCON_DEN", "RINCON_BEDROOM"]);
+            together = vec![clean_text(&kitchen.room)];
+        }
     }
     let levels = (has("levels") || has("fixed")).then(|| {
         let fixed = has("fixed");
         (40, vec![(here.clone(), 30, fixed), (kitchen.clone(), 50, fixed)])
     });
     let open = Open {
-        actions: ["actions", "join", "movehere", "moveto", "linein", "roomworkmove"].iter().any(|w| has(w)),
-        menu: [("join", Menu::Join), ("movehere", Menu::MoveHere), ("moveto", Menu::MoveTo), ("roomworkmove", Menu::MoveTo), ("linein", Menu::LineIn)].iter().find(|(w, _)| has(w)).map(|(_, m)| *m),
+        actions: ["actions", "gather", "gatheroffer", "roomthree", "join", "movehere", "moveto", "linein", "roomworkmove"].iter().any(|w| has(w)),
+        menu: [("gather", Menu::Gather), ("gatheroffer", Menu::Gather), ("join", Menu::Join), ("movehere", Menu::MoveHere), ("moveto", Menu::MoveTo), ("roomworkmove", Menu::MoveTo), ("linein", Menu::LineIn)].iter().find(|(w, _)| has(w)).map(|(_, m)| *m),
     };
     let here_name = clean_text(&here.room);
     let paused_names = list_and(&[here_name.clone(), "Kitchen".to_string()]);
@@ -798,6 +916,8 @@ pub fn picture(looks: &[String], here: &Player) -> Option<Picture> {
         resume: has("roomresume") || has("roomdonepause"),
         stale: has("roomstale"),
         no_tv: has("roomnotv"),
+        ticked: if has("gather") || has("gatheroffer") { vec!["RINCON_KITCHEN".into(), "RINCON_DEN".into()] } else { Vec::new() },
+        offer: has("gatheroffer").then(|| crate::app::gather_window::Offer::new(vec![("RINCON_KITCHEN".into(), "Kitchen".into(), crate::app::gather::Why::Playing), ("RINCON_BEDROOM".into(), "Bedroom".into(), crate::app::gather::Why::Tv)])),
     })
 }
 
@@ -1218,6 +1338,225 @@ mod tests {
         // the slider buttons have names too
         assert!(labels.iter().any(|l| l.contains("volume, whole group") && l.to_lowercase().contains("lower")), "{labels:?}");
         // everything that can be pressed is a finger tall
+        assert!(frame.pressable.iter().all(|r| r.height() >= 47.5), "{:?}", frame.pressable.iter().filter(|r| r.height() < 47.5).collect::<Vec<_>>());
+    }
+
+    // ----- several rooms at once
+
+    /// The house for the gather tests: this room alone, and three rooms that could come (Den and Bedroom play together elsewhere, which does not stop them).
+    fn lone_house(group: &[&str]) -> Vec<RoomLine> {
+        let mut rooms: Vec<(&str, &str, RoomState, Vec<&str>)> = vec![("Demo room", "RINCON_HERE", RoomState::Playing, group.to_vec())];
+        for (n, id) in [("Kitchen", "RINCON_K"), ("Den", "RINCON_D"), ("Attic", "RINCON_A")] {
+            let with = if group.contains(&id) { vec!["RINCON_HERE"] } else { vec![] };
+            rooms.push((n, id, RoomState::Quiet, with));
+        }
+        let rooms: Vec<(&str, &str, RoomState, &[&str])> = rooms.iter().map(|(n, id, st, w)| (*n, *id, *st, w.as_slice())).collect();
+        glance_of(&rooms)
+    }
+
+    fn actions_of(group: &[&str], names: &[String]) -> Actions {
+        let seen = lines(&here(), names, &lone_house(group), &[], false);
+        actions("RINCON_HERE", &seen, &[], false, true)
+    }
+
+    #[test]
+    fn the_gather_action_needs_two_rooms_that_could_come_and_one_room_is_left_to_play_together_with() {
+        let a = actions_of(&[], &[]);
+        assert_eq!(a.gather.iter().map(|p| p.id.as_str()).collect::<Vec<_>>(), ["RINCON_A", "RINCON_D", "RINCON_K"]);
+        assert!(a.already.is_empty() && !a.dissolve && !a.leave);
+        // one room that could come: Play together with does it
+        let seen = lines(&here(), &[], &lone_house(&[])[..2], &[], false);
+        let one = actions("RINCON_HERE", &seen, &[], false, true);
+        assert_eq!(one.join.len(), 1);
+        assert!(one.gather.is_empty(), "{:?}", one.gather);
+        assert!(one.any(), "Play together with is still there");
+        // nobody else at all
+        let seen = lines(&here(), &[], &lone_house(&[])[..1], &[], false);
+        let none = actions("RINCON_HERE", &seen, &[], false, true);
+        assert!(none.gather.is_empty() && !none.dissolve && !none.any());
+    }
+
+    #[test]
+    fn the_dissolve_action_needs_a_group_of_three_rooms_and_two_use_leave_the_group() {
+        let two = actions_of(&["RINCON_K"], &["Kitchen".into()]);
+        assert!(two.leave && !two.dissolve, "with two rooms Leave the group does it");
+        let three = actions_of(&["RINCON_K", "RINCON_D"], &["Kitchen".into(), "Den".into()]);
+        assert!(three.leave && three.dissolve);
+        assert_eq!(three.already, ["Den", "Kitchen"], "a to z");
+        // a room that is gone from the group's list does not count
+        let none = actions_of(&[], &[]);
+        assert!(!none.dissolve);
+    }
+
+    #[test]
+    fn a_room_that_played_together_with_this_one_is_said_over_the_switches_and_is_not_one_of_them() {
+        let a = actions_of(&["RINCON_K"], &["Kitchen".into()]);
+        assert_eq!(a.already, ["Kitchen"]);
+        assert!(a.gather.iter().all(|p| p.id != "RINCON_K"), "{:?}", a.gather);
+    }
+
+    #[test]
+    fn a_switch_turns_a_room_on_and_off_and_a_room_that_left_the_list_is_not_brought() {
+        let mut t = Vec::new();
+        toggled(&mut t, "RINCON_D");
+        toggled(&mut t, "RINCON_K");
+        assert_eq!(t, ["RINCON_D", "RINCON_K"]);
+        toggled(&mut t, "RINCON_D");
+        assert_eq!(t, ["RINCON_K"]);
+        let list = actions_of(&[], &[]).gather;
+        t.push("RINCON_A".into());
+        t.push("RINCON_GONE".into());
+        // in the order of the list, and a room the list no longer has is dropped
+        assert_eq!(brought(&t, &list), ["RINCON_A", "RINCON_K"]);
+        assert!(brought(&[], &list).is_empty());
+    }
+
+    fn gather_model(group: &[&str], names: &[String], ticked: &[&str]) -> Model {
+        let seen = lines(&here(), names, &lone_house(group), &[], false);
+        let a = actions("RINCON_HERE", &seen, &[], false, true);
+        Model { ticked: ticked.iter().map(|s| s.to_string()).collect(), ..model(seen, a) }
+    }
+
+    fn gather_open() -> Open {
+        Open { actions: true, menu: Some(Menu::Gather) }
+    }
+
+    #[test]
+    fn a_tap_on_a_switch_ticks_that_room_and_nothing_starts() {
+        let m = gather_model(&[], &[], &[]);
+        let mut open = gather_open();
+        let r = tap(&m, "Den", &mut open).expect("the switch is there");
+        assert_eq!(r.tick.as_deref(), Some("RINCON_D"));
+        assert!(r.gather.is_none() && r.key.is_none(), "{r:?}");
+    }
+
+    #[test]
+    fn the_button_brings_the_rooms_that_are_on_says_how_many_and_a_tap_names_them() {
+        let m = gather_model(&[], &[], &["RINCON_K", "RINCON_D"]);
+        let mut open = gather_open();
+        let r = tap(&m, "Bring 2 rooms here", &mut open).expect("the button is there");
+        assert_eq!(r.gather, Some(vec!["RINCON_D".to_string(), "RINCON_K".to_string()]));
+        assert_eq!(r.key, Some(Key::Gather));
+        // one room: the singular
+        let m = gather_model(&[], &[], &["RINCON_K"]);
+        assert!(tap(&m, "Bring this room here", &mut gather_open()).unwrap().gather.is_some());
+    }
+
+    #[test]
+    fn with_no_room_switched_on_the_button_cannot_be_pressed() {
+        let m = gather_model(&[], &[], &[]);
+        let r = tap(&m, "Switch on the rooms to bring", &mut gather_open()).expect("the dimmed button is there");
+        assert_eq!(r, Reply::default());
+        // a switched room that is not on the list any more does not count as one
+        let mut m = gather_model(&[], &[], &["RINCON_GONE"]);
+        assert_eq!(tap(&m, "Switch on the rooms to bring", &mut gather_open()).unwrap(), Reply::default());
+        m.ticked.clear();
+    }
+
+    #[test]
+    fn the_switches_are_held_while_rooms_are_being_brought_and_the_button_that_started_it_is_not_pressed_twice() {
+        let mut m = gather_model(&[], &[], &["RINCON_K"]);
+        m.working = Some(Working { said: msg!("window-rooms-working-join"), key: Key::Gather });
+        assert_eq!(tap(&m, "Den", &mut gather_open()).unwrap().tick, None, "a switch does nothing while a run is on");
+        assert!(tap(&m, "Bring this room here", &mut gather_open()).unwrap().gather.is_none());
+        // another action's work holds them too
+        m.working = Some(Working { said: msg!("window-rooms-working-move"), key: Key::MoveTo("RINCON_B".into()) });
+        assert_eq!(tap(&m, "Den", &mut gather_open()).unwrap().tick, None);
+        assert!(tap(&m, "Bring this room here", &mut gather_open()).unwrap().gather.is_none());
+    }
+
+    #[test]
+    fn dissolve_is_a_button_with_its_own_key_and_it_is_not_there_for_two_rooms() {
+        let m = gather_model(&["RINCON_K", "RINCON_D"], &["Kitchen".into(), "Den".into()], &[]);
+        let r = tap(&m, "Let every room play on its own", &mut Open { actions: true, menu: None }).expect("the action is there");
+        assert!(r.dissolve);
+        assert_eq!(r.key, Some(Key::Dissolve));
+        let m = gather_model(&["RINCON_K"], &["Kitchen".into()], &[]);
+        assert!(tap(&m, "Let every room play on its own", &mut Open { actions: true, menu: None }).is_none());
+        // dimmed while something else runs
+        let mut m = gather_model(&["RINCON_K", "RINCON_D"], &["Kitchen".into(), "Den".into()], &[]);
+        m.working = Some(Working { said: msg!("window-rooms-working-leave"), key: Key::Leave });
+        assert!(!tap(&m, "Let every room play on its own", &mut Open { actions: true, menu: None }).unwrap().dissolve);
+    }
+
+    fn offer_model() -> Model {
+        let mut m = gather_model(&[], &[], &["RINCON_K"]);
+        m.offer = Some(OfferShown { text: "Kitchen is playing something. Bringing it stops that.".into(), ids: vec!["RINCON_K".into()] });
+        m
+    }
+
+    #[test]
+    fn the_question_has_two_answers_and_each_one_is_its_own_reply() {
+        let m = offer_model();
+        let r = tap(&m, "Bring this room anyway", &mut Open::default()).expect("yes is there");
+        assert_eq!(r.gather_anyway, Some(vec!["RINCON_K".to_string()]));
+        assert_eq!(r.key, Some(Key::GatherAnyway));
+        assert!(!r.gather_no);
+        let r = tap(&m, "No, leave them out", &mut Open::default()).expect("no is there");
+        assert!(r.gather_no && r.gather_anyway.is_none() && r.key.is_none(), "{r:?}");
+        // the question names the rooms and what they lose
+        let window = narrow::Window::new();
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut Open::default());
+        });
+        let said = frame.rows.join(" ").to_lowercase();
+        assert!(said.contains("bring them anyway?") && said.contains("kitchen is playing something"), "{:?}", frame.rows);
+        // with no question open there is nothing to answer
+        assert!(tap(&gather_model(&[], &[], &[]), "No, leave them out", &mut Open::default()).is_none());
+    }
+
+    #[test]
+    fn the_question_cannot_be_answered_no_while_a_yes_runs() {
+        let mut m = offer_model();
+        m.working = Some(Working { said: msg!("window-rooms-working-join"), key: Key::GatherAnyway });
+        assert!(tap(&m, "No, leave them out", &mut Open::default()).is_none(), "the no is gone while the yes runs");
+        assert!(tap(&m, "Bring this room anyway", &mut Open::default()).unwrap().gather_anyway.is_none(), "and the yes is not pressed twice");
+    }
+
+    #[test]
+    fn the_gather_parts_fit_every_window_in_both_languages_and_every_switch_has_a_spoken_name() {
+        let names = ["Kitchen".to_string(), "Den".to_string()];
+        let mut all = Vec::new();
+        for long in [false, true] {
+            let mut m = gather_model(&["RINCON_K", "RINCON_D"], &names, &["RINCON_A"]);
+            if long {
+                for l in &mut m.lines {
+                    l.name = format!("A room with a name {0} {0} {0}", l.name);
+                }
+                for p in m.actions.gather.iter_mut().chain(m.actions.join.iter_mut()) {
+                    p.shown = format!("A room with a name {0} {0} {0}", p.shown);
+                }
+                m.actions.already = m.actions.already.iter().map(|n| format!("A room with a name {n} {n}")).collect();
+            }
+            m.offer = Some(OfferShown { text: "Attic is playing something. Bringing it stops that. Den is playing from the TV. Bringing it ends what plays there.".into(), ids: vec!["RINCON_A".into()] });
+            for open in [Open { actions: true, menu: Some(Menu::Gather) }, Open { actions: true, menu: None }] {
+                for language in ["en", "nl"] {
+                    in_language(language, || {
+                        for (width, zoom, points) in narrow::sizes() {
+                            let mut o = open;
+                            let frame = narrow::settled(&narrow::Window::sized(zoom), points, &mut |ui| {
+                                show(ui, &m, &mut o);
+                            });
+                            if let Some(p) = narrow::problem(&frame).or_else(|| narrow::cut_label(&frame, points)) {
+                                all.push(format!("{language} {width} (text size {zoom}, long names {long}, {:?}): {p}", open.menu));
+                            }
+                        }
+                    });
+                }
+            }
+        }
+        assert!(all.is_empty(), "{}", all.join("\n"));
+        // a switch is a switch for a screen reader, with the room as its name
+        let window = narrow::Window::new();
+        window.context().enable_accesskit();
+        let m = gather_model(&[], &[], &["RINCON_K"]);
+        let frame = narrow::settled(&window, 316.0, &mut |ui| {
+            show(ui, &m, &mut gather_open());
+        });
+        for room in ["Kitchen", "Den", "Attic"] {
+            let node = frame.nodes.iter().find(|n| n.label() == Some(room) && n.role() == Role::Switch);
+            assert!(node.is_some(), "{room} has no switch: {:?}", frame.nodes.iter().filter_map(|n| n.label()).collect::<Vec<_>>());
+        }
         assert!(frame.pressable.iter().all(|r| r.height() >= 47.5), "{:?}", frame.pressable.iter().filter(|r| r.height() < 47.5).collect::<Vec<_>>());
     }
 

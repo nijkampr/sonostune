@@ -188,6 +188,11 @@ enum Cmd {
     /// Join the room with this name, or this id or address (the phone's Rooms page names a room by its id: two rooms can have one name).
     Group(String),
     Ungroup,
+    /// Bring these rooms (unit ids) to this room, or to the room that leads its group. The flag says the person said yes to the question
+    /// about rooms that play something of their own: only the second run, after the offer, passes it.
+    Gather(Vec<String>, bool),
+    /// Every room of the group plays on its own again, except the room that leads.
+    Dissolve,
     /// Move what plays here to the room with this name. The flag says the person agreed to go on although what plays can't be put back.
     Move(String, bool),
     /// Move the music of the room with this id (or name) to this room. The flag is the same as for `Move`.
@@ -290,6 +295,29 @@ fn ask_instead(tx: &Sender<SessionAsk>, e: Box<dyn std::error::Error + Send + Sy
     }
 }
 
+/// Bringing several rooms here, or taking the group apart, as the worker runs it. The answer is a sentence for the status line (an error
+/// when the run did not come to what was asked, as on the command line), and rooms that were left out and that a yes would bring go to
+/// `offer` for the window to ask about. Anything else is not for this function.
+#[allow(clippy::too_many_arguments)]
+fn gather_command(sp: &dyn crate::app::ports::QueueSpeaker, rooms: &dyn Fn() -> crate::R<Vec<Player>>, store: &dyn crate::app::ports::Store, offer: &Sender<crate::app::gather_window::Offer>, open: crate::app::playback::Open, stop: &AtomicBool, cmd: Cmd) -> crate::R<String> {
+    use crate::app::gather_window as window;
+    let went = match cmd {
+        Cmd::Gather(ids, anyway) => window::gather(sp, &rooms()?, open, store, &ids, anyway, stop),
+        Cmd::Dissolve => window::dissolve(sp, &rooms()?, store, stop),
+        _ => return Err("not a command for other rooms".into()),
+    };
+    if let Some(o) = went.offer {
+        let _ = offer.send(o);
+    }
+    if went.ok { Ok(went.text) } else { Err(went.text.into()) }
+}
+
+/// `gather_command` on the real house.
+fn gather_command_for_real(sp: &dyn crate::app::ports::QueueSpeaker, store: &dyn crate::app::ports::Store, offer: &Sender<crate::app::gather_window::Offer>, stop: &AtomicBool, cmd: Cmd) -> crate::R<String> {
+    let rooms = || rooms_on_network(&sp.player().address).map_err(|_| msg!("window-cant-see-rooms").into());
+    gather_command(sp, &rooms, store, offer, &|p| Box::new(UpnpSpeaker::new(p)), stop, cmd)
+}
+
 /// What the Rooms page asks the speakers to do with another room. The rooms are named by their unit id (two rooms may share a name).
 enum RoomsWork<'a> {
     /// Play together with this room.
@@ -370,6 +398,8 @@ fn rooms_working_said(key: &super::phone_rooms::Key) -> String {
         Key::ResumeAll => msg!("window-rooms-working-resume"),
         Key::Join(_) => msg!("window-rooms-working-join"),
         Key::Leave => msg!("window-rooms-working-leave"),
+        Key::Gather | Key::GatherAnyway => msg!("window-rooms-working-join"),
+        Key::Dissolve => msg!("window-rooms-working-dissolve"),
         Key::MoveHere(_) | Key::MoveTo(_) => msg!("window-rooms-working-move"),
         Key::LineIn(_) => msg!("window-rooms-working-line-in"),
     }
@@ -406,6 +436,9 @@ fn rooms_key_of(cmd: &Cmd) -> Option<super::phone_rooms::Key> {
         Cmd::ResumeAll => Some(Key::ResumeAll),
         Cmd::Group(id) => Some(Key::Join(id.clone())),
         Cmd::Ungroup => Some(Key::Leave),
+        Cmd::Gather(_, false) => Some(Key::Gather),
+        Cmd::Gather(_, true) => Some(Key::GatherAnyway),
+        Cmd::Dissolve => Some(Key::Dissolve),
         Cmd::MoveHere(id, _) => Some(Key::MoveHere(id.clone())),
         Cmd::Move(id, _) => Some(Key::MoveTo(id.clone())),
         Cmd::LineIn(from, _) => Some(Key::LineIn(from.clone())),
@@ -478,6 +511,15 @@ fn rooms_do(reply: &super::phone_rooms::Reply) -> RoomsDo {
     if reply.leave {
         cmds.push(Cmd::Ungroup);
     }
+    if let Some(ids) = &reply.gather {
+        cmds.push(Cmd::Gather(ids.clone(), false));
+    }
+    if let Some(ids) = &reply.gather_anyway {
+        cmds.push(Cmd::Gather(ids.clone(), true));
+    }
+    if reply.dissolve {
+        cmds.push(Cmd::Dissolve);
+    }
     if let Some(id) = &reply.move_here {
         cmds.push(Cmd::MoveHere(id.clone(), false));
     }
@@ -487,7 +529,7 @@ fn rooms_do(reply: &super::phone_rooms::Reply) -> RoomsDo {
     if let Some(from) = &reply.line_in {
         cmds.push(Cmd::LineIn(from.clone(), false));
     }
-    let look_soon = reply.pause_all || reply.resume_all || reply.join.is_some() || reply.leave || reply.move_here.is_some() || reply.move_to.is_some() || reply.line_in.is_some();
+    let look_soon = reply.pause_all || reply.resume_all || reply.join.is_some() || reply.leave || reply.gather.is_some() || reply.gather_anyway.is_some() || reply.dissolve || reply.move_here.is_some() || reply.move_to.is_some() || reply.line_in.is_some();
     RoomsDo { cmds, look_soon, joined: reply.join.clone(), look_now: reply.look_again }
 }
 
@@ -1007,6 +1049,11 @@ pub struct Session {
     rooms_working: Option<(super::phone_rooms::Working, Instant)>,
     /// The answers to what the Rooms page started: which button, and whether it worked.
     rooms_done: Receiver<(super::phone_rooms::Key, bool)>,
+    /// Rooms that bringing rooms here left out, and that a yes would bring: the worker says so here, the Rooms page asks.
+    gather_offer_rx: Receiver<crate::app::gather_window::Offer>,
+    gather_offer: Option<crate::app::gather_window::Offer>,
+    /// The rooms switched on in the list of Bring rooms here (unit ids).
+    gather_ticked: Vec<String>,
     /// Every room on the network, for the join menu.
     rooms_rx: Receiver<Vec<Player>>,
     rooms: Vec<Player>,
@@ -1510,6 +1557,7 @@ impl Session {
         let (levels_tx, levels_rx) = channel();
         let (status_tx, status_rx) = channel();
         let (rooms_done_tx, rooms_done_rx) = channel();
+        let (offer_tx, offer_rx) = channel::<crate::app::gather_window::Offer>();
         // a profile that was applied, by name: the phone says so on Playing (never read from the status text)
         let (profile_tx, profile_rx) = channel::<(String, String, u64, Option<String>)>();
         let (rooms_tx, rooms_rx) = channel();
@@ -1791,6 +1839,7 @@ impl Session {
                             answer_rooms(&rooms_done_tx, rooms_key.clone(), || rooms_command_for_real(&*sp, &*store, &session_tx, &busy.move_stop, cmd))
                         }
                         Cmd::Ungroup => answer_rooms(&rooms_done_tx, rooms_key.clone(), || grouping::ungroup(&*sp)),
+                        cmd @ (Cmd::Gather(..) | Cmd::Dissolve) => answer_rooms(&rooms_done_tx, rooms_key.clone(), || gather_command_for_real(&*sp, &*store, &offer_tx, &busy.move_stop, cmd)),
                         Cmd::Ceiling(level) => ceiling::set(&*sp, &*store, level, if cfg!(target_os = "android") { ceiling::Via::Phone } else { ceiling::Via::Window }),
                         Cmd::PauseAll | Cmd::ResumeAll => answer_rooms(&rooms_done_tx, rooms_key.clone(), || {
                             let said = everywhere(&*sp, if matches!(cmd, Cmd::PauseAll) { pause_all::Which::Pause } else { pause_all::Which::Resume });
@@ -1901,6 +1950,9 @@ impl Session {
             picture_no_tv: false,
             rooms_working: None,
             rooms_done: rooms_done_rx,
+            gather_offer_rx: offer_rx,
+            gather_offer: None,
+            gather_ticked: Vec::new(),
             rooms_rx,
             rooms: Vec::new(),
             line_in_rx,
@@ -2190,6 +2242,18 @@ impl Session {
     pub(super) fn pretend_rooms(&mut self, others: &[&str], together: &[&str]) {
         self.rooms = others.iter().enumerate().map(|(i, r)| Player::new(&format!("192.0.2.{}", 20 + i), &format!("RINCON_TEST{i}"), r)).collect();
         self.pretend_state(|st| st.grouped_with = together.iter().map(|r| r.to_string()).collect());
+    }
+
+    /// The question about rooms that were left out is open (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_gather_offer(&mut self, offer: crate::app::gather_window::Offer) {
+        self.gather_offer = Some(offer);
+    }
+
+    /// Whether the question about rooms that were left out is open (tests).
+    #[cfg(test)]
+    pub(super) fn gather_offer_open(&self) -> bool {
+        self.gather_offer.is_some()
     }
 
     /// How many times "Look again" made the Rooms page look (tests).
@@ -3072,6 +3136,12 @@ impl Session {
             self.rooms_page.pretend_searching = pic.searching;
             self.rooms_page.failed = pic.stale;
             self.picture_no_tv = pic.no_tv;
+            if !pic.ticked.is_empty() {
+                self.gather_ticked = pic.ticked;
+            }
+            if let Some(o) = pic.offer {
+                self.gather_offer = Some(o);
+            }
             if !self.picture_rooms_open {
                 self.picture_rooms_open = true;
                 self.rooms_page.open = pic.open;
@@ -3529,6 +3599,9 @@ impl Session {
         }
         while let Ok(ask) = self.session_rx.try_recv() {
             self.offer_session(ask);
+        }
+        while let Ok(offer) = self.gather_offer_rx.try_recv() {
+            self.gather_offer = Some(offer);
         }
         self.session_dialog(&ctx);
         while let Ok(ask) = self.restore_rx.try_recv() {
@@ -4309,8 +4382,20 @@ impl Session {
             volume_held: held,
             stale: self.rooms_page.failed,
             working: rooms_waiting(&self.rooms_working, Instant::now()),
+            ticked: self.gather_ticked.clone(),
+            offer: self.gather_offer.as_ref().map(|o| pr::OfferShown { text: o.text(), ids: o.ids() }),
         };
         let reply = pr::show(ui, &model, &mut self.rooms_page.open);
+        if let Some(id) = &reply.tick {
+            pr::toggled(&mut self.gather_ticked, id);
+        }
+        // an answer or a new press ends the question; the switches go off when the rooms are sent
+        if reply.gather.is_some() || reply.gather_anyway.is_some() || reply.dissolve || reply.gather_no {
+            self.gather_offer = None;
+        }
+        if reply.gather.is_some() {
+            self.gather_ticked.clear();
+        }
         self.scenes.ui(ui);
         let to_do = rooms_do(&reply);
         if to_do.look_now {
@@ -6387,6 +6472,119 @@ mod tests {
         assert!(one(pressed()).cmds.is_empty() && !one(pressed()).look_soon && !one(pressed()).look_now, "no press, nothing sent");
         let d = one(super::super::phone_rooms::Reply { look_again: true, ..pressed() });
         assert!(d.look_now && d.cmds.is_empty() && !d.look_soon, "Look again looks now and sends nothing");
+    }
+
+    #[test]
+    fn bringing_rooms_and_taking_the_group_apart_send_their_own_commands_with_the_rooms_that_were_named() {
+        use super::super::phone_rooms::Reply;
+        let ids = || vec!["RINCON_K1".to_string(), "RINCON_K2".to_string()];
+        let d = rooms_do(&Reply { gather: Some(ids()), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Gather(r, false) if *r == ids())), "the first run never says anyway");
+        assert!(d.look_soon && d.joined.is_none());
+        let d = rooms_do(&Reply { gather_anyway: Some(ids()), ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Gather(r, true) if *r == ids())), "a yes is the only thing that says anyway");
+        assert!(d.look_soon);
+        let d = rooms_do(&Reply { dissolve: true, ..pressed() });
+        assert!(only(&d.cmds, |c| matches!(c, Cmd::Dissolve)) && d.look_soon);
+        // a tick, and the answer no, send nothing and look at nothing
+        for reply in [Reply { tick: Some("RINCON_K1".into()), ..pressed() }, Reply { gather_no: true, ..pressed() }] {
+            let d = rooms_do(&reply);
+            assert!(d.cmds.is_empty() && !d.look_soon && !d.look_now, "{reply:?}");
+        }
+    }
+
+    #[test]
+    fn the_new_buttons_have_their_own_keys_and_their_own_working_line_and_nothing_else_is_taken_for_them() {
+        use super::super::phone_rooms::Key;
+        assert_eq!(rooms_key_of(&Cmd::Gather(vec![], false)), Some(Key::Gather));
+        assert_eq!(rooms_key_of(&Cmd::Gather(vec![], true)), Some(Key::GatherAnyway));
+        assert_eq!(rooms_key_of(&Cmd::Dissolve), Some(Key::Dissolve));
+        assert_eq!(rooms_working_said(&Key::Gather), msg!("window-rooms-working-join"));
+        assert_eq!(rooms_working_said(&Key::GatherAnyway), msg!("window-rooms-working-join"));
+        assert_eq!(rooms_working_said(&Key::Dissolve), msg!("window-rooms-working-dissolve"));
+    }
+
+    /// Rooms of the house that the worker's gather runs on: this room (the fake), and Kitchen 1 and 2.
+    fn gather_run(plays: &[&str], cmd: Cmd, stop: &AtomicBool) -> (crate::R<String>, Vec<crate::app::gather_window::Offer>, Vec<String>) {
+        let (sp, mut list) = with_twins();
+        // (two rooms with one name are never offered, since a name does not say which: these two have their own)
+        list[2].room = "Pantry".into();
+        let store = crate::app::fakes::MemStore::default();
+        let (tx, rx) = channel();
+        let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+            let other = crate::app::fakes::FakeSpeaker::with_player(p.clone());
+            let state = if plays.contains(&p.uuid.as_str()) { crate::domain::Play::Playing } else { crate::domain::Play::Stopped };
+            other.set_now(crate::domain::NowPlaying { state, source: crate::domain::Source::Queue, ..Default::default() });
+            Box::new(other)
+        };
+        let answer = gather_command(&sp, &|| Ok(list.clone()), &store, &tx, &open, stop, cmd);
+        (answer, rx.try_iter().collect(), sp.changes())
+    }
+
+    #[test]
+    fn the_worker_brings_the_rooms_and_answers_with_a_sentence_and_no_offer() {
+        let (answer, offers, changes) = gather_run(&[], Cmd::Gather(vec!["RINCON_K1".into(), "RINCON_K2".into()], false), &AtomicBool::new(false));
+        let text = answer.expect("it worked");
+        assert!(text.contains("joined Fake Room"), "{text}");
+        assert!(offers.is_empty());
+        assert_eq!(changes, ["RINCON_K1 joins RINCON_ME", "RINCON_K2 joins RINCON_ME"]);
+    }
+
+    #[test]
+    fn a_room_that_plays_is_an_error_for_the_status_line_with_an_offer_on_the_side_and_only_a_yes_brings_it() {
+        let cmd = |anyway| Cmd::Gather(vec!["RINCON_K1".into(), "RINCON_K2".into()], anyway);
+        let (answer, offers, changes) = gather_run(&["RINCON_K1"], cmd(false), &AtomicBool::new(false));
+        assert!(answer.is_err(), "a run that left a room out did not come to what was asked");
+        assert_eq!(changes, ["RINCON_K2 joins RINCON_ME"], "the playing room was not touched");
+        assert_eq!(offers.len(), 1);
+        assert_eq!(offers[0].ids(), ["RINCON_K1"]);
+        let (answer, offers, changes) = gather_run(&["RINCON_K1"], cmd(true), &AtomicBool::new(false));
+        assert!(answer.is_ok() && offers.is_empty(), "{answer:?}");
+        assert_eq!(changes, ["RINCON_K1 joins RINCON_ME", "RINCON_K2 joins RINCON_ME"]);
+    }
+
+    #[test]
+    fn the_worker_takes_a_group_apart_and_refuses_what_is_not_for_it() {
+        let (answer, _, _) = gather_run(&[], Cmd::Dissolve, &AtomicBool::new(false));
+        assert!(answer.is_ok(), "{answer:?}");
+        let (answer, offers, changes) = gather_run(&[], Cmd::PauseAll, &AtomicBool::new(false));
+        assert!(answer.is_err() && offers.is_empty() && changes.is_empty());
+    }
+
+    #[test]
+    fn a_run_that_the_window_stops_while_a_room_is_being_reached_changes_nothing_and_says_which_rooms_were_not_tried() {
+        // the run is held at its first room until the test has raised the stop, so nothing here depends on timing
+        let busy = Busy::default();
+        busy.begin_move();
+        let (held_tx, held_rx) = channel::<()>();
+        let (reached_tx, reached_rx) = channel::<()>();
+        let (stop, done) = (busy.move_stop.clone(), busy.move_done());
+        let worker = thread::spawn(move || {
+            let _done = done;
+            let (sp, list) = with_twins();
+            let store = crate::app::fakes::MemStore::default();
+            let (tx, _rx) = channel();
+            let open = |p: Player| -> Box<dyn crate::app::ports::Speaker> {
+                let _ = reached_tx.send(());
+                let _ = held_rx.recv();
+                let other = crate::app::fakes::FakeSpeaker::with_player(p);
+                other.set_now(crate::domain::NowPlaying { state: crate::domain::Play::Stopped, ..Default::default() });
+                Box::new(other)
+            };
+            let answer = gather_command(&sp, &|| Ok(list.clone()), &store, &tx, &open, &stop, Cmd::Gather(vec!["RINCON_K1".into(), "RINCON_K2".into()], false));
+            (answer, sp.changes())
+        });
+        reached_rx.recv_timeout(Duration::from_secs(10)).expect("the run reached its first room");
+        assert!(busy.moving(), "closing the window waits for it");
+        busy.stop_move();
+        // (the held room may be asked for again by a later step: let every open go)
+        drop(held_tx);
+        let (answer, changes) = worker.join().unwrap();
+        let said = answer.unwrap_err().to_string();
+        assert!(said.contains("Kitchen"), "{said}");
+        assert!(!said.contains("sonostune") && !said.contains("--"), "{said}");
+        assert!(changes.len() < 2, "the run stopped before it joined every room: {changes:?}");
+        assert!(!busy.moving(), "and it is not waited for any more");
     }
 
     #[test]

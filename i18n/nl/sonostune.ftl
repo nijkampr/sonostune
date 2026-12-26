@@ -7300,3 +7300,110 @@ cli-gather-quitting = Meteen afsluiten. Een kamer kan half klaar zijn, dus kijk 
 
 # Ctrl-C is a key combination: keep it. { $why } is the reason from the computer.
 cli-gather-no-ctrlc = Kon Ctrl-C niet instellen ({ $why }), dus er is niets veranderd. Probeer het opnieuw.
+
+## Several rooms at once on the Rooms page of the window and the phone (src/app/gather_window.rs, src/ui/gui/phone_rooms.rs)
+
+# The action on the Rooms page that opens a list of the other rooms, each with a switch. The ... means it opens a list.
+window-rooms-gather = Kamers hierheen halen...
+
+# Under the action: what it does, said before you tap.
+window-rooms-gather-note = Zet de kamers aan die samen met deze kamer moeten spelen. Ze spelen wat deze kamer speelt. Een kamer die zelf iets speelt, wordt overgeslagen, en je krijgt een vraag voordat die meedoet.
+
+# Said over the switches when some rooms play together with this room already. { $rooms } is a list of room names.
+window-rooms-gather-already = Spelen hier al mee: { $rooms }.
+
+# The button under the switches. { $count } is how many rooms are switched on.
+window-rooms-do-gather = { $count ->
+    [one] Haal deze kamer hierheen
+   *[other] Haal { $count } kamers hierheen
+  }
+
+# The same button while no room is switched on: it can't be pressed yet.
+window-rooms-do-gather-none = Zet eerst kamers aan
+
+# The action that lets every room of a group of three or more play on its own, and what it does.
+window-rooms-dissolve = Laat elke kamer zelf spelen
+window-rooms-dissolve-note = Elke kamer van deze groep speelt weer zelf. De kamer die de groep leidt, houdt de muziek. Een kamer die met iets anders bezig is, blijft in de groep.
+window-dissolve-tip = Elke kamer van de groep speelt weer zelf.
+
+# Said at the top of the Rooms page while the action just tapped runs.
+window-rooms-working-dissolve = De groep wordt opgeheven...
+
+# The question after rooms were left out that could still join, if the person says yes. The sentences under it say what each room loses.
+window-gather-offer-title = Toch laten aansluiten?
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-playing = { $count ->
+    [one] { $rooms } speelt zelf iets. Als die kamer aansluit, stopt dat.
+   *[other] { $rooms } spelen zelf iets. Als die kamers aansluiten, stopt dat.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-tv = { $count ->
+    [one] { $rooms } staat op de tv. Als die kamer aansluit, gaat het tv-geluid daar uit.
+   *[other] { $rooms } staan op de tv. Als die kamers aansluiten, gaat het tv-geluid daar uit.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-line-in = { $count ->
+    [one] { $rooms } speelt van de line-in. Als die kamer aansluit, stopt dat geluid.
+   *[other] { $rooms } spelen van de line-in. Als die kamers aansluiten, stopt dat geluid.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-session = { $count ->
+    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, stopt de sessie en sonostune kan hem niet terugzetten.
+   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, stoppen de sessies en sonostune kan ze niet terugzetten.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-unreadable = { $count ->
+    [one] Kon niet zien wat { $rooms } speelt. Als die kamer aansluit, stopt wat daar speelt.
+   *[other] Kon niet zien wat { $rooms } spelen. Als die kamers aansluiten, stopt wat daar speelt.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+window-gather-offer-in-group = { $count ->
+    [one] { $rooms } speelt al samen met andere kamers. Als die kamer aansluit, gaat hij uit die groep.
+   *[other] { $rooms } spelen al samen met andere kamers. Als die kamers aansluiten, gaan ze uit die groepen.
+  }
+
+# The two answers to the question. { $count } is how many rooms would join.
+window-gather-offer-yes = { $count ->
+    [one] Haal deze kamer toch hierheen
+   *[other] Haal deze kamers toch hierheen
+  }
+window-gather-offer-no = Nee, sla ze over
+
+# What the answer says, in words for the window and the phone: no command to type. { $room } is a room name, { $lead } the room that leads the group, { $why } the reason from the speaker.
+window-gather-failed = Kon { $room } niet laten aansluiten bij { $lead } ({ $why }). Haal de kamer nog eens hierheen om het opnieuw te proberen.
+
+# { $rooms } is a list of room names. Said when the person stopped before every room was tried.
+window-gather-not-tried = Gestopt voordat { $rooms } kon aansluiten. Haal de kamers nog eens hierheen om verder te gaan.
+
+# { $room } is a room name.
+window-gather-tv-gone = Het tv-geluid van { $room } staat uit zolang de kamer in een groep zit. Haal de kamer uit de groep en kies daarna in de Sonos-app de tv om het terug te krijgen.
+
+# { $room } is the room that was left out.
+window-gather-left-cut-short = Een afgebroken actie heeft { $room } veranderd achtergelaten, dus die kamer is overgeslagen. Kies { $room } op de pagina Kamers: de kamer wordt teruggezet als hij opent. Haal hem daarna nog eens hierheen.
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names. { $button } is the name of a button on the Rooms page: keep it exactly as it is.
+window-gather-left-leads = { $count ->
+    [one] { $rooms } leidt andere kamers, en door aan te sluiten valt die groep uit elkaar, dus die is overgeslagen. Om de kamer eerst uit zijn groep te halen, kies je hem op de pagina Kamers en tik je op { $button }.
+   *[other] { $rooms } leiden andere kamers, en door aan te sluiten vallen die groepen uit elkaar, dus die zijn overgeslagen. Om de kamers eerst uit hun groep te halen, kies je elke kamer op de pagina Kamers en tik je op { $button }.
+  }
+
+# { $room } is the room that something cut short left changed. Nothing was changed.
+window-gather-note-pending = Een afgebroken actie heeft { $room } veranderd achtergelaten, dus er is niets veranderd. Kies { $room } op de pagina Kamers: de kamer wordt teruggezet als hij opent. Probeer het daarna opnieuw.
+
+# Nothing was changed: a room that was picked is gone from the network.
+window-gather-room-gone = Een van de kamers die je koos is nu niet te vinden, dus er is niets veranderd. Wacht even tot de lijst is bijgewerkt en kies de kamers dan opnieuw.
+
+# { $room } is the room that stays in the group. { $why } is the reason from the speaker.
+window-gather-leave-failed = Kon { $room } niet uit de groep halen ({ $why }). Probeer het opnieuw.
+
+# { $rooms } is a list of room names. Said when the person stopped before every room was tried.
+window-gather-leave-not-tried = Gestopt voordat { $rooms } kon vertrekken. Doe het nog eens om verder te gaan.
+
+# { $room } is the room that stays in the group.
+window-gather-stays-cut-short = Een afgebroken actie heeft { $room } veranderd achtergelaten, dus die blijft in de groep. Kies { $room } op de pagina Kamers: de kamer wordt teruggezet als hij opent.
