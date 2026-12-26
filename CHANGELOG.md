@@ -38,6 +38,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Smaller fixes
 
+- **Errors from the network and the speaker are in your language too.** A Dutch message could hold the computer's English words, such as "Connection refused (os error 61)". It now says what that means, for example that nothing answers at that address. The name of what the speaker was asked and its error numbers stay in the message, because they help in a bug report.
 - **A fade in on music that already plays no longer stays above a volume limit.** If the limit is lowered just as the fade is stopped or fails, the volume is brought down to the limit and the message says it is left at the volume limit. If the speaker does not answer for that, `sonostune recover` brings it down. When the limits can't be read at that moment, it keeps its note and the next start looks again.
 - **A room name with a line break or another control character can no longer mess up the terminal.** This holds for the command that `fade` and `sleep` print when a stop goes wrong, for `move`, and for the "this scene needs --anyway" message.
 

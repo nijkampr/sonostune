@@ -1896,6 +1896,24 @@ io-reason-disk-full = the disk is full
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
 io-reason-busy = another program is using it
 
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-slow = it took too long
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-no-answer-there = nothing answers at that address
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-no-way = it is off, or can't be reached from this network
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-no-network = this computer is not on a network
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-cut-off = the connection was cut off
+
+# A short reason, used inside other messages. Said when the computer's own reason is a common one.
+io-reason-port-taken = another program is using the port
+
 # A short reason, used inside other messages.
 store-reason-too-big = it is too big
 
@@ -2001,6 +2019,12 @@ upnp-address-changed = this computer's address changed
 
 # { $method } is GET, SUBSCRIBE or similar. { $path } is an address on the device. { $code } is a number.
 http-answered = { $method } { $path } answered HTTP { $code }
+
+# Used inside other messages. { $action } is the device's own name for what it was asked, such as SetVolume. { $http } is a number.
+http-action-failed = { $action } failed (HTTP { $http })
+
+# The same when the device gave its own error number too: { $code }.
+http-action-failed-code = { $action } failed (HTTP { $http }, UPnP { $code })
 
 # { $why } is the reason from the computer.
 discovery-cant-start = couldn't start looking for speakers on this network: { $why }

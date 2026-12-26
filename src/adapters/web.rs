@@ -166,6 +166,7 @@ fn said(link: &Link, e: Error) -> String {
         Error::HostNotFound => msg!("web-host-not-found", host = link.host.as_str()),
         Error::Tls(_) | Error::Rustls(_) | Error::Pem(_) => msg!("web-not-safe", host = link.host.as_str()),
         Error::Protocol(_) | Error::Http(_) | Error::LargeResponseHeader(..) => old_server(),
+        Error::Io(e) => msg!("web-cant-open", host = link.host.as_str(), why = crate::i18n::io_reason(&e)),
         e => msg!("web-cant-open", host = link.host.as_str(), why = e.to_string()),
     }
 }
@@ -220,7 +221,7 @@ fn icy_probe(link: &Link, end: Instant, allow_local: bool) -> R<Probe> {
         return Err(old_server().into());
     }
     let left = || end.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(slow);
-    let open = |e: std::io::Error| msg!("web-cant-open", host = link.host.as_str(), why = e.to_string());
+    let open = |e: std::io::Error| msg!("web-cant-open", host = link.host.as_str(), why = crate::i18n::io_reason(&e));
     // the lookup gets what is left of the check's time, not as long as the system takes
     let addrs = match crate::adapters::upnp::http::resolve_within(&link.host, link.port, left()?) {
         Ok(found) => found,

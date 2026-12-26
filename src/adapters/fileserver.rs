@@ -119,7 +119,7 @@ pub fn speaker_ip(speaker: &str) -> R<IpAddr> {
 /// Our address on the network that reaches `speaker` (no packets are sent).
 pub fn lan_ip_toward(speaker: &str) -> R<IpAddr> {
     let (host, port) = endpoint(speaker);
-    lan_ip_toward_ip(speaker_ip(speaker)?, port).map_err(|e| msg!("net-no-route", host = host, why = e.to_string()).into())
+    lan_ip_toward_ip(speaker_ip(speaker)?, port).map_err(|e| msg!("net-no-route", host = host, why = crate::i18n::reason(&*e)).into())
 }
 
 /// Like `lan_ip_toward`, for a speaker address that is already resolved.
@@ -381,7 +381,7 @@ fn start_waiting(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAd
     let ip = lan_ip_toward(speaker)?;
     // only on the network that leads to the speaker, not on every interface
     let listener = TcpListener::bind(SocketAddr::new(ip, 0))
-        .map_err(|e| msg!("file-cant-open-port", why = e.to_string()))?;
+        .map_err(|e| msg!("file-cant-open-port", why = crate::i18n::io_reason(&e)))?;
     let port = listener.local_addr()?.port();
     let token = secret()?;
     let urls: Vec<String> = items.iter().map(|(_, name)| format!("{}{port}/{token}/{}", base_url(ip), url_encode(name))).collect();

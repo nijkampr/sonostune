@@ -49,11 +49,11 @@ impl SoapError {
 
 impl fmt::Display for SoapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} failed (HTTP {}", self.action, self.http)?;
-        if let Some(c) = self.upnp {
-            write!(f, ", UPnP {c}")?;
-        }
-        write!(f, ")")
+        let (action, http) = (self.action.as_str(), self.http.to_string());
+        f.write_str(&match self.upnp {
+            Some(code) => msg!("http-action-failed-code", action = action, http = http, code = code.to_string()),
+            None => msg!("http-action-failed", action = action, http = http),
+        })
     }
 }
 
@@ -216,15 +216,16 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
     crate::adapters::demo::refuse_off_computer(host)?;
     let started = Instant::now();
     let slow = || msg!("http-slow", host = host);
+    let stopped = |e: std::io::Error| stopped(host, &e, slow);
     // the system's lookup has no time limit of its own: it gets what is left of the total
     let sa = match resolve_within(host, port, total) {
         Ok(found) => found.into_iter().next().ok_or_else(|| msg!("net-cant-find", host = host))?,
         Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Err(slow().into()),
-        Err(e) => return Err(e.into()),
+        Err(_) => return Err(msg!("net-cant-find", host = host).into()),
     };
-    let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
+    let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: crate::i18n::io_reason(&e) })?;
     s.set_write_timeout(Some(Duration::from_secs(6).min(total)))?;
-    s.write_all(raw)?;
+    s.write_all(raw).map_err(stopped)?;
     let mut buf = Vec::new();
     let mut piece = [0u8; 16 * 1024];
     loop {
@@ -241,8 +242,7 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Err(slow().into()),
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(stopped(e).into()),
         }
     }
     if buf.len() as u64 >= MAX_REPLY && !complete(&buf) {
@@ -252,6 +252,14 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
         return Err(msg!("http-cut-off", host = host).into());
     }
     Ok(buf)
+}
+
+/// A connection that broke off after it was made: too slow is said with `slow`, anything else is an answer that was cut off.
+pub(super) fn stopped(host: &str, e: &std::io::Error, slow: impl FnOnce() -> String) -> String {
+    match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => slow(),
+        _ => msg!("http-cut-off", host = host),
+    }
 }
 
 /// The answer's headers promise more body than arrived: the other side hung up part way.
@@ -477,6 +485,26 @@ mod tests {
     const ASK: &[u8] = b"GET / HTTP/1.1\r\n\r\n";
 
     #[test]
+    fn a_connection_that_breaks_off_is_told_without_the_computers_own_words() {
+        use std::io::{Error, ErrorKind};
+        for late in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+            assert_eq!(stopped("192.0.2.5", &Error::from(late), || "slow".into()), "slow");
+        }
+        for broken in [ErrorKind::ConnectionReset, ErrorKind::BrokenPipe] {
+            assert_eq!(stopped("192.0.2.5", &Error::from(broken), || "slow".into()), msg!("http-cut-off", host = "192.0.2.5"));
+        }
+    }
+
+    #[test]
+    fn a_closed_port_is_unreachable_and_says_so_without_the_computers_own_words() {
+        // bound and let go: nothing listens there
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(5), Duration::from_secs(8)).unwrap_err();
+        assert!(e.downcast_ref::<crate::app::ports::Unreachable>().is_some());
+        assert!(!e.to_string().contains("os error"), "{e}");
+    }
+
+    #[test]
     fn a_server_that_drips_a_byte_at_a_time_is_cut_off_at_the_total() {
         let port = serve_once(b"", Duration::from_secs(20), true);
         let t = Instant::now();
@@ -644,6 +672,10 @@ mod tests {
         let e = SoapError { action: "SetEQ".into(), http: 500, upnp: Some(402) };
         assert!(e.is_absent());
         assert_eq!(e.to_string(), "SetEQ failed (HTTP 500, UPnP 402)");
+        assert_eq!(crate::i18n::tests::in_language("nl", || e.to_string()), "SetEQ is mislukt (HTTP 500, UPnP 402)");
+        let bare = SoapError { action: "Play".into(), http: 500, upnp: None };
+        assert_eq!(bare.to_string(), "Play failed (HTTP 500)");
+        assert_eq!(crate::i18n::tests::in_language("nl", || bare.to_string()), "Play is mislukt (HTTP 500)");
         let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(e);
         assert_eq!(soap_error(boxed.as_ref()).and_then(|e| e.upnp), Some(402));
         let other: Box<dyn std::error::Error + Send + Sync> = "timed out".into();

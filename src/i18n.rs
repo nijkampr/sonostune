@@ -121,7 +121,7 @@ macro_rules! msg {
 }
 pub(crate) use msg;
 
-/// The reason an I/O error gives, in the language of this run. The common ones (not found, no permission, disk full, busy) are
+/// The reason an I/O error gives, in the language of this run. The common ones (a file, the disk or the network) are
 /// messages of their own, so a Dutch sentence does not hold the computer's English text; any other reason is passed on as the
 /// computer words it.
 pub fn io_reason(e: &std::io::Error) -> String {
@@ -131,8 +131,19 @@ pub fn io_reason(e: &std::io::Error) -> String {
         PermissionDenied => msg!("io-reason-no-permission"),
         StorageFull => msg!("io-reason-disk-full"),
         ResourceBusy => msg!("io-reason-busy"),
+        TimedOut => msg!("io-reason-slow"),
+        ConnectionRefused => msg!("io-reason-no-answer-there"),
+        HostUnreachable => msg!("io-reason-no-way"),
+        NetworkUnreachable | NetworkDown => msg!("io-reason-no-network"),
+        ConnectionReset | ConnectionAborted | BrokenPipe => msg!("io-reason-cut-off"),
+        AddrInUse => msg!("io-reason-port-taken"),
         _ => e.to_string(),
     }
+}
+
+/// The same for an error that may be an I/O error: any other error is already in its own words.
+pub fn reason(e: &(dyn std::error::Error + Send + Sync + 'static)) -> String {
+    e.downcast_ref::<std::io::Error>().map(io_reason).unwrap_or_else(|| e.to_string())
 }
 
 /// Items one after another with the language's separator: "a, b, c". The separator is a message, so a language can change it.
@@ -200,10 +211,22 @@ pub mod tests {
         let dutch: Vec<String> = tests::in_language("nl", || kinds.iter().map(|k| io_reason(&Error::from(*k))).collect());
         assert_eq!(dutch, ["het bestand of de map is er niet", "deze computer laat sonostune er niet bij", "de schijf is vol", "een ander programma gebruikt het"]);
         assert!(dutch.iter().all(|d| !d.contains("not found") && !d.contains("denied")));
+        let network = [ErrorKind::TimedOut, ErrorKind::ConnectionRefused, ErrorKind::HostUnreachable, ErrorKind::NetworkUnreachable, ErrorKind::NetworkDown, ErrorKind::ConnectionReset, ErrorKind::ConnectionAborted, ErrorKind::BrokenPipe, ErrorKind::AddrInUse];
+        let english: Vec<String> = network.iter().map(|k| io_reason(&Error::from(*k))).collect();
+        let (way, off, cut) = ("it is off, or can't be reached from this network", "this computer is not on a network", "the connection was cut off");
+        assert_eq!(english, ["it took too long", "nothing answers at that address", way, off, off, cut, cut, cut, "another program is using the port"]);
+        let dutch: Vec<String> = tests::in_language("nl", || network.iter().map(|k| io_reason(&Error::from(*k))).collect());
+        let (way, off, cut) = ("het staat uit, of is niet te bereiken vanaf dit netwerk", "deze computer zit niet op een netwerk", "de verbinding werd verbroken");
+        assert_eq!(dutch, ["het duurde te lang", "op dat adres antwoordt niets", way, off, off, cut, cut, cut, "een ander programma gebruikt de poort"]);
         // any other reason is the computer's own words
         let other = Error::other("the cable fell out");
         assert_eq!(io_reason(&other), "the cable fell out");
         assert_eq!(tests::in_language("nl", || io_reason(&other)), "the cable fell out");
+        // in a box: an I/O error is told apart by its type, any other keeps its text
+        let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(Error::from(ErrorKind::NetworkUnreachable));
+        assert_eq!(tests::in_language("nl", || reason(&*boxed)), off);
+        let text: Box<dyn std::error::Error + Send + Sync> = "no IP number".into();
+        assert_eq!(reason(&*text), "no IP number");
     }
 
     #[test]

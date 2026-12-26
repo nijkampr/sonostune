@@ -196,7 +196,7 @@ pub fn msearch_until(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: Socke
     }
     if socks.is_empty() {
         return Err(match last_error {
-            Some(e) => msg!("discovery-cant-start", why = e.to_string()).into(),
+            Some(e) => msg!("discovery-cant-start", why = crate::i18n::io_reason(&e)).into(),
             None => msg!("discovery-cant-start-bare").into(),
         });
     }
