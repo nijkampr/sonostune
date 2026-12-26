@@ -4097,7 +4097,7 @@ everywhere-resume-nothing = xx: I haven't paused anything, so there is nothing t
 everywhere-cant-reach = xx: Couldn't reach { $room }, so it may still be playing. Check that it is on and on the same network, then try again.
 
 # { $room } is a room name.
-everywhere-cant-reach-resume = xx: Couldn't reach { $room } to start it again. Check that it is on and on the same network, then run the same command again.
+everywhere-cant-reach-resume = xx: Couldn't reach { $room } to start it again. Check that it is on and on the same network, then try again.
 
 # { $room } is a room name. { $why } is what the speaker said, in words.
 everywhere-room-failed = xx: { $room }: { $why }

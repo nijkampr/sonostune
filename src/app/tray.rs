@@ -523,11 +523,13 @@ pub struct Worker<'a> {
     shown: Option<media_keys::Display>,
     /// Does the menu offer pause and resume for every room? Not in the demo.
     everywhere: bool,
+    /// When "pause everywhere" last paused every room with nothing to add, until a resume.
+    all_paused: Option<Instant>,
 }
 
 impl<'a> Worker<'a> {
     pub fn new(net: &'a dyn Network, store: &'a dyn Store, around: Around<'a>, open: &'a dyn Fn(Player) -> std::sync::Arc<dyn Speaker>) -> Worker<'a> {
-        Worker { net, store, around, open, sp: None, waiting: None, note: None, answering: false, found_at: None, keys_refused: None, shown: None, everywhere: true }
+        Worker { net, store, around, open, sp: None, waiting: None, note: None, answering: false, found_at: None, keys_refused: None, shown: None, everywhere: true, all_paused: None }
     }
 
     /// No pause or resume for every room: the demo has one made-up room and must never look for others.
@@ -647,7 +649,9 @@ impl<'a> Worker<'a> {
     }
 
     /// Carry out a click on the speaker or the choice of a room. What went wrong is kept as a note for the menu.
+    /// `now` is when the click came. The work can take long, so a note counts its time from the end of the work.
     pub fn click(&mut self, action: &Action, now: Instant) {
+        let began = Instant::now();
         let done = match (action, self.sp.clone()) {
             (Action::Keys(on), _) => self.store.save_media_keys(*on).map(|()| String::new()),
             (Action::Room(uuid), _) => choose(self.store, uuid).map(|p| {
@@ -661,6 +665,7 @@ impl<'a> Worker<'a> {
             (a, Some(sp)) if a.on_speaker() => perform(&*sp, self.store, &self.around, a),
             _ => return,
         };
+        let now = now + began.elapsed();
         match done {
             Ok(_) => self.note = None,
             Err(e) => self.note = Some((Note::Failed(clean_text(&control::window_text(&*e))), now)),
@@ -684,11 +689,14 @@ impl Worker<'_> {
 
     /// Pause or resume every room, and say in the menu what the use case said (a note, unless every room was simply done).
     fn everywhere_for(&mut self, which: pause_all::Which, now: Instant) {
+        let began = Instant::now();
         if !self.everywhere {
             self.note = Some((Note::Failed(msg!("demo-no-everywhere")), now));
             return;
         }
+        let just_paused = self.all_paused.take();
         let Some(found) = self.rooms_now() else {
+            let now = now + began.elapsed();
             let why = match which {
                 pause_all::Which::Pause => msg!("window-cant-see-rooms-pause"),
                 pause_all::Which::Resume => msg!("window-cant-see-rooms-resume"),
@@ -699,13 +707,18 @@ impl Worker<'_> {
         let speakers: Vec<Box<dyn Speaker>> = found.into_iter().map(|p| (self.around.open)(p)).collect();
         let rooms: Vec<&dyn Speaker> = speakers.iter().map(|s| &**s).collect();
         let report = pause_all::run(self.store, &rooms, self.around.ours, which, (self.around.now)());
+        let now = now + began.elapsed();
         match everywhere_note(&report) {
             Say::Note(text) => self.note = Some((Note::Report(text), now)),
-            Say::Clear => self.note = None,
+            Say::Clear => {
+                self.note = None;
+                self.all_paused = (which == pause_all::Which::Pause).then_some(now);
+            }
             // a second click on the same line, queued while the first one ran, finds nothing left to do: it must not push away
-            // what the first one said
+            // what the first one said, nor say that nothing plays when the first one has just paused it all
             Say::IfQuiet(text) => {
-                if self.note.is_none() {
+                self.all_paused = just_paused.filter(|at| now.saturating_duration_since(*at) < NOTE_FOR);
+                if self.note.is_none() && self.all_paused.is_none() {
                     self.note = Some((Note::Report(text), now));
                 }
             }
@@ -2048,6 +2061,86 @@ mod tests {
             assert!(!said.contains(&msg!("everywhere-nothing")), "{said}");
         });
         assert_eq!(d.actions(), ["pause"], "the second click pressed nothing again");
+    }
+
+    #[test]
+    fn a_second_click_after_a_clean_pause_does_not_say_that_nothing_plays() {
+        let all = [song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B")];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            let nothing = msg!("everywhere-nothing");
+            let t = Instant::now();
+            for _ in 0..3 {
+                w.click(&Action::PauseAll, t);
+                assert!(!texts(&w.refresh(t)).contains(&nothing), "the first click has just paused both rooms");
+            }
+            // long after, it is news again
+            let later = t + NOTE_FOR * 2;
+            w.click(&Action::PauseAll, later);
+            assert!(texts(&w.refresh(later)).contains(&nothing));
+        });
+        // a resume in between ends it too
+        let all = [song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B")];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            w.click(&Action::PauseAll, Instant::now());
+            w.click(&Action::ResumeAll, Instant::now());
+            for sp in &all {
+                keyed(sp, Play::Paused, Source::Queue);
+            }
+            w.click(&Action::PauseAll, Instant::now());
+            assert!(texts(&w.refresh(Instant::now())).contains(&msg!("everywhere-nothing")));
+        });
+    }
+
+    /// How long the slow parts of the next test take.
+    const SLOW: Duration = Duration::from_millis(80);
+
+    struct SlowNet(Flaky);
+    impl Network for SlowNet {
+        fn find(&self) -> R<Vec<Player>> {
+            std::thread::sleep(SLOW);
+            self.0.find()
+        }
+        fn resolve(&self, address: &str) -> R<Player> {
+            self.0.resolve(address)
+        }
+    }
+
+    #[test]
+    fn a_note_counts_its_time_from_the_end_of_the_work_and_not_from_the_click() {
+        let silent = song("Kitchen", "RINCON_B");
+        silent.fail_reads(true);
+        let all = [song("Living room", "RINCON_A"), silent];
+        // no room found, and a report: both after a slow search
+        for (found, says) in [(vec![], "every room"), (all.iter().map(|s| s.player().clone()).collect(), "Couldn't reach Kitchen")] {
+            let none_found = found.is_empty();
+            let (store, net) = (MemStore::default(), SlowNet(Flaky(std::sync::Mutex::new(found))));
+            run_house(&net, &store, &all, |w| {
+                let clicked = Instant::now();
+                w.click(&Action::PauseAll, clicked);
+                let (_, at) = w.note.clone().expect(says);
+                assert!(at >= clicked + SLOW, "nothing found: {none_found}");
+            });
+        }
+        // any other click that fails
+        let sp = song("Living room", "RINCON_A");
+        sp.fail_buttons(true);
+        let (store, net) = (MemStore::default(), house_of(&[sp.clone()]));
+        let slow_ours = |_: &dyn Speaker| {
+            std::thread::sleep(SLOW);
+            None
+        };
+        let none = Vec::new;
+        let open_other = |p: Player| -> Box<dyn Speaker> { Box::new(FakeSpeaker::with_player(p)) };
+        let mine = sp.clone();
+        let open = move |_: Player| -> Arc<dyn Speaker> { mine.clone() };
+        let mut w = Worker::new(&net, &store, Around { ours: &slow_ours, rooms: &none, open: &open_other, now: &|| AT }, &open);
+        w.refresh(Instant::now());
+        let clicked = Instant::now();
+        w.click(&Action::Pause, clicked);
+        let (_, at) = w.note.clone().expect("the button was refused");
+        assert!(at >= clicked + SLOW);
     }
 
     #[test]

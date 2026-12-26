@@ -4101,7 +4101,7 @@ everywhere-resume-nothing = Ik heb niets op pauze gezet, dus er valt niets te he
 everywhere-cant-reach = Kon { $room } niet bereiken, dus hij speelt misschien nog. Controleer of hij aanstaat en op hetzelfde netwerk zit en probeer het opnieuw.
 
 # { $room } is a room name.
-everywhere-cant-reach-resume = Kon { $room } niet bereiken om hem weer te starten. Controleer of hij aanstaat en op hetzelfde netwerk zit en voer hetzelfde commando opnieuw uit.
+everywhere-cant-reach-resume = Kon { $room } niet bereiken om hem weer te starten. Controleer of hij aanstaat en op hetzelfde netwerk zit en probeer het opnieuw.
 
 # { $room } is a room name. { $why } is what the speaker said, in words.
 everywhere-room-failed = { $room }: { $why }
