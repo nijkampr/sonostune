@@ -6298,6 +6298,12 @@ tray-reopen-failed = Opening sonostune from the Dock or Finder will not open the
 # The small remote's menu: the line with a tick that switches the keyboard's media keys (play, pause, next, previous) on or off.
 tray-keys = Media keys
 
+# The small remote's menu: pauses every room that plays, whichever room the icon controls. Shown when more than one room is known.
+tray-pause-everywhere = Pause everywhere
+
+# The small remote's menu: starts again the rooms "pause everywhere" paused. Shown while some wait for it.
+tray-resume-everywhere = Resume what I paused
+
 # The small remote's menu, under the media keys line when the system would not give them to us. { $why } is the system's reason.
 media-keys-refused = The media keys can't be used. The icon works as before, without them. To try again, switch the media keys off and on. The system says: { $why }
 

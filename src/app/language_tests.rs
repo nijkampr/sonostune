@@ -1631,7 +1631,7 @@ fn the_media_keys_say_everything_in_the_language() {
         assert!(marked(&keys_status(&store, false)));
         assert!(marked(&keys_off(&store).unwrap()));
         assert!(marked(&keys_off(&store).unwrap()), "off already");
-        let m = menu_with(&View::Looking, None, &KeysLine { on: true, refused: Some("why".into()) });
+        let m = menu_with(&View::Looking, None, &KeysLine { on: true, refused: Some("why".into()) }, &Default::default());
         let mut seen = 0;
         for e in &m {
             if let Entry::Check { text, .. } = e {
