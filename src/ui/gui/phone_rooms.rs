@@ -285,7 +285,7 @@ pub struct Model {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OfferShown {
     pub text: String,
-    pub ids: Vec<String>,
+    pub offer: crate::app::gather_window::Offer,
 }
 
 /// The button that started an action, said by what it is about.
@@ -337,7 +337,7 @@ pub struct Reply {
     /// Bring these rooms here (the ones that are switched on).
     pub gather: Option<Vec<String>>,
     /// Yes to the question: bring these rooms too, although what they play stops.
-    pub gather_anyway: Option<Vec<String>>,
+    pub gather_anyway: Option<crate::app::gather_window::Offer>,
     /// No to the question.
     pub gather_no: bool,
     /// Let every room of the group play on its own.
@@ -738,8 +738,8 @@ fn offer_block(ui: &mut egui::Ui, offer: &OfferShown, working: &Option<Working>,
     label(ui, &msg!("window-gather-offer-title"));
     ui.add(egui::Label::new(prose_sized(offer.text.clone(), 14.0).color(PAPER)).wrap());
     ui.add_space(8.0);
-    if do_button(ui, working, Key::GatherAnyway, &msg!("window-gather-offer-yes", count = (offer.ids.len() as i64))) {
-        reply.gather_anyway = Some(offer.ids.clone());
+    if do_button(ui, working, Key::GatherAnyway, &msg!("window-gather-offer-yes", count = (offer.offer.count() as i64))) {
+        reply.gather_anyway = Some(offer.offer.clone());
         reply.key = Some(Key::GatherAnyway);
     }
     if working.is_none() && phone_widgets::text_action(ui, &super::theme::capitalised(&msg!("window-gather-offer-no"))).clicked() {
@@ -1343,6 +1343,10 @@ mod tests {
 
     // ----- several rooms at once
 
+    fn one_offer(id: &str, name: &str) -> crate::app::gather_window::Offer {
+        crate::app::gather_window::Offer::new(vec![(id.into(), name.into(), crate::app::gather::Why::Playing)])
+    }
+
     /// The house for the gather tests: this room alone, and three rooms that could come (Den and Bedroom play together elsewhere, which does not stop them).
     fn lone_house(group: &[&str]) -> Vec<RoomLine> {
         let mut rooms: Vec<(&str, &str, RoomState, Vec<&str>)> = vec![("Demo room", "RINCON_HERE", RoomState::Playing, group.to_vec())];
@@ -1481,7 +1485,7 @@ mod tests {
 
     fn offer_model() -> Model {
         let mut m = gather_model(&[], &[], &["RINCON_K"]);
-        m.offer = Some(OfferShown { text: "Kitchen is playing something. Bringing it stops that.".into(), ids: vec!["RINCON_K".into()] });
+        m.offer = Some(OfferShown { text: "Kitchen is playing something. Bringing it stops that.".into(), offer: one_offer("RINCON_K", "Kitchen") });
         m
     }
 
@@ -1489,7 +1493,7 @@ mod tests {
     fn the_question_has_two_answers_and_each_one_is_its_own_reply() {
         let m = offer_model();
         let r = tap(&m, "Bring this room anyway", &mut Open::default()).expect("yes is there");
-        assert_eq!(r.gather_anyway, Some(vec!["RINCON_K".to_string()]));
+        assert_eq!(r.gather_anyway.map(|o| o.ids()), Some(vec!["RINCON_K".to_string()]));
         assert_eq!(r.key, Some(Key::GatherAnyway));
         assert!(!r.gather_no);
         let r = tap(&m, "No, leave them out", &mut Open::default()).expect("no is there");
@@ -1528,7 +1532,7 @@ mod tests {
                 }
                 m.actions.already = m.actions.already.iter().map(|n| format!("A room with a name {n} {n}")).collect();
             }
-            m.offer = Some(OfferShown { text: "Attic is playing something. Bringing it stops that. Den is playing from the TV. Bringing it ends what plays there.".into(), ids: vec!["RINCON_A".into()] });
+            m.offer = Some(OfferShown { text: "Attic is playing something. Bringing it stops that. Den is playing from the TV. Bringing it ends what plays there.".into(), offer: one_offer("RINCON_A", "Attic") });
             for open in [Open { actions: true, menu: Some(Menu::Gather) }, Open { actions: true, menu: None }] {
                 for language in ["en", "nl"] {
                     in_language(language, || {

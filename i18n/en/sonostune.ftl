@@ -7233,7 +7233,7 @@ cli-gather-no-ctrlc = Couldn't set up Ctrl-C ({ $why }), so nothing was changed.
 window-rooms-gather = Bring rooms here...
 
 # Under the action: what it does, said before you tap.
-window-rooms-gather-note = Switch on the rooms that should play together with this room. They play what this room plays. A room that plays something of its own is left out, and you are asked before it joins.
+window-rooms-gather-note = Switch on the rooms that should play together with this room. They play what this room plays. A room that plays something of its own, or plays with other rooms, is left out first, and you are asked before it joins.
 
 # Said over the switches when some rooms play together with this room already. { $rooms } is a list of room names.
 window-rooms-gather-already = Already playing here: { $rooms }.
@@ -7307,8 +7307,8 @@ window-gather-failed = Couldn't join { $room } to { $lead } ({ $why }). Bring it
 # { $rooms } is a list of room names. Said when the person stopped before every room was tried.
 window-gather-not-tried = Stopped before { $rooms } could join. Bring them again to go on.
 
-# { $room } is a room name.
-window-gather-tv-gone = { $room }'s TV sound is off while it is grouped. To get it back, take it out of the group, then choose TV in the Sonos app.
+# { $room } is a room name. { $button } is the name of a button on the Rooms page: keep it exactly as it is.
+window-gather-tv-gone = { $room }'s TV sound is off while it is grouped. To get it back, choose { $room } on the Rooms page and tap { $button }. Then choose TV in the Sonos app.
 
 # { $room } is the room that was left out.
 window-gather-left-cut-short = Something that was cut short has left { $room } changed, so it was left out. Choose { $room } on the Rooms page: it is put back when it opens. Then bring it again.

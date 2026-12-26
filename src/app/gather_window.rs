@@ -4,11 +4,12 @@
 //! the rooms named by their unit id (two rooms can have one name). Nothing here knows about egui.
 //!
 //! The first run never passes "anyway". When it leaves out rooms that "anyway" would bring, the answer carries an [Offer]; only a yes to
-//! that offer runs again, for exactly those rooms, with "anyway". A room that is busy, was left changed by something cut short or leads
+//! that offer runs again, for exactly those rooms and what each was said to lose. A room that would lose something else by now (the
+//! question can stay open for a while) is left out again, with a new question. A room that is busy, was left changed by something cut short or leads
 //! rooms that stay behind is never in an offer: nothing the person says brings it.
 
 use super::control;
-use super::gather::{self, Asked, Why};
+use super::gather::{self, Asked, Why, Yes};
 use super::playback::Open;
 use super::ports::{Speaker, Store};
 use crate::domain::now::clean_text;
@@ -80,9 +81,18 @@ fn said(text: String) -> Went {
 }
 
 /// Bring the rooms `picked` (unit ids) to the room `sp` controls. A room that is no longer on the network is refused before anything is
-/// sent. `anyway` is only for the second run, after a yes to an [Offer].
-#[allow(clippy::too_many_arguments)]
-pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store, picked: &[String], anyway: bool, stop: &AtomicBool) -> Went {
+/// sent.
+pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store, picked: &[String], stop: &AtomicBool) -> Went {
+    run(sp, rooms, open, store, picked, &Yes::No, stop)
+}
+
+/// The person said yes to `offer`: bring its rooms, each only if it still loses what the question said.
+pub fn gather_agreed(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store, offer: &Offer, stop: &AtomicBool) -> Went {
+    let yes = Yes::To(offer.rooms.iter().map(|(id, _, why)| (id.clone(), *why)).collect());
+    run(sp, rooms, open, store, &offer.ids(), &yes, stop)
+}
+
+fn run(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store, picked: &[String], yes: &Yes, stop: &AtomicBool) -> Went {
     let mut asked: Vec<&Player> = Vec::new();
     for id in picked {
         match rooms.iter().find(|p| p.uuid == *id) {
@@ -90,7 +100,7 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
             None => return said(msg!("window-gather-room-gone")),
         }
     }
-    let report = match gather::gather(sp, rooms, open, store, Asked::Named(picked), anyway, stop) {
+    let report = match gather::gather_as(sp, rooms, open, store, Asked::Named(picked), yes, stop) {
         Ok(r) => r,
         Err(e) => return said(control::window_text(&*e)),
     };
@@ -107,7 +117,7 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
             }
         })
         .collect();
-    Went { text: report.window_text(), ok: report.ok(), offer: (!anyway && !offer.is_empty()).then_some(Offer { rooms: offer }) }
+    Went { text: report.window_text(), ok: report.ok(), offer: (!offer.is_empty()).then_some(Offer { rooms: offer }) }
 }
 
 /// Every room of the group of the room `sp` controls plays on its own again, except the room that leads.
@@ -167,9 +177,12 @@ mod tests {
                 None => Box::new(self.sp.clone()),
             }
         }
-        fn go(&self, picked: &[&str], anyway: bool) -> Went {
+        fn go(&self, picked: &[&str]) -> Went {
             let picked: Vec<String> = picked.iter().map(|s| s.to_string()).collect();
-            gather(&*self.sp, &self.rooms, &self.open(), &*self.store, &picked, anyway, &NEVER)
+            gather(&*self.sp, &self.rooms, &self.open(), &*self.store, &picked, &NEVER)
+        }
+        fn yes(&self, offer: &Offer) -> Went {
+            gather_agreed(&*self.sp, &self.rooms, &self.open(), &*self.store, offer, &NEVER)
         }
         fn plays(&self, uuid: &str) {
             self.at(uuid).set_now(NowPlaying { state: Play::Playing, source: Source::Queue, ..NowPlaying::default() });
@@ -184,7 +197,7 @@ mod tests {
     #[test]
     fn rooms_that_are_picked_join_and_the_answer_names_no_command() {
         let h = House::new();
-        let w = h.go(&["RINCON_K", "RINCON_B"], false);
+        let w = h.go(&["RINCON_K", "RINCON_B"]);
         assert!(w.ok && w.offer.is_none(), "{w:?}");
         assert_eq!(w.text, "Kitchen and Bath joined Living Room.\nLiving Room now plays together with Kitchen and Bath.");
         assert_eq!(h.sp.changes(), ["RINCON_K joins RINCON_L", "RINCON_B joins RINCON_L"]);
@@ -194,7 +207,7 @@ mod tests {
     fn a_room_that_plays_is_left_out_and_offered_and_only_a_yes_brings_it() {
         let h = House::new();
         h.plays("RINCON_K");
-        let w = h.go(&["RINCON_K", "RINCON_B"], false);
+        let w = h.go(&["RINCON_K", "RINCON_B"]);
         assert!(!w.ok);
         assert_eq!(h.sp.changes(), ["RINCON_B joins RINCON_L"], "the first run never brings a room that plays");
         let offer = w.offer.expect("an offer");
@@ -202,8 +215,8 @@ mod tests {
         assert_eq!(offer.text(), "Kitchen plays something of its own. If it joins, that stops.");
         assert!(w.text.contains("Kitchen is playing something, and joining would stop it, so it was left out."), "{}", w.text);
         assert!(!names_a_command(&w.text) && !w.text.contains("anyway"), "{}", w.text);
-        // the yes: exactly the rooms of the offer, with anyway, and nothing more to ask
-        let again = h.go(&["RINCON_K"], true);
+        // the yes: exactly the rooms of the offer, and nothing more to ask
+        let again = h.yes(&offer);
         assert!(again.ok && again.offer.is_none(), "{again:?}");
         assert_eq!(h.sp.changes(), ["RINCON_B joins RINCON_L", "RINCON_K joins RINCON_L"]);
     }
@@ -214,7 +227,7 @@ mod tests {
         h.plays("RINCON_K");
         h.at("RINCON_B").set_now(NowPlaying { state: Play::Stopped, source: Source::Tv, ..NowPlaying::default() });
         h.at("RINCON_D").set_now(NowPlaying { state: Play::Stopped, source: Source::LineIn, ..NowPlaying::default() });
-        let offer = h.go(&["RINCON_K", "RINCON_B", "RINCON_D"], false).offer.unwrap();
+        let offer = h.go(&["RINCON_K", "RINCON_B", "RINCON_D"]).offer.unwrap();
         assert_eq!(offer.count(), 3);
         assert_eq!(offer.text(), "Kitchen plays something of its own. If it joins, that stops.\nBath is set to the TV. If it joins, the TV sound goes off there.\nDen plays from its line-in. If it joins, that sound stops.");
         // a room in another group, a session and a room that can't be read each have their own sentence
@@ -222,16 +235,16 @@ mod tests {
         h.sp.set_coordinator("RINCON_K", "RINCON_D");
         h.at("RINCON_B").plays_session("x-sonos-vli:RINCON_B:2,spotify:abc");
         h.at("RINCON_B").set_now(NowPlaying { state: Play::Paused, source: Source::Spotify, ..NowPlaying::default() });
-        let offer = h.go(&["RINCON_K", "RINCON_B"], false).offer.unwrap();
+        let offer = h.go(&["RINCON_K", "RINCON_B"]).offer.unwrap();
         assert_eq!(offer.text(), "Bath holds a session from another app (the Spotify app or AirPlay). If it joins, the session ends and sonostune can't put it back.\nKitchen plays together with other rooms already. If it joins, it leaves that group.");
         let h = House::new();
         h.at("RINCON_K").fail_read_answer(true);
-        assert_eq!(h.go(&["RINCON_K"], false).offer.unwrap().text(), "Couldn't see what Kitchen is playing. If it joins, whatever it plays stops.");
+        assert_eq!(h.go(&["RINCON_K"]).offer.unwrap().text(), "Couldn't see what Kitchen is playing. If it joins, whatever it plays stops.");
         // rooms with the same loss share one sentence, in the plural
         let h = House::new();
         h.plays("RINCON_K");
         h.plays("RINCON_B");
-        assert_eq!(h.go(&["RINCON_K", "RINCON_B"], false).offer.unwrap().text(), "Kitchen and Bath play something of their own. If they join, that stops.");
+        assert_eq!(h.go(&["RINCON_K", "RINCON_B"]).offer.unwrap().text(), "Kitchen and Bath play something of their own. If they join, that stops.");
     }
 
     #[test]
@@ -239,20 +252,20 @@ mod tests {
         // it leads other rooms
         let h = House::new();
         h.sp.set_coordinator("RINCON_B", "RINCON_K");
-        let w = h.go(&["RINCON_K"], false);
+        let w = h.go(&["RINCON_K"]);
         assert!(w.offer.is_none() && !w.ok, "{w:?}");
         assert!(w.text.contains("Kitchen leads other rooms") && w.text.contains("tap Leave the group"), "{}", w.text);
         assert!(!names_a_command(&w.text), "{}", w.text);
         // busy
         let h = House::new();
         h.store.hold_by_clock("RINCON_B");
-        let w = h.go(&["RINCON_B"], false);
+        let w = h.go(&["RINCON_B"]);
         assert!(w.offer.is_none() && !w.ok, "{w:?}");
         // something cut short left it changed
         let h = House::new();
         let note = crate::domain::note::Note { room: "RINCON_D".into(), name: "Den".into(), since: crate::app::recover::unix_now(), job: crate::domain::note::Job::Auto { before: Default::default(), wrote: Default::default(), group: None, played: None } };
         h.store.save_note(&note).unwrap();
-        let w = h.go(&["RINCON_D"], false);
+        let w = h.go(&["RINCON_D"]);
         assert!(w.offer.is_none() && !w.ok, "{w:?}");
         assert!(w.text.contains("Choose Den on the Rooms page") && !names_a_command(&w.text), "{}", w.text);
         assert!(h.sp.changes().is_empty());
@@ -263,9 +276,60 @@ mod tests {
         let h = House::new();
         h.plays("RINCON_K");
         h.sp.set_coordinator("RINCON_B", "RINCON_D");
-        let again = h.go(&["RINCON_K", "RINCON_B"], true);
+        let offer = h.go(&["RINCON_K", "RINCON_B"]).offer.unwrap();
+        let again = h.yes(&offer);
         assert!(again.offer.is_none());
         assert!(again.ok, "{again:?}");
+    }
+
+    #[test]
+    fn a_yes_is_only_for_what_the_question_said_a_room_that_loses_something_else_by_now_is_asked_about_again() {
+        // the question stayed open: Kitchen played from its queue, and now holds a session that can't be put back
+        let h = House::new();
+        h.plays("RINCON_K");
+        h.plays("RINCON_B");
+        let offer = h.go(&["RINCON_K", "RINCON_B"]).offer.unwrap();
+        h.at("RINCON_K").plays_session("x-sonos-vli:RINCON_K:2,spotify:abc");
+        h.at("RINCON_K").set_now(NowPlaying { state: Play::Paused, source: Source::Spotify, ..NowPlaying::default() });
+        let w = h.yes(&offer);
+        assert_eq!(h.sp.changes(), ["RINCON_B joins RINCON_L"], "Bath still plays what it played, Kitchen does not");
+        assert!(!w.ok, "{w:?}");
+        let next = w.offer.expect("a new question");
+        assert_eq!(next.ids(), ["RINCON_K"]);
+        assert!(next.text().contains("the session ends and sonostune can't put it back"), "{}", next.text());
+        assert!(h.yes(&next).ok);
+        assert_eq!(h.sp.changes(), ["RINCON_B joins RINCON_L", "RINCON_K joins RINCON_L"]);
+        // now on the TV, in another group, or not to be read: each is a loss of its own
+        type Change = fn(&House);
+        let changes: [(Change, &str); 3] = [
+            (|h| h.at("RINCON_K").set_now(NowPlaying { state: Play::Stopped, source: Source::Tv, ..NowPlaying::default() }), "the TV sound goes off"),
+            (|h| h.sp.set_coordinator("RINCON_K", "RINCON_D"), "it leaves that group"),
+            (|h| h.at("RINCON_K").fail_read_answer(true), "Couldn't see what Kitchen is playing"),
+        ];
+        for (change, said) in changes {
+            let h = House::new();
+            h.plays("RINCON_K");
+            let offer = h.go(&["RINCON_K"]).offer.unwrap();
+            change(&h);
+            let w = h.yes(&offer);
+            assert!(h.sp.changes().is_empty(), "{said}");
+            assert!(w.offer.expect("a new question").text().contains(said), "{said}");
+        }
+        // the yes to the TV sound of one room is not a yes to the TV sound of another
+        let h = House::new();
+        h.plays("RINCON_K");
+        h.at("RINCON_B").set_now(NowPlaying { state: Play::Stopped, source: Source::Tv, ..NowPlaying::default() });
+        let offer = h.go(&["RINCON_K", "RINCON_B"]).offer.unwrap();
+        h.at("RINCON_K").set_now(NowPlaying { state: Play::Stopped, source: Source::Tv, ..NowPlaying::default() });
+        let w = h.yes(&offer);
+        assert_eq!(h.sp.changes(), ["RINCON_B joins RINCON_L"]);
+        assert_eq!(w.offer.expect("a new question").ids(), ["RINCON_K"]);
+        // a room that stopped by itself has nothing to lose: it joins
+        let h = House::new();
+        h.plays("RINCON_K");
+        let offer = h.go(&["RINCON_K"]).offer.unwrap();
+        h.at("RINCON_K").set_now(quiet());
+        assert!(h.yes(&offer).ok);
     }
 
     #[test]
@@ -278,7 +342,7 @@ mod tests {
         h.plays("RINCON_K");
         h.plays("RINCON_K2");
         h.plays("RINCON_D");
-        let w = h.go(&["RINCON_K", "RINCON_K2", "RINCON_D"], false);
+        let w = h.go(&["RINCON_K", "RINCON_K2", "RINCON_D"]);
         let offer = w.offer.unwrap();
         assert_eq!(offer.ids(), ["RINCON_D"], "only the room whose name is its own");
         assert!(w.text.contains("Kitchen, Kitchen and Den are playing something"), "{}", w.text);
@@ -287,7 +351,7 @@ mod tests {
     #[test]
     fn a_room_that_is_gone_refuses_the_whole_run_before_anything_is_sent() {
         let h = House::new();
-        let w = h.go(&["RINCON_K", "RINCON_GONE"], false);
+        let w = h.go(&["RINCON_K", "RINCON_GONE"]);
         assert!(!w.ok && w.offer.is_none());
         assert_eq!(w.text, "One of the rooms you picked can't be found now, so nothing was changed. Wait a moment for the list to update, then pick the rooms again.");
         assert!(h.sp.changes().is_empty());
@@ -298,7 +362,7 @@ mod tests {
         let h = House::new();
         let stop = AtomicBool::new(true);
         let picked = vec!["RINCON_K".to_string(), "RINCON_B".to_string()];
-        let w = gather(&*h.sp, &h.rooms, &h.open(), &*h.store, &picked, false, &stop);
+        let w = gather(&*h.sp, &h.rooms, &h.open(), &*h.store, &picked, &stop);
         assert!(!w.ok && h.sp.changes().is_empty());
         assert!(w.text.contains("Stopped before Kitchen and Bath could join. Bring them again to go on."), "{}", w.text);
         assert!(!names_a_command(&w.text));
@@ -316,7 +380,7 @@ mod tests {
     fn a_room_that_failed_to_join_is_said_without_a_command() {
         let h = House::new();
         h.sp.fail_join(true);
-        let w = h.go(&["RINCON_K"], false);
+        let w = h.go(&["RINCON_K"]);
         assert!(!w.ok && w.text.contains("Couldn't join Kitchen to Living Room") && w.text.contains("Bring it again"), "{}", w.text);
         assert!(!names_a_command(&w.text));
     }
@@ -325,8 +389,9 @@ mod tests {
     fn a_room_that_lost_the_tv_sound_says_what_to_press() {
         let h = House::new();
         h.at("RINCON_K").set_now(NowPlaying { state: Play::Stopped, source: Source::Tv, ..NowPlaying::default() });
-        let w = h.go(&["RINCON_K"], true);
-        assert!(w.text.contains("Kitchen's TV sound is off while it is grouped. To get it back, take it out of the group, then choose TV in the Sonos app."), "{}", w.text);
+        let offer = h.go(&["RINCON_K"]).offer.unwrap();
+        let w = h.yes(&offer);
+        assert!(w.text.contains("Kitchen's TV sound is off while it is grouped. To get it back, choose it on the Rooms page and tap Leave the group. Then choose TV in the Sonos app."), "{}", w.text);
         assert!(!names_a_command(&w.text));
     }
 
@@ -335,7 +400,7 @@ mod tests {
         let h = House::new();
         let note = crate::domain::note::Note { room: "RINCON_L".into(), name: "Living Room".into(), since: crate::app::recover::unix_now(), job: crate::domain::note::Job::Auto { before: Default::default(), wrote: Default::default(), group: None, played: None } };
         h.store.save_note(&note).unwrap();
-        let w = h.go(&["RINCON_K"], false);
+        let w = h.go(&["RINCON_K"]);
         assert!(!w.ok);
         assert!(w.text.starts_with("Something that was cut short has left Living Room changed, so nothing was changed.") && !names_a_command(&w.text), "{}", w.text);
         assert!(h.sp.changes().is_empty());

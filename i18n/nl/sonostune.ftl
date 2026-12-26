@@ -7307,7 +7307,7 @@ cli-gather-no-ctrlc = Kon Ctrl-C niet instellen ({ $why }), dus er is niets vera
 window-rooms-gather = Kamers hierheen halen...
 
 # Under the action: what it does, said before you tap.
-window-rooms-gather-note = Zet de kamers aan die samen met deze kamer moeten spelen. Ze spelen wat deze kamer speelt. Een kamer die zelf iets speelt, wordt overgeslagen, en je krijgt een vraag voordat die meedoet.
+window-rooms-gather-note = Zet de kamers aan die samen met deze kamer moeten spelen. Ze spelen wat deze kamer speelt. Een kamer die zelf iets speelt of al met andere kamers samen speelt, wordt eerst overgeslagen, en je krijgt een vraag voordat die meedoet.
 
 # Said over the switches when some rooms play together with this room already. { $rooms } is a list of room names.
 window-rooms-gather-already = Spelen hier al mee: { $rooms }.
@@ -7381,8 +7381,8 @@ window-gather-failed = Kon { $room } niet laten aansluiten bij { $lead } ({ $why
 # { $rooms } is a list of room names. Said when the person stopped before every room was tried.
 window-gather-not-tried = Gestopt voordat { $rooms } kon aansluiten. Haal de kamers nog eens hierheen om verder te gaan.
 
-# { $room } is a room name.
-window-gather-tv-gone = Het tv-geluid van { $room } staat uit zolang de kamer in een groep zit. Haal de kamer uit de groep en kies daarna in de Sonos-app de tv om het terug te krijgen.
+# { $room } is a room name. { $button } is the name of a button on the Rooms page: keep it exactly as it is.
+window-gather-tv-gone = Het tv-geluid van { $room } staat uit zolang de kamer in een groep zit. Om het terug te krijgen, kies je de kamer op de pagina Kamers en tik je op { $button }. Kies daarna in de Sonos-app de tv.
 
 # { $room } is the room that was left out.
 window-gather-left-cut-short = Een afgebroken actie heeft { $room } veranderd achtergelaten, dus die kamer is overgeslagen. Kies { $room } op de pagina Kamers: de kamer wordt teruggezet als hij opent. Haal hem daarna nog eens hierheen.

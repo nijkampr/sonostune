@@ -167,7 +167,7 @@ impl Gathered {
         for room in &self.tv_off {
             lines.push(match voice {
                 Voice::Command => msg!("gather-tv-gone", room = room.as_str(), ungroup = ungroup_command(room), tv = format!("sonostune {} tv", regroup::option("--room", room))),
-                Voice::Window => msg!("window-gather-tv-gone", room = room.as_str()),
+                Voice::Window => msg!("window-gather-tv-gone", room = room.as_str(), button = msg!("window-rooms-leave")),
             });
         }
         lines.push(group_line(lead, self.group.as_deref()));
@@ -290,13 +290,35 @@ fn layout(sp: &dyn Speaker, rooms: &[Player], me: &Player) -> R<HashMap<String, 
     Ok(leads)
 }
 
+/// Which rooms the person lets join although they lose something.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Yes {
+    /// None: such a room is left out.
+    No,
+    /// All of them, whatever they lose (`--anyway`).
+    ToAll,
+    /// These rooms (unit ids), each for the loss it was asked about and no other: a room that plays something else by now (a session that
+    /// can't be put back, where it was the queue) is left out again.
+    To(Vec<(String, Why)>),
+}
+
+impl Yes {
+    fn to(&self, uuid: &str, why: Why) -> bool {
+        match self {
+            Yes::No => false,
+            Yes::ToAll => true,
+            Yes::To(asked) => asked.iter().any(|(id, w)| id == uuid && *w == why),
+        }
+    }
+}
+
 /// What stops a room that is on its own from joining, and whether it shows the TV. `Err` is the reason; `Ok(true)` is a TV room
-/// that goes along because of `--anyway`.
-fn own_state(room: &Player, open: Open, anyway: bool) -> Result<bool, Why> {
+/// that goes along because the person said yes to that.
+fn own_state(room: &Player, open: Open, yes: &Yes) -> Result<bool, Why> {
     let speaker = open(room.clone());
     let n = match playback::now(&*speaker, None) {
         Ok(n) => n,
-        Err(_) if anyway => return Ok(false),
+        Err(_) if yes.to(&room.uuid, Why::Unreadable) => return Ok(false),
         Err(_) => return Err(Why::Unreadable),
     };
     let why = match n.source {
@@ -307,7 +329,7 @@ fn own_state(room: &Player, open: Open, anyway: bool) -> Result<bool, Why> {
         _ => None,
     };
     match why {
-        Some(w) if !anyway => Err(w),
+        Some(w) if !yes.to(&room.uuid, w) => Err(w),
         _ => Ok(n.source == Source::Tv),
     }
 }
@@ -319,6 +341,12 @@ fn own_state(room: &Player, open: Open, anyway: bool) -> Result<bool, Why> {
 /// the answer says which.
 #[allow(clippy::too_many_arguments)]
 pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store, asked: Asked, anyway: bool, stop: &AtomicBool) -> R<Gathered> {
+    gather_as(sp, rooms, open, store, asked, if anyway { &Yes::ToAll } else { &Yes::No }, stop)
+}
+
+/// `gather` for a person who was asked about each room first: see [Yes].
+#[allow(clippy::too_many_arguments)]
+pub fn gather_as(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store, asked: Asked, yes: &Yes, stop: &AtomicBool) -> R<Gathered> {
     let me = sp.player();
     let mine = clean_text(&me.room);
     // who is asked: every refusal about a name is made here, before anything is sent
@@ -357,7 +385,7 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
         return Err(msg!("group-cant-check", room = mine.as_str()).into());
     }
     let leads_others = |leads: &HashMap<String, String>, uuid: &str| rooms.iter().any(|q| q.uuid != uuid && leads.get(&q.uuid).is_some_and(|l| l == uuid));
-    if anyway {
+    if !matches!(yes, Yes::No) {
         // a room that leads others comes after them: when they all came along it leads nobody any more and can join too
         wanted.sort_by_key(|c| leads_others(&leads, &c.uuid));
     }
@@ -381,9 +409,9 @@ pub fn gather(sp: &dyn Speaker, rooms: &[Player], open: Open, store: &dyn Store,
         } else if leads_others(&leads, &c.uuid) {
             Err(Why::LeadsOthers)
         } else if theirs != c.uuid {
-            if anyway { Ok(false) } else { Err(Why::InGroup) }
+            if yes.to(&c.uuid, Why::InGroup) { Ok(false) } else { Err(Why::InGroup) }
         } else {
-            own_state(c, open, anyway)
+            own_state(c, open, yes)
         };
         let was_tv = match verdict {
             Ok(tv) => tv,
