@@ -70,7 +70,7 @@ pub(super) fn json_panic_hook() {
 pub(super) fn events_json(room: Option<&str>, initial: bool) {
     json_panic_hook();
     if let Err(e) = events_cmd(room, true, initial) {
-        say_line(&json::error_from(code_of(&*e), &e.to_string()));
+        say_line(&json::error_of(&*e, &e.to_string()));
         std::process::exit(1);
     }
 }
@@ -86,7 +86,7 @@ pub(super) fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
             None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
                 // already an answer of its own, with the fields of what happened
                 Some(s) => s.0.clone(),
-                None => json::error_from(code_of(&*e), &with_guard(&*e, e.to_string())),
+                None => json::error_of(&*e, &with_guard(&*e, e.to_string())),
             }),
         },
     };

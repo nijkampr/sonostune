@@ -104,7 +104,7 @@ $ sonostune --room Kitchen --json play --playlist Focus --yes
 
 ```
 $ sonostune --json queue clear
-{"version":1,"error":{"message":"This empties the queue in Living Room (12 tracks).","what_to_do":"It can't be put back. sonostune doesn't ask questions with --json, so nothing was changed. To go on, add --yes (or -y).","code":"needs_yes"}}
+{"version":1,"error":{"message":"This empties the queue in Living Room (12 tracks). It can't be put back.","what_to_do":"sonostune doesn't ask questions with --json, so nothing was changed. To go on, add --yes (or -y).","code":"needs_yes"}}
 ```
 
 A wrong mix of options (`play --favourite 1 --add --yes`, a web link with `--queue`) gives the same error as in plain text, and a track number that isn't in the queue is said before anything is asked.

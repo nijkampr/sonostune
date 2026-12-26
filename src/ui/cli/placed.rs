@@ -73,7 +73,7 @@ pub(super) fn ask_on_terminal(_what: &str, question: &str) -> R<bool> {
 /// `--json` never asks, not even at a terminal (a question on the screen would break the one line of JSON). Nothing has
 /// changed, and the error says what would happen and to add --yes.
 pub(super) fn never_ask(what: &str, _question: &str) -> R<bool> {
-    Err(Coded::boxed(Code::NeedsYes, msg!("cli-json-needs-yes", what = what)))
+    Err(Box::new(Unasked { notice: what.to_string(), advice: msg!("cli-json-needs-yes") }))
 }
 
 #[cfg(test)]
@@ -158,6 +158,20 @@ mod tests {
         // an empty queue loses nothing, so there is nothing to ask
         let (empty, lead) = lone();
         assert_eq!(as_json(&empty, &lead, true, "2", false).unwrap()["ok"], true);
+    }
+
+    /// Titles and room names have full stops of their own, and a list of tracks has lines: what would happen is told whole.
+    #[test]
+    fn a_name_with_a_full_stop_is_never_cut_in_the_needs_yes_answer() {
+        let what = "This takes 2 tracks out of the queue in Dr. Who:\n  2  Mr. Blue Sky\n  3  St. Elmo\nThey can't be put back.";
+        let e = never_ask(what, "").unwrap_err();
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+        let line = json::error_of(&*e, &e.to_string());
+        assert!(!line.contains('\n'), "one line: {line}");
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["error"]["message"], what);
+        assert_eq!(v["error"]["what_to_do"], "sonostune doesn't ask questions with --json, so nothing was changed. To go on, add --yes (or -y).");
+        assert_eq!(v["error"]["code"], "needs_yes");
     }
 
     #[test]

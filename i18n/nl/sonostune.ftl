@@ -3303,8 +3303,8 @@ cli-queue-help = Typ q en Enter om te stoppen met het delen van je nummers. Sla 
 # --yes and -y are options: keep them as they are.
 cli-needs-yes = Hier is een ja voor nodig en er is niemand om het te vragen. Voeg --yes (of -y) toe. sonostune leest geen antwoorden uit een pijp.
 
-# { $what } says what the command would do. --json, --yes and -y are options: keep them as they are.
-cli-json-needs-yes = { $what } sonostune stelt geen vragen met --json, dus er is niets veranderd. Wil je doorgaan, voeg dan --yes (of -y) toe.
+# Said after what the command would do. --json, --yes and -y are options: keep them as they are.
+cli-json-needs-yes = sonostune stelt geen vragen met --json, dus er is niets veranderd. Wil je doorgaan, voeg dan --yes (of -y) toe.
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-say-what = wat moet ik zeggen? Voeg een paar woorden toe, bijvoorbeeld: { $command }

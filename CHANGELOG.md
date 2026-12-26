@@ -23,6 +23,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **`--json` works with the commands that put music on the speaker or change the queue.** These are `play --favourite`, `play --playlist` (also with `--add` or `--next`), `play` with a web link, `queue play`, `queue remove`, `queue move`, `queue clear`, `queue save`, and `library` with `--play` or `--add`. The answer has `ok`, `message`, `room` (the room that leads the group when yours plays together with another), `note` (whose queue was used and what else the plain command says), `title`, `tracks` and `position`. Nothing else is printed. `play` with a file, a folder, a playlist file or `--queue` still refuses `--json`, because sonostune serves those files while they play.
 - **`--json` never asks a question, also at a terminal.** Where the plain command asks first (replacing a queue that holds songs, removing, moving or emptying tracks, saving under a name a Sonos playlist already has), nothing changes without `--yes`, and the answer is the error `needs_yes`. It says what would happen and to add `--yes`.
+- **A name with a full stop stays whole in a `--json` error.** With a track called "Mr. Blue Sky" the `message` used to stop after "Mr." and the rest went to `what_to_do`.
 - **The refusal says what is left.** It no longer calls these commands a change to the queue. `play` is refused for a file or a folder only, and the list in [Scripts](docs/scripts.md) says so.
 
 ### Pause everywhere is quicker

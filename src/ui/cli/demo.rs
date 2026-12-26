@@ -357,7 +357,7 @@ pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
         if json {
             let line = match e.downcast_ref::<json::Structured>() {
                 Some(s) => s.0.clone(),
-                None => json::error_from(code_of(&*e), &e.to_string()),
+                None => json::error_of(&*e, &e.to_string()),
             };
             say_line(&mark_json(&line));
         } else {

@@ -117,6 +117,22 @@ impl std::fmt::Display for Coded {
 
 impl std::error::Error for Coded {}
 
+/// A command that would ask a question where nobody can be asked (`--json`). It keeps what the change would do apart from what to do
+/// about it: the notice holds titles and rooms, which can have a full stop of their own ("Mr. Blue Sky"), so it is never cut in two.
+#[derive(Debug)]
+pub struct Unasked {
+    pub notice: String,
+    pub advice: String,
+}
+
+impl std::fmt::Display for Unasked {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{} {}", self.notice, self.advice)
+    }
+}
+
+impl std::error::Error for Unasked {}
+
 /// A refusal that has its own words for the window and the phone, which name no command, option or file where the command line does.
 /// Found by type: `control::window_text` gives `window`, `Display` (the command line) gives `command_line`.
 #[derive(Debug)]
@@ -166,6 +182,8 @@ pub fn code_of(e: &(dyn std::error::Error + 'static)) -> Code {
         c.0
     } else if let Some(w) = e.downcast_ref::<Worded>() {
         w.code
+    } else if e.downcast_ref::<Unasked>().is_some() {
+        Code::NeedsYes
     } else if e.downcast_ref::<Searched>().is_some() {
         Code::NoSpeaker
     } else if e.downcast_ref::<super::session::CantPutBack>().is_some() || e.downcast_ref::<super::session::CantPutBackMany>().is_some() {

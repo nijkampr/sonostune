@@ -3308,8 +3308,8 @@ cli-queue-help = Type q and Enter to stop sharing your songs. Skip tracks in the
 # --yes and -y are options: keep them as they are.
 cli-needs-yes = This needs a yes, and there is no one here to ask. Add --yes (or -y). sonostune doesn't read answers from a pipe.
 
-# { $what } says what the command would do. --json, --yes and -y are options: keep them as they are.
-cli-json-needs-yes = { $what } sonostune doesn't ask questions with --json, so nothing was changed. To go on, add --yes (or -y).
+# Said after what the command would do. --json, --yes and -y are options: keep them as they are.
+cli-json-needs-yes = sonostune doesn't ask questions with --json, so nothing was changed. To go on, add --yes (or -y).
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-say-what = say what? Add some words, for example: { $command }

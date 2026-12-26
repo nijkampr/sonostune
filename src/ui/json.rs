@@ -11,7 +11,7 @@ use std::time::Duration;
 use serde::Serialize;
 
 use crate::app::alarms::Listing;
-use crate::app::coded::Code;
+use crate::app::coded::{code_of, Code, Unasked};
 use crate::app::events::Change;
 use crate::app::library::View;
 use crate::domain::battery::{Power, Reading};
@@ -314,19 +314,41 @@ pub fn error_from(code: Code, text: &str) -> String {
     error(code, &message, &what_to_do)
 }
 
+/// The error object of a failed command; `text` is what the error says. An error that keeps its two halves apart gives them as they are.
+pub fn error_of(e: &(dyn std::error::Error + 'static), text: &str) -> String {
+    match e.downcast_ref::<Unasked>() {
+        Some(u) => error(Code::NeedsYes, &u.notice, &u.advice),
+        None => error_from(code_of(e), text),
+    }
+}
+
 /// Where the first sentence ends, in any language: a closing mark, then a space or a line break and then
 /// anything but a lower case letter. A language without capitals goes on with its own letters, so only a
 /// lower case letter (an abbreviation like "e.g. this") says the sentence is not over. A mark of the
 /// languages that write no space between sentences ends it where it stands. "192.168.1.20" has no space
-/// after its dots, and "3.5" none either. The marks are the ones `i18n::sentence` knows.
+/// after its dots, and "3.5" none either. The marks are the ones `i18n::sentence` knows. A mark between double quotes is part of a
+/// name (track "Mr. Blue Sky") and ends nothing, unless that leaves no end at all: a name can hold a quote of its own.
 ///
 /// This is the one place that reads translated text, and only to cut a message from its advice for
 /// `--json`. Nothing decides what to do from it.
 fn split_advice(text: &str) -> (String, String) {
-    use crate::i18n::{SPACED_ENDS as SPACED, UNSPACED_ENDS as UNSPACED};
     let text = text.trim();
+    match sentence_end(text, true).or_else(|| sentence_end(text, false)) {
+        Some(end) => (text[..end].trim().to_string(), text[end..].trim().to_string()),
+        None => (text.to_string(), text.to_string()),
+    }
+}
+
+/// The place right after the first sentence of `text`, None when there is only one.
+fn sentence_end(text: &str, skip_quoted: bool) -> Option<usize> {
+    use crate::i18n::{SPACED_ENDS as SPACED, UNSPACED_ENDS as UNSPACED};
+    let mut quoted = false;
     let chars: Vec<(usize, char)> = text.char_indices().collect();
     for (n, &(i, c)) in chars.iter().enumerate() {
+        quoted ^= c == '"';
+        if quoted && skip_quoted {
+            continue;
+        }
         let end = i + c.len_utf8();
         let next = chars.get(n + 1).map(|&(_, c)| c);
         let ends = if UNSPACED.contains(&c) {
@@ -339,10 +361,10 @@ fn split_advice(text: &str) -> (String, String) {
             }
         };
         if ends {
-            return (text[..end].trim().to_string(), text[end..].trim().to_string());
+            return Some(end);
         }
     }
-    (text.to_string(), text.to_string())
+    None
 }
 
 /// What clap says when it can't read the command line: its first line is the problem.
@@ -1936,6 +1958,15 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&error_from(Code::NoSpeaker, &connect::not_found_text())).unwrap();
         assert_eq!(v["error"]["message"], "We could not find a Sonos speaker on this network.");
         assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("* Is the speaker plugged in and on?"));
+    }
+
+    #[test]
+    fn a_full_stop_in_a_quoted_name_does_not_end_the_message() {
+        let (first, rest) = split_advice(r#"Track 2 is "Mr. Blue Sky", not "St. Elmo", so nothing was changed. Run sonostune queue to look again."#);
+        assert_eq!((first.as_str(), rest.as_str()), (r#"Track 2 is "Mr. Blue Sky", not "St. Elmo", so nothing was changed."#, "Run sonostune queue to look again."));
+        // a name with one quote of its own still leaves a message and an advice
+        let (first, rest) = split_advice(r#"Track 2 is "12" Mix", so nothing was changed. Look again."#);
+        assert_eq!((first.as_str(), rest.as_str()), (r#"Track 2 is "12" Mix", so nothing was changed."#, "Look again."));
     }
 
     #[test]
