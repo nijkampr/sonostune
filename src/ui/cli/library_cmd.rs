@@ -1,6 +1,7 @@
 //! Music servers, the library and favourites on the command line.
 
 use super::*;
+use crate::app::inside::{self, Inside};
 use crate::app::library::library_line;
 use crate::app::ports::MediaServer;
 use crate::app::regroup::quoted;
@@ -212,6 +213,32 @@ pub(super) fn library_table(list: &[Entry], favourites: bool) -> String {
     // a name that starts with a dash is joined to its option, or it would be read as another option
     let named = if first.title.starts_with('-') { format!("--{noun}={}", quoted(&first.title)) } else { format!("--{noun} {}", quoted(&first.title)) };
     out += &format!("\n  {}\n", msg!("cli-entries-hint", one = format!("sonostune play --{noun} 1"), two = format!("sonostune play {named}")));
+    out
+}
+
+/// The songs in the Sonos playlist a person named (its number in `playlists`, or its name), and its number. Read only.
+pub(super) fn look_inside(sp: &UpnpSpeaker, query: &str) -> R<(usize, Inside)> {
+    let list = favourites::playlists(sp)?;
+    let at = library::pick_index(&list, |e| &e.title, "playlist", query, msg!("pick-empty", noun = "playlist"), msg!("library-see-list", command = "sonostune playlists"))?;
+    Ok((at + 1, inside::look(sp, &list[at], inside::WITHIN, &|| false)?))
+}
+
+/// The songs of a playlist, numbered, with a note when only the first part is there.
+pub(super) fn inside_table(inside: &Inside) -> String {
+    if inside.songs.is_empty() {
+        return format!("{}\n", inside.empty_note());
+    }
+    let n_w = inside.songs.len().to_string().len();
+    let title_w = inside.songs.iter().map(|s| s.title.chars().count()).max().unwrap_or(5).min(48);
+    let mut out = format!("{}\n\n", inside.heading());
+    for s in &inside.songs {
+        let by = if s.artist.is_empty() { String::new() } else { format!("  {}", s.artist) };
+        out += format!("  {:>n_w$}  {:title_w$}{by}", s.number, s.title).trim_end();
+        out.push('\n');
+    }
+    for note in inside.notes() {
+        out += &format!("\n  {note}\n");
+    }
     out
 }
 

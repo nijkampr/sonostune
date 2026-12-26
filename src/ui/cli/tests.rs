@@ -92,7 +92,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["shuffle"], &["shuffle", "on"], &["repeat", "one"], &["repeat"], &["crossfade", "off"], &["group", "Kitchen"], &["group", "--here", "Kitchen", "Bath"], &["group", "--here", "Kitchen", "--anyway"], &["group", "--all"], &["ungroup"], &["ungroup", "--all"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
         &["scene"], &["scene", "list"], &["scene", "ls"], &["scene", "show", "Dinner"], &["scene", "save", "Dinner"], &["scene", "save", "Dinner", "--sound", "--favourite", "Jazz"], &["scene", "save", "Dinner", "--profile", "Music"], &["scene", "run", "Dinner"], &["scene", "run", "Dinner", "--dry-run", "--anyway", "--yes"], &["scene", "remove", "Dinner", "--yes"],
         &["auto", "on"], &["auto", "off"], &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
-        &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
+        &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["playlists", "Friday"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
         #[cfg(feature = "measure")]
         &["compare"],
         #[cfg(feature = "measure")]
@@ -1071,7 +1071,7 @@ fn favourites_and_playlists_parse_and_play_takes_one_thing_at_a_time() {
     Cli::command().debug_assert();
     let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
     assert!(matches!(p(&["favourites"]).unwrap().command, Some(Cmd::More(MoreCmd::Favourites))));
-    assert!(matches!(p(&["playlists"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists))));
+    assert!(matches!(p(&["playlists"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: None }))));
     assert!(matches!(p(&["play", "--favourite", "Radio 2"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { favourite: Some(ref f), file: None, yes: false, .. })) if f == "Radio 2"));
     assert!(matches!(p(&["play", "--playlist", "3", "--yes"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { playlist: Some(ref f), yes: true, .. })) if f == "3"));
     assert!(matches!(p(&["play", "song.flac"]).unwrap().command, Some(Cmd::More(MoreCmd::Play { file: Some(_), favourite: None, playlist: None, .. }))));
@@ -1118,6 +1118,34 @@ fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
     let many: Vec<Entry> = (0..10).map(|i| e(&format!("S{i}"), Kind::Radio, "")).collect();
     let t = library_table(&many, true);
     assert!(t.lines().next().unwrap().starts_with("   1  ") && t.lines().nth(9).unwrap().starts_with("  10  "), "{t}");
+}
+
+#[test]
+fn a_playlist_can_be_named_to_see_its_songs_and_what_is_shown_is_numbered_with_a_note_for_a_part() {
+    use crate::app::inside::{Inside, Song};
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    assert!(matches!(p(&["playlists", "Friday"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w) })) if w == "Friday"));
+    assert!(matches!(p(&["playlists", "2"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w) })) if w == "2"));
+    assert!(p(&["playlists", "a", "b"]).is_err());
+    let song = |n: usize, title: &str, artist: &str| Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
+    let mut inside = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: 2, left_out: 0, more: false };
+    let t = inside_table(&inside);
+    let lines: Vec<&str> = t.lines().collect();
+    assert_eq!(lines[0], "2 songs in \"Friday\":");
+    assert_eq!(lines[2], "  1  Blue Monday  New Order");
+    assert_eq!(lines[3], "  2  Heroes");
+    assert_eq!(lines.len(), 4, "{t}");
+    inside.total = 640;
+    inside.more = true;
+    let t = inside_table(&inside);
+    assert!(t.contains("Showing the first 2 of 640 songs"), "{t}");
+    // an empty playlist says so and what to do
+    inside.songs.clear();
+    assert!(inside_table(&inside).contains("has no songs in it") && inside_table(&inside).contains("Sonos app"));
+    crate::i18n::tests::in_language("xx", || {
+        inside.songs = vec![song(1, "A", "B")];
+        assert!(inside_table(&inside).starts_with("xx: "), "{}", inside_table(&inside));
+    });
 }
 
 #[test]

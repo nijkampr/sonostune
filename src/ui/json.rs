@@ -1015,6 +1015,37 @@ pub fn playlists(list: &[Entry]) -> String {
 }
 
 #[derive(Serialize)]
+struct InsidePlaylist {
+    number: usize,
+    id: String,
+    title: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InsideSong {
+    number: usize,
+    title: Option<String>,
+    artist: Option<String>,
+    album: Option<String>,
+}
+
+#[derive(Serialize)]
+struct InsideAnswer {
+    playlist: InsidePlaylist,
+    songs: Vec<InsideSong>,
+    total: usize,
+    left_out: usize,
+    more: bool,
+}
+
+/// `playlists PLAYLIST`: `number` is the playlist's place in `playlists`. `more` is true when only the first part of a long playlist is
+/// there (`total` says how many it holds); an empty playlist has an empty `songs`.
+pub fn inside(number: usize, inside: &crate::app::inside::Inside) -> String {
+    let songs = inside.songs.iter().map(|s| InsideSong { number: s.number, title: some(&s.title), artist: some(&s.artist), album: some(&s.album) }).collect();
+    line(InsideAnswer { playlist: InsidePlaylist { number, id: text(&inside.id), title: some(&inside.title) }, songs, total: inside.total, left_out: inside.left_out, more: inside.more })
+}
+
+#[derive(Serialize)]
 struct MusicServer {
     number: usize,
     name: Option<String>,
@@ -2301,6 +2332,21 @@ mod tests {
         );
         assert_eq!(super::favourites(&[]), r#"{"version":1,"favourites":[]}"#);
         assert_eq!(super::playlists(&[]), r#"{"version":1,"playlists":[]}"#);
+    }
+
+    #[test]
+    fn the_songs_in_a_playlist_have_numbers_and_say_when_it_is_only_the_first_part() {
+        use crate::app::inside::{Inside, Song};
+        let song = |n: usize, title: &str, artist: &str| Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
+        let mut i = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: 2, left_out: 0, more: false };
+        assert_eq!(
+            super::inside(3, &i),
+            r#"{"version":1,"playlist":{"number":3,"id":"SQ:5","title":"Friday"},"songs":[{"number":1,"title":"Blue Monday","artist":"New Order","album":null},{"number":2,"title":"Heroes","artist":null,"album":null}],"total":2,"left_out":0,"more":false}"#
+        );
+        i.songs.clear();
+        assert!(super::inside(3, &i).contains(r#""songs":[]"#));
+        i.more = true;
+        assert!(super::inside(3, &i).ends_with(r#""more":true}"#));
     }
 
     #[test]

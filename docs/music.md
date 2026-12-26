@@ -105,12 +105,26 @@ sonostune favourites                    # a numbered list: radio, playlist, albu
 sonostune play --favourite 2            # by number
 sonostune play --favourite "Radio 2"    # by name, or a part of it that fits only one
 sonostune playlists                     # the playlists made in the Sonos app
+sonostune playlists Friday              # the songs in one: number, title and artist (a number works too)
 sonostune play --playlist Friday
 ```
 
 A radio station or a single song starts at once. A playlist or an album goes into the speaker's queue and replaces what was there. If the queue holds songs, sonostune says how many and asks first, the same way `play --queue` does, and a room that follows another room is refused. Add `--yes` to skip the question.
 
 The window has a Favourites tab with a play button for each one, and a button to read the list again. The Sonos playlists are on the same page under their own heading, with the same play and queue actions. If playing would replace the queue, it asks first there too.
+
+### Look inside a playlist
+
+`sonostune playlists Friday` shows the songs in a Sonos playlist, numbered, with the artist. It only reads: nothing is played, renamed, changed or deleted. In the window, open **Queue** on a Sonos playlist and tap **Look inside**; the songs come under the playlist, and **Close the list** puts them away.
+
+- **Only the first part of a long one.** At most 500 songs are read, a page at a time, and for no more than 20 seconds. When the playlist is longer, or the speaker is slow, the first part is shown and the answer says how many there are in all.
+- **An empty playlist, a playlist that is gone, a speaker that says no and a speaker that is slow** each get a sentence that says what to do (add songs in the Sonos app, read the list of playlists again, try again).
+- **Only Sonos playlists.** A favourite that is a playlist from a music service (Spotify and so on) can't be opened: the speaker keeps its address, not its songs, and we never sign in to a service. Those have no Look inside. A favourite that points at a Sonos playlist can be opened.
+- Not tried on a real speaker yet. The tests run against a fake speaker.
+
+### Filter the favourites
+
+From ten favourites and playlists on the page, a box says **filter by name**. Type part of a name and only the favourites and playlists with it in their name stay, whatever the capital letters. Accents count: `cafe` does not find `Café`. When nothing matches the page says so and offers **Clear the filter**. Filtering changes no number: `play --favourite 7` is the seventh favourite in `sonostune favourites` whatever the window shows.
 
 ### Put it in the queue without stopping the music
 

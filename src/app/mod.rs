@@ -39,6 +39,7 @@ pub mod gather;
 pub mod gather_window;
 pub mod grouping;
 pub mod incoming;
+pub mod inside;
 pub mod history;
 pub mod hold;
 pub mod move_music;

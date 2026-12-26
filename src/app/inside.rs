@@ -1,0 +1,355 @@
+//! Looking inside a Sonos playlist: the songs in it, in order, read from the speaker. Read only: nothing is renamed, deleted or
+//! changed, and no sound is made.
+//!
+//! The speaker lists a playlist's songs the same way it lists the playlists (`browse`, a page at a time), so this reuses that read with
+//! limits on size (`MOST` songs) and time (`WITHIN`): a long playlist or a slow speaker gives the first part, and the answer says so.
+//! A favourite that is a playlist of a streaming service can't be read this way (the speaker keeps only its address, not its songs), so
+//! `playlist_id` gives none for it and nobody offers to look inside.
+
+use super::favourites::{playlists, PLAYLISTS};
+use super::ports::Speaker;
+use crate::domain::library::Entry;
+use crate::domain::now::clean_text;
+use crate::i18n::msg;
+use crate::R;
+use std::time::{Duration, Instant};
+
+/// How many songs are asked for at a time.
+const PAGE: usize = 100;
+/// The most songs we read from one playlist (the speaker's queue holds 1000).
+pub const MOST: usize = 500;
+/// The longest we keep reading one playlist.
+pub const WITHIN: Duration = Duration::from_secs(20);
+
+/// One song in a playlist.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Song {
+    /// Its place in the playlist, from 1.
+    pub number: usize,
+    pub title: String,
+    pub artist: String,
+    pub album: String,
+}
+
+/// What a playlist holds, as far as it was read.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Inside {
+    /// The speaker's own id of the playlist, like `SQ:5`.
+    pub id: String,
+    pub title: String,
+    pub songs: Vec<Song>,
+    /// How many songs the speaker says there are.
+    pub total: usize,
+    /// Entries the speaker listed that can't be shown (no address to play).
+    pub left_out: usize,
+    /// Only the first part is here: the playlist is longer than we read, or the speaker was slow.
+    pub more: bool,
+}
+
+/// The speaker's id of the Sonos playlist an entry is, when it is one: an entry of the playlists list (`SQ:5`), or a favourite that
+/// points at one. A favourite from a streaming service has none: its songs are not on the speaker.
+pub fn playlist_id(entry: &Entry) -> Option<String> {
+    if let Some(n) = entry.id.strip_prefix("SQ:").filter(|n| is_number(n)) {
+        return Some(format!("SQ:{n}"));
+    }
+    let uri = entry.uri.trim();
+    let n = uri.split_once("savedqueues.rsq#").or_else(|| uri.starts_with("x-rincon-playlist:").then(|| uri.split_once("#SQ:")).flatten()).map(|(_, n)| n);
+    n.filter(|n| is_number(n)).map(|n| format!("SQ:{n}"))
+}
+
+fn is_number(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 9 && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+impl Inside {
+    /// The line above the songs.
+    pub fn heading(&self) -> String {
+        msg!("inside-heading", title = self.title.as_str(), count = (self.songs.len() as i64))
+    }
+
+    /// What to say when there are no songs to show: an empty playlist.
+    pub fn empty_note(&self) -> String {
+        msg!("inside-empty", title = self.title.as_str())
+    }
+
+    /// What a person should know about the list: that it is only the first part, and that some entries can't be shown.
+    pub fn notes(&self) -> Vec<String> {
+        let mut notes = Vec::new();
+        if self.more {
+            notes.push(msg!("inside-first-part", shown = (self.songs.len() as i64), total = (self.total as i64)));
+        }
+        if self.left_out > 0 {
+            notes.push(msg!("inside-left-out", count = (self.left_out as i64)));
+        }
+        notes
+    }
+}
+
+/// The songs in a Sonos playlist, in no more than `within` and `MOST` songs. `stop` is asked between pages: when it says yes the read
+/// ends at once and the answer is an error nobody needs to show. Without a playlist that is on the speaker (a streaming service's) it
+/// is an error that says so; a playlist that is gone, a speaker that can't be read and a speaker that is slow each say what to do.
+pub fn look(sp: &dyn Speaker, entry: &Entry, within: Duration, stop: &dyn Fn() -> bool) -> R<Inside> {
+    let title = clean_text(&entry.title);
+    let id = playlist_id(entry).ok_or_else(|| msg!("inside-not-sonos", title = title.as_str()))?;
+    let until = Instant::now() + within;
+    let mut inside = Inside { id: id.clone(), title: title.clone(), songs: Vec::new(), total: 0, left_out: 0, more: false };
+    let mut start = 0;
+    loop {
+        if stop() {
+            return Err(msg!("inside-stopped", title = title.as_str()).into());
+        }
+        let page = match sp.browse(&id, start, PAGE.min(MOST - start)) {
+            Ok(p) => p,
+            Err(e) => return Err(failed(sp, &id, &title, &*e, until, stop)),
+        };
+        inside.total = page.total;
+        inside.left_out += page.returned.saturating_sub(page.entries.len());
+        for e in page.entries {
+            let number = inside.songs.len() + 1;
+            let named = |s: &str| clean_text(s);
+            let title = Some(named(&e.title)).filter(|t| !t.is_empty()).unwrap_or_else(|| msg!("inside-untitled"));
+            inside.songs.push(Song { number, title, artist: named(&e.artist), album: named(&e.album) });
+        }
+        start += page.returned;
+        if page.returned == 0 || start >= page.total {
+            break;
+        }
+        if start >= MOST || Instant::now() >= until {
+            inside.more = true;
+            break;
+        }
+    }
+    // an id that is not there answers with nothing on some speakers: an empty answer is checked against the list before it is believed
+    if inside.songs.is_empty() && inside.left_out == 0 && gone(sp, &id) {
+        return Err(msg!("inside-gone", title = title.as_str()).into());
+    }
+    Ok(inside)
+}
+
+/// Whether the speaker's list of playlists no longer has `id`. A list that can't be read says nothing.
+fn gone(sp: &dyn Speaker, id: &str) -> bool {
+    debug_assert!(id.starts_with(PLAYLISTS));
+    playlists(sp).is_ok_and(|list| !list.iter().any(|e| e.id == id))
+}
+
+fn failed(sp: &dyn Speaker, id: &str, title: &str, why: &(dyn std::error::Error + Send + Sync + 'static), until: Instant, stop: &dyn Fn() -> bool) -> Box<dyn std::error::Error + Send + Sync> {
+    if stop() {
+        return msg!("inside-stopped", title = title).into();
+    }
+    if Instant::now() >= until {
+        return msg!("inside-slow", title = title).into();
+    }
+    if gone(sp, id) {
+        return msg!("inside-gone", title = title).into();
+    }
+    let why = clean_text(&why.to_string());
+    msg!("inside-cant-read", title = title, why = why.trim_end_matches('.')).into()
+}
+
+/// The entries that have `query` in their name, with the number each has in the whole list (the one `play --favourite` takes), in
+/// order. Capital letters count the same as small ones. An empty query matches everything.
+pub fn narrowed<'a>(list: &'a [Entry], query: &str) -> Vec<(usize, &'a Entry)> {
+    let query = clean_text(query).to_lowercase();
+    list.iter().enumerate().filter(|(_, e)| query.is_empty() || clean_text(&e.title).to_lowercase().contains(&query)).map(|(i, e)| (i + 1, e)).collect()
+}
+
+/// A list is long enough to want a filter from this many entries on (favourites and playlists together).
+pub const FILTER_FROM: usize = 10;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::FakeSpeaker;
+    use crate::domain::library::Kind;
+
+    fn playlist(n: usize, title: &str) -> Entry {
+        Entry { id: format!("SQ:{n}"), title: title.into(), uri: format!("file:///jffs/settings/savedqueues.rsq#{n}"), kind: Kind::Playlist, ..Default::default() }
+    }
+
+    fn song(n: usize) -> Entry {
+        Entry { id: format!("S:{n}"), title: format!("Song {n}"), artist: format!("Artist {n}"), album: "Album".into(), uri: format!("x-file-cifs://nas/{n}.mp3"), kind: Kind::Song, ..Default::default() }
+    }
+
+    fn speaker(songs: usize) -> FakeSpeaker {
+        let sp = FakeSpeaker::new();
+        sp.put_library(PLAYLISTS, vec![playlist(1, "Friday night"), playlist(2, "Empty one")]);
+        sp.put_library("SQ:1", (1..=songs).map(song).collect());
+        sp
+    }
+
+    const LONG: Duration = Duration::from_secs(30);
+
+    fn never() -> bool {
+        false
+    }
+
+    #[test]
+    fn the_songs_come_in_order_with_number_title_and_artist() {
+        let sp = speaker(3);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!(inside.songs.iter().map(|s| (s.number, s.title.as_str(), s.artist.as_str())).collect::<Vec<_>>(), [(1, "Song 1", "Artist 1"), (2, "Song 2", "Artist 2"), (3, "Song 3", "Artist 3")]);
+        assert!(!inside.more && inside.total == 3 && inside.notes().is_empty());
+        assert!(inside.heading().contains("Friday night") && inside.heading().contains('3'), "{}", inside.heading());
+    }
+
+    #[test]
+    fn a_long_playlist_is_read_a_page_at_a_time_and_stops_at_the_most() {
+        let sp = speaker(MOST + 120);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!(inside.songs.len(), MOST);
+        assert!(inside.more && inside.total == MOST + 120);
+        assert_eq!(inside.songs.last().unwrap().number, MOST);
+        let reads: Vec<_> = sp.browses().into_iter().filter(|(id, _, _)| id == "SQ:1").collect();
+        assert_eq!(reads.len(), MOST / PAGE, "{reads:?}");
+        assert!(reads.iter().all(|(_, _, n)| *n <= PAGE));
+        let note = inside.notes().join(" ");
+        assert!(note.contains(&MOST.to_string()) && note.contains(&(MOST + 120).to_string()), "{note}");
+    }
+
+    #[test]
+    fn exactly_the_most_is_all_of_it() {
+        let sp = speaker(MOST);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!((inside.songs.len(), inside.more), (MOST, false));
+    }
+
+    #[test]
+    fn a_speaker_that_answers_in_small_pages_still_gives_every_song() {
+        let sp = speaker(25);
+        sp.list_at_most(10);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!(inside.songs.len(), 25);
+        assert_eq!(inside.songs[24].number, 25);
+    }
+
+    #[test]
+    fn running_out_of_time_gives_the_first_part_and_says_so() {
+        let sp = speaker(250);
+        sp.list_at_most(100);
+        let inside = look(&sp, &playlist(1, "Friday night"), Duration::ZERO, &never).unwrap();
+        assert_eq!(inside.songs.len(), 100, "one page is always read");
+        assert!(inside.more);
+        assert!(inside.notes()[0].contains("100") && inside.notes()[0].contains("250"), "{:?}", inside.notes());
+    }
+
+    #[test]
+    fn an_empty_playlist_is_an_answer_of_its_own() {
+        let sp = speaker(0);
+        let inside = look(&sp, &playlist(2, "Empty one"), LONG, &never).unwrap();
+        assert!(inside.songs.is_empty() && !inside.more);
+        assert!(inside.empty_note().contains("Empty one") && inside.empty_note().contains("Sonos app"), "{}", inside.empty_note());
+    }
+
+    #[test]
+    fn a_playlist_that_is_gone_says_so_and_what_to_do() {
+        let sp = speaker(3);
+        // the list on screen was read before it was deleted: the speaker no longer lists it, and answers with nothing
+        let gone = playlist(7, "Old mix");
+        let e = look(&sp, &gone, LONG, &never).unwrap_err().to_string();
+        assert!(e.contains("Old mix") && e.contains("not on the speaker"), "{e}");
+        // a speaker that says no to a playlist that is gone says the same
+        sp.refuse_list("SQ:7");
+        let e = look(&sp, &gone, LONG, &never).unwrap_err().to_string();
+        assert!(e.contains("not on the speaker"), "{e}");
+    }
+
+    #[test]
+    fn a_read_that_fails_says_why_and_to_try_again() {
+        let sp = speaker(3);
+        sp.refuse_list("SQ:1");
+        let e = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap_err().to_string();
+        assert!(e.contains("Friday night") && e.contains("Try again"), "{e}");
+        assert!(!e.contains("not on the speaker"), "{e}");
+    }
+
+    #[test]
+    fn a_slow_speaker_that_then_fails_says_it_was_slow() {
+        let sp = std::sync::Arc::new(speaker(3));
+        sp.refuse_list("SQ:1");
+        let release = sp.hold_list("SQ:1");
+        let later = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(60));
+            drop(release);
+        });
+        let e = look(&*sp, &playlist(1, "Friday night"), Duration::from_millis(10), &never).unwrap_err().to_string();
+        later.join().unwrap();
+        assert!(e.contains("too long") && e.contains("Friday night"), "{e}");
+    }
+
+    #[test]
+    fn a_stop_ends_the_read_before_the_speaker_is_asked() {
+        let sp = speaker(3);
+        let e = look(&sp, &playlist(1, "Friday night"), LONG, &|| true).unwrap_err().to_string();
+        assert!(e.contains("Stopped"), "{e}");
+        assert!(sp.browses().is_empty(), "{:?}", sp.browses());
+    }
+
+    #[test]
+    fn a_stop_between_pages_asks_for_no_more_pages() {
+        let sp = speaker(300);
+        sp.list_at_most(100);
+        let asked = std::cell::Cell::new(0);
+        let stop = || {
+            asked.set(asked.get() + 1);
+            asked.get() > 1
+        };
+        assert!(look(&sp, &playlist(1, "Friday night"), LONG, &stop).is_err());
+        assert_eq!(sp.browses().iter().filter(|(id, _, _)| id == "SQ:1").count(), 1);
+    }
+
+    #[test]
+    fn a_favourite_from_a_streaming_service_is_not_looked_into() {
+        let service = Entry { id: "FV:2/4".into(), title: "Today's hits".into(), uri: "x-rincon-cpcontainer:1006206cplaylist%3a37i9dQ?sid=9&flags=8300&sn=1".into(), kind: Kind::Playlist, ..Default::default() };
+        assert_eq!(playlist_id(&service), None);
+        let sp = speaker(3);
+        let e = look(&sp, &service, LONG, &never).unwrap_err().to_string();
+        assert!(e.contains("Today's hits") && e.contains("music service"), "{e}");
+        assert!(sp.browses().is_empty());
+    }
+
+    #[test]
+    fn the_playlist_ids_come_from_the_list_and_from_a_favourite_that_points_at_one() {
+        assert_eq!(playlist_id(&playlist(5, "x")).as_deref(), Some("SQ:5"));
+        let fav = Entry { id: "FV:2/9".into(), uri: "file:///jffs/settings/savedqueues.rsq#12".into(), kind: Kind::Playlist, ..Default::default() };
+        assert_eq!(playlist_id(&fav).as_deref(), Some("SQ:12"));
+        let own = Entry { id: "FV:2/9".into(), uri: "x-rincon-playlist:RINCON_1#SQ:3".into(), ..Default::default() };
+        assert_eq!(playlist_id(&own).as_deref(), Some("SQ:3"));
+        for bad in ["SQ:", "SQ:../x", "SQ:5/6"] {
+            assert_eq!(playlist_id(&Entry { id: bad.into(), ..Default::default() }), None, "{bad}");
+        }
+        assert_eq!(playlist_id(&Entry { id: "FV:2/1".into(), uri: "x-sonosapi-stream:s1".into(), ..Default::default() }), None);
+    }
+
+    #[test]
+    fn texts_from_the_speaker_are_cleaned_and_a_missing_title_is_named() {
+        let sp = speaker(0);
+        sp.put_library("SQ:1", vec![Entry { title: "Bad\u{202E}name\n".into(), artist: "A\u{0007}rtist".into(), ..song(1) }, Entry { title: String::new(), ..song(2) }]);
+        let inside = look(&sp, &playlist(1, "Friday\u{202E} night"), LONG, &never).unwrap();
+        assert_eq!(inside.title, "Friday night");
+        assert_eq!((inside.songs[0].title.as_str(), inside.songs[0].artist.as_str()), ("Badname", "Artist"));
+        assert_eq!(inside.songs[1].title, "(no title)");
+    }
+
+    #[test]
+    fn entries_the_speaker_listed_without_details_are_said_not_numbered() {
+        let inside = Inside { id: "SQ:1".into(), title: "x".into(), songs: vec![], total: 3, left_out: 1, more: false };
+        let notes = inside.notes();
+        assert_eq!(notes.len(), 1);
+        assert!(notes[0].contains("One entry"), "{notes:?}");
+        let more = Inside { left_out: 4, ..inside };
+        assert!(more.notes()[0].contains("4 entries"), "{:?}", more.notes());
+    }
+
+    #[test]
+    fn narrowing_keeps_each_entrys_own_number_and_ignores_capitals() {
+        let list = vec![playlist(1, "Friday Night"), playlist(2, "Cooking"), playlist(3, "NIGHT shift"), playlist(4, "Radio")];
+        assert_eq!(narrowed(&list, "night").iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(narrowed(&list, "  NIGHT ").iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(narrowed(&list, "").len(), 4);
+        assert!(narrowed(&list, "zzz").is_empty());
+        // capitals are folded, accents are not
+        let cafe = vec![playlist(1, "Café Del Mar")];
+        assert_eq!(narrowed(&cafe, "CAFÉ").len(), 1);
+        assert!(narrowed(&cafe, "cafe").is_empty());
+    }
+}

@@ -2737,6 +2737,40 @@ fn the_favourites_are_asked_for_the_way_the_speaker_wants_and_read_back_whole() 
     assert!(fake.get("bodies:Browse").contains("<ObjectID>SQ:</ObjectID>"));
 }
 
+/// A song in a Sonos playlist the way the speaker lists it.
+fn playlist_song(playlist: usize, n: usize, title: &str, artist: &str) -> String {
+    format!(
+        r#"<item id="SQ:{playlist}/{n}" parentID="SQ:{playlist}" restricted="true"><dc:title>{}</dc:title><dc:creator>{}</dc:creator><upnp:album>Record</upnp:album><upnp:class>object.item.audioItem.musicTrack</upnp:class><res protocolInfo="x-file-cifs:*:audio/mpeg:*">x-file-cifs://nas/music/{n}.mp3</res></item>"#,
+        escape(title),
+        escape(artist)
+    )
+}
+
+#[test]
+fn the_songs_in_a_sonos_playlist_are_read_from_the_speaker_with_nothing_changed() {
+    use sonostune::app::inside;
+    let fake = stocked();
+    fake.set("lib:SQ:5", &[playlist_song(5, 0, "Blue Monday", "New Order"), playlist_song(5, 1, "Heroes & more", "David Bowie")].join("\n"));
+    let sp = fake.speaker();
+    let list = favourites::playlists(&sp).unwrap();
+    let got = inside::look(&sp, &list[0], inside::WITHIN, &|| false).unwrap();
+    assert_eq!(got.id, "SQ:5");
+    assert_eq!(got.songs.iter().map(|s| (s.number, s.title.as_str(), s.artist.as_str(), s.album.as_str())).collect::<Vec<_>>(), [(1, "Blue Monday", "New Order", "Record"), (2, "Heroes & more", "David Bowie", "Record")]);
+    assert!(fake.get("bodies:Browse").contains("<ObjectID>SQ:5</ObjectID>"));
+    // a read: nothing was asked of the queue or the transport
+    for write in ["req:AddURIToQueue", "req:RemoveAllTracksFromQueue", "req:Play", "req:SetAVTransportURI", "req:SaveQueue", "req:DestroyObject"] {
+        assert_eq!(fake.get(write), "", "{write}");
+    }
+    // the favourite from a music service is not a playlist the speaker keeps
+    let favs = favourites::favourites(&sp).unwrap();
+    assert!(inside::look(&sp, &favs[1], inside::WITHIN, &|| false).unwrap_err().to_string().contains("music service"));
+    // a playlist that was on the list and is not any more
+    fake.set("lib:SQ:", "");
+    fake.set("lib:SQ:5", "");
+    let e = inside::look(&sp, &list[0], inside::WITHIN, &|| false).unwrap_err().to_string();
+    assert!(e.contains("not on the speaker any more"), "{e}");
+}
+
 #[test]
 fn a_long_list_is_read_page_by_page_from_where_the_speaker_stopped() {
     let fake = Fake::start();

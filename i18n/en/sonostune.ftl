@@ -7339,3 +7339,61 @@ window-gather-leave-not-tried = Stopped before { $rooms } could leave. Do it aga
 
 # { $room } is the room that stays in the group.
 window-gather-stays-cut-short = Something that was cut short has left { $room } changed, so it stays in the group. Choose { $room } on the Rooms page: it is put back when it opens.
+
+# The songs inside a Sonos playlist (`sonostune playlists 2`, and Look inside in the window). { $title } is the playlist's name.
+# { $title } is a favourite from a music service: the speaker doesn't keep its songs.
+inside-not-sonos = "{ $title }" comes from a music service, so the speaker doesn't know which songs are in it. Play it to hear it, or open it in the music service's own app.
+
+# { $title } is the playlist's name. Said when the speaker's list no longer has it.
+inside-gone = The Sonos playlist "{ $title }" is not on the speaker any more. Read the list of playlists again to see what is there now.
+
+# { $title } is the playlist's name. { $why } is the reason from the speaker.
+inside-cant-read = Couldn't read the songs in "{ $title }" ({ $why }). Try again in a moment.
+
+# { $title } is the playlist's name.
+inside-slow = The speaker took too long to answer about "{ $title }". Check that it is on and on the same network, then try again.
+
+# { $title } is the playlist's name. Nobody sees this: the person went to another page, so the read was stopped.
+inside-stopped = Stopped looking inside "{ $title }".
+
+# { $title } is the playlist's name.
+inside-empty = "{ $title }" has no songs in it. Add songs in the Sonos app, then look again.
+
+# The name shown for a song the speaker lists without a title.
+inside-untitled = (no title)
+
+# { $title } is the playlist's name. { $count } is how many songs are shown.
+inside-heading = { $count ->
+    [one] One song in "{ $title }":
+   *[other] { $count } songs in "{ $title }":
+  }
+
+# { $shown } is how many songs are shown. { $total } is how many the playlist holds.
+inside-first-part = { $shown ->
+    [one] Showing the first song of { $total }. Open the Sonos app to see the rest.
+   *[other] Showing the first { $shown } of { $total } songs. Open the Sonos app to see the rest.
+  }
+
+# { $count } is how many entries the speaker listed without the details needed to show them.
+inside-left-out = { $count ->
+    [one] One entry is left out because the speaker gave no details for it.
+   *[other] { $count } entries are left out because the speaker gave no details for them.
+  }
+
+window-inside-look = Look inside
+# { $title } is a favourite or playlist name.
+window-inside-look-about = Look inside { $title }
+# { $title } is a favourite or playlist name.
+window-inside-look-tip = Shows the songs in { $title }. Nothing changes and nothing plays.
+# { $title } is a playlist name. A quiet line while the songs are read.
+window-inside-reading = reading the songs in { $title }
+window-inside-close = Close the list
+# { $title } is a playlist name.
+window-inside-close-about = Close the songs in { $title }
+# { $number } is the place of the song in the playlist. { $title } is the song's title.
+window-inside-song = { $number }. { $title }
+window-filter-hint = filter by name
+window-filter-tip = Type part of a name to show only the favourites and playlists that have it in their name. Capital letters don't matter.
+# { $query } is what the person typed.
+window-filter-none = Nothing here is called "{ $query }".
+window-filter-clear = Clear the filter

@@ -345,7 +345,11 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::More(MoreCmd::Version { check: false }) => json::version(env!("CARGO_PKG_VERSION"), None),
         Cmd::More(MoreCmd::Version { check: true }) => json::version(env!("CARGO_PKG_VERSION"), Some(&crate::app::version::check(&crate::adapters::releases::GithubReleases, env!("CARGO_PKG_VERSION"))?)),
         Cmd::More(MoreCmd::Favourites) => json::favourites(&favourites::favourites(&speaker(room)?)?),
-        Cmd::More(MoreCmd::Playlists) => json::playlists(&favourites::playlists(&speaker(room)?)?),
+        Cmd::More(MoreCmd::Playlists { which: None }) => json::playlists(&favourites::playlists(&speaker(room)?)?),
+        Cmd::More(MoreCmd::Playlists { which: Some(q) }) => {
+            let (number, inside) = look_inside(&speaker(room)?, &q)?;
+            json::inside(number, &inside)
+        }
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
         Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Play { .. }) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) | Cmd::More(MoreCmd::Service { .. }) | Cmd::More(MoreCmd::Completions { .. }) | Cmd::More(MoreCmd::Complete { .. }) => return Err(msg!("cli-json-not-that").into()),
