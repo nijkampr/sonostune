@@ -764,7 +764,7 @@ fn looking_inside_a_playlist_speaks_the_language() {
         assert!(marked(&e), "{e}");
         let e = look(&sp, &playlist("SQ:1"), WITHIN, &|| true).unwrap_err().to_string();
         assert!(marked(&e), "{e}");
-        let some = Inside { id: "SQ:1".into(), title: "Friday".into(), songs: vec![Song { number: 1, title: String::new(), artist: String::new(), album: String::new() }], total: 9, left_out: 2, more: true, cut: Cut::Limit };
+        let some = Inside { id: "SQ:1".into(), title: "Friday".into(), songs: vec![Song { number: 1, title: String::new(), artist: String::new(), album: String::new() }], total: Some(9), left_out: 2, more: true, cut: Cut::Limit };
         assert!(marked(&some.heading()) && marked(&some.empty_note()), "{}", some.heading());
         assert!(some.notes().len() == 2 && some.notes().iter().all(|n| marked(n)), "{:?}", some.notes());
         for cut in [Cut::Limit, Cut::Short, Cut::Failed] {

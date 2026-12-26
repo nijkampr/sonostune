@@ -211,10 +211,10 @@ impl Favourites {
         if looks.iter().any(|l| l == "inside") {
             let song = |n: usize, title: &str, artist: &str| inside::Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
             let mut songs = vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "David Bowie"), song(3, "A song with a very long title that goes on and on across the whole screen", "An artist with a long name too")];
-            let mut found = Inside { id: "SQ:1".into(), title: "Friday night".into(), songs: Vec::new(), total: 3, left_out: 0, more: false, cut: inside::Cut::Limit };
+            let mut found = Inside { id: "SQ:1".into(), title: "Friday night".into(), songs: Vec::new(), total: Some(3), left_out: 0, more: false, cut: inside::Cut::Limit };
             if looks.iter().any(|l| l == "part") {
                 songs = (1..=120).map(|n| song(n, &format!("Song number {n}"), "Some artist")).collect();
-                (found.total, found.more) = (640, true);
+                (found.total, found.more) = (Some(640), true);
             }
             if !looks.iter().any(|l| l == "empty") {
                 found.songs = songs;
@@ -1621,7 +1621,7 @@ mod tests {
         sp.put_library("SQ:2", vec![song(2)]);
         f.start_look(sonos_playlist(1));
         f.start_look(sonos_playlist(2));
-        let old = Inside { id: "SQ:1".into(), title: "Mix 1".into(), songs: vec![], total: 0, left_out: 0, more: false, cut: inside::Cut::Limit };
+        let old = Inside { id: "SQ:1".into(), title: "Mix 1".into(), songs: vec![], total: Some(0), left_out: 0, more: false, cut: inside::Cut::Limit };
         let window = narrow::Window::new();
         assert!(until_seen(&window, &mut f, &songs_are_in));
         // the older look answers after the newer one did
@@ -1691,7 +1691,7 @@ mod tests {
         assert!(until_seen(&window, &mut f, &songs_are_in));
         // (what the read does with a long one is tested with the use case: here, what the page says about a part)
         let Some(Looking { seen: Seen::Songs(i), .. }) = f.looking.as_mut() else { panic!("songs") };
-        (i.total, i.more) = (520, true);
+        (i.total, i.more) = (Some(520), true);
         let w = words(&draw(&window, &mut f));
         assert!(w.iter().any(|t| t.contains("Showing the first 3 of 520 songs")), "{w:?}");
     }

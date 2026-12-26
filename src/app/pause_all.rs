@@ -13,6 +13,7 @@ use crate::domain::now::clean_text;
 use crate::domain::paused::{self, Paused};
 use crate::domain::{NowPlaying, Play, Player, Source};
 use crate::i18n::msg;
+use std::collections::HashSet;
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -181,6 +182,9 @@ fn pause_one(sp: &dyn Speaker, ours: Option<&str>, at: u64) -> Pausing {
 pub fn pause_all(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, at: u64) -> Report {
     let mut report = Report::default();
     let mut fresh: Vec<Paused> = Vec::new();
+    // the same unit twice is one room: the first one is asked and pressed, so it is never pressed twice at once
+    let mut seen = HashSet::new();
+    let rooms: Vec<&dyn Speaker> = rooms.iter().copied().filter(|sp| seen.insert(sp.player().uuid.clone())).collect();
     // `ours` is not safe to share between threads: asked here, once for each room
     let prefixes: Vec<Option<String>> = rooms.iter().map(|&sp| ours(sp)).collect();
     let outcomes = side_by_side(rooms.len(), |i| pause_one(rooms[i], prefixes[i].as_deref(), at));
@@ -236,10 +240,13 @@ pub fn resume_all(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, at: u64
         }
     };
     let mut remaining: Vec<Paused> = Vec::new();
+    let mut seen = HashSet::new();
     // each kept room, the speaker of it among `rooms` when there is one, and how `ours` says its address starts
     let jobs: Vec<Job> = kept
         .into_iter()
         .filter(|p| !paused::expired(p, at))
+        // the same unit kept twice is one room, the first entry wins
+        .filter(|p| seen.insert(p.uuid.clone()))
         .map(|p| {
             let found = rooms.iter().find(|sp| sp.player().uuid == p.uuid).map(|&sp| (sp, ours(sp)));
             (p, found)
@@ -590,7 +597,7 @@ mod tests {
 
     #[test]
     fn no_more_rooms_than_the_cap_are_worked_on_at_the_same_time_and_the_cap_is_reached() {
-        assert!((2..=16).contains(&AT_ONCE), "a cap that is sensible for a house: more than one, no flood of connections");
+        assert!((4..=16).contains(&AT_ONCE), "a cap that is sensible for a house, and enough rooms at once for the slow-room tests: no flood of connections");
         let names: Vec<String> = (0..AT_ONCE * 2).map(|i| format!("Room {i}")).collect();
         let list = songs(&names.iter().map(String::as_str).collect::<Vec<_>>());
         let (now, most) = (Arc::new(AtomicUsize::new(0)), Arc::new(AtomicUsize::new(0)));
@@ -737,5 +744,51 @@ mod tests {
         assert_eq!(dutch.failed[0], format!("A: {press_failed}"));
         assert_eq!(dutch.failed[1], cant_reach);
         assert!(!cant_reach.starts_with("Couldn't"), "{cant_reach}");
+    }
+
+    #[test]
+    fn the_same_unit_twice_in_the_rooms_is_paused_and_kept_once_and_the_first_one_wins() {
+        let first = speaker("Kitchen", "K", playing("Song", Source::Queue));
+        let again = speaker("Kitchen again", "K", playing("Song", Source::Queue));
+        let other = speaker("Den", "D", playing("Tune", Source::Queue));
+        let store = MemStore::default();
+        let report = pause_all(&store, &refs(&[&first, &again, &other]), &none, AT);
+        assert_eq!(report.done, ["Kitchen", "Den"]);
+        assert_eq!((first.actions(), again.actions()), (vec!["pause".to_string()], Vec::<String>::new()));
+        assert_eq!(kept(&store), ["K", "D"]);
+    }
+
+    #[test]
+    fn the_same_unit_twice_in_the_kept_list_is_started_once_and_the_first_entry_wins() {
+        let k = speaker("Kitchen", "K", playing("Song", Source::Queue));
+        let store = MemStore::default();
+        pause_all(&store, &refs(&[&k]), &none, AT);
+        let one = store.load_paused().unwrap();
+        let mut twice = one.clone();
+        twice.push(Paused { room: "Kitchen again".into(), ..one[0].clone() });
+        store.save_paused(&twice).unwrap();
+        let report = resume_all(&store, &refs(&[&k]), &none, AT + 1);
+        assert_eq!(report.done, ["Kitchen"]);
+        assert!(report.forgotten.is_empty() && report.failed.is_empty(), "the second entry is not looked at: {report:?}");
+        assert_eq!(k.actions(), ["pause", "play"], "one play");
+        assert!(kept(&store).is_empty());
+    }
+
+    #[test]
+    fn a_kept_room_whose_music_has_no_pause_button_is_said_and_stays_kept() {
+        let k = speaker("Kitchen", "K", playing("Song", Source::Queue));
+        let o = speaker("Office", "O", playing("Tune", Source::Queue));
+        let store = MemStore::default();
+        let all = refs(&[&k, &o]);
+        pause_all(&store, &all, &none, AT);
+        // the same song, still paused, but the speaker now offers no pause button for it
+        let now = k.now_playing().unwrap();
+        k.set_now(NowPlaying { controls: crate::domain::now::Controls { pause: false, ..now.controls }, ..now });
+        let report = resume_all(&store, &all, &none, AT + 1);
+        assert_eq!(report.done, ["Office"]);
+        assert_eq!(report.failed.len(), 1);
+        assert!(report.failed[0].starts_with("Kitchen: ") && report.any_failed(), "{:?}", report.failed);
+        assert_eq!(k.actions(), ["pause"], "no button was pressed");
+        assert_eq!(kept(&store), ["K"], "it can be tried again");
     }
 }

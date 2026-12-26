@@ -1128,14 +1128,14 @@ fn a_playlist_can_be_named_to_see_its_songs_and_what_is_shown_is_numbered_with_a
     assert!(matches!(p(&["playlists", "2"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w) })) if w == "2"));
     assert!(p(&["playlists", "a", "b"]).is_err());
     let song = |n: usize, title: &str, artist: &str| Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
-    let mut inside = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: 2, left_out: 0, more: false, cut: Cut::Limit };
+    let mut inside = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: Some(2), left_out: 0, more: false, cut: Cut::Limit };
     let t = inside_table(&inside);
     let lines: Vec<&str> = t.lines().collect();
     assert_eq!(lines[0], "2 songs in \"Friday\":");
     assert_eq!(lines[2], "  1  Blue Monday  New Order");
     assert_eq!(lines[3], "  2  Heroes");
     assert_eq!(lines.len(), 4, "{t}");
-    inside.total = 640;
+    inside.total = Some(640);
     inside.more = true;
     let t = inside_table(&inside);
     assert!(t.contains("Showing the first 2 of 640 songs"), "{t}");
@@ -1144,7 +1144,7 @@ fn a_playlist_can_be_named_to_see_its_songs_and_what_is_shown_is_numbered_with_a
     // (no songs but the speaker says there are 640 is not an empty playlist)
     assert!(!inside_table(&inside).contains("has no songs in it") && inside_table(&inside).contains("640"), "{}", inside_table(&inside));
     inside.more = false;
-    inside.total = 0;
+    inside.total = Some(0);
     assert!(inside_table(&inside).contains("has no songs in it") && inside_table(&inside).contains("Sonos app"));
     crate::i18n::tests::in_language("xx", || {
         inside.songs = vec![song(1, "A", "B")];

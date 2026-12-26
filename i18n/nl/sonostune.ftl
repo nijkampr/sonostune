@@ -7451,6 +7451,12 @@ inside-first-part = { $shown ->
    *[other] Je ziet de eerste { $shown } van { $total } nummers. Open de Sonos-app om de rest te zien.
   }
 
+# { $shown } is how many songs are shown. The speaker did not say how many the playlist holds, so there may be more.
+inside-first-part-unknown = { $shown ->
+    [one] Je ziet het eerste nummer. Er zijn er misschien meer: open de Sonos-app om de rest te zien.
+   *[other] Je ziet de eerste { $shown } nummers. Er zijn er misschien meer: open de Sonos-app om de rest te zien.
+  }
+
 # { $count } is how many entries the speaker listed without the details needed to show them.
 inside-left-out = { $count ->
     [one] Eén onderdeel is weggelaten omdat de speaker er geen gegevens bij gaf.
@@ -7483,6 +7489,8 @@ inside-gone-next-window = Kies '{ $button }' om te zien wat er nu is.
 inside-short = De speaker stopte na { $shown } van { $total } nummers. Probeer het zo meteen opnieuw, of open de Sonos-app om de rest te zien.
 # { $shown } is how many songs were read, { $total } how many the speaker says there are. A later part could not be read.
 inside-failed-later = Je ziet { $shown } van { $total } nummers. De rest kon niet gelezen worden. Probeer het zo meteen opnieuw.
+# { $shown } is how many songs were read. The speaker did not say how many there are, so there may be more. A later part could not be read.
+inside-failed-later-unknown = Je ziet { $shown } nummers. De rest kon niet gelezen worden en er zijn er misschien meer. Probeer het zo meteen opnieuw.
 window-inside-more = Toon meer nummers
 # { $title } is a playlist name.
 window-inside-more-about = Toon meer nummers van { $title }
