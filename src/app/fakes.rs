@@ -1225,14 +1225,16 @@ impl Speaker for FakeSpeaker {
     }
     fn browse(&self, id: &str, start: usize, count: usize) -> R<crate::domain::library::Page> {
         self.browses.lock().unwrap().push((id.into(), start, count));
+        // what the speaker says is what it had when it was asked, also when it takes its time to say it
+        let refused = self.refuse_library.load(Ordering::SeqCst) || self.refuse_lists.lock().unwrap().iter().any(|l| l == id);
+        let all: Vec<crate::domain::library::Entry> = self.library.lock().unwrap().get(id).cloned().unwrap_or_default();
         let held = self.held_list.lock().unwrap().take_if(|(l, _)| l == id);
         if let Some((_, wait)) = held {
             let _ = wait.recv();
         }
-        if self.refuse_library.load(Ordering::SeqCst) || self.refuse_lists.lock().unwrap().iter().any(|l| l == id) {
+        if refused {
             return Err(Box::new(super::ports::SaidNo("no".into())));
         }
-        let all: Vec<crate::domain::library::Entry> = self.library.lock().unwrap().get(id).cloned().unwrap_or_default();
         let n = count.min(*self.page_limit.lock().unwrap());
         let entries: Vec<_> = all.iter().skip(start).take(n).cloned().collect();
         Ok(crate::domain::library::Page { returned: entries.len(), total: all.len(), entries })
