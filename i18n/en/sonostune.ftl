@@ -1900,13 +1900,13 @@ io-reason-busy = another program is using it
 io-reason-slow = it took too long
 
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
-io-reason-no-answer-there = nothing answers at that address
+io-reason-refused = it refused the connection
 
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
 io-reason-no-way = it is off, or can't be reached from this network
 
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
-io-reason-no-network = this computer is not on a network
+io-reason-no-network = this computer is not on that network
 
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
 io-reason-cut-off = the connection was cut off

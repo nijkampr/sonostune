@@ -22,7 +22,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::http::{endpoint, status_code};
-use crate::adapters::fileserver::{base_url, lan_ip_toward_ip, secret, speaker_ip};
+use crate::adapters::fileserver::{base_url, lan_ip_toward_ip, no_route, secret, speaker_ip};
 use crate::app::ports::{EventService, Events, Refused, Subscription, MAX_NOTICE, MAX_WATCH_NOTICE};
 use crate::app::upnp_off::UpnpOff;
 use crate::i18n::msg;
@@ -101,7 +101,7 @@ impl Events for UpnpEvents {
         // the name is resolved once: every later step uses this address
         let (host, port) = endpoint(&self.speaker);
         let from = speaker_ip(&self.speaker)?;
-        let ip = (self.route)(from, port).map_err(|e| msg!("net-no-route", host = host, why = crate::i18n::reason(&*e)))?;
+        let ip = (self.route)(from, port).map_err(|e| no_route(host, e))?;
         let listener = Listener::start_with(ip, from, self.burst)?;
         let mut sub = UpnpSubscription {
             at: SocketAddr::new(from, port),
@@ -979,6 +979,30 @@ mod tests {
         drop(idle);
         thread::sleep(Duration::from_millis(2500));
         assert_eq!(send(at, &notify(&l, "uuid:one", "x")), "HTTP/1.1 200 OK", "room again once they are gone");
+    }
+
+    #[test]
+    fn a_missing_route_and_a_port_that_cannot_be_opened_say_why_in_the_language_of_the_run() {
+        let nl = |f: &dyn Fn() -> String| crate::i18n::tests::in_language("nl", f);
+        let route: Route = |_, _| Err(std::io::Error::from(std::io::ErrorKind::NetworkDown).into());
+        let said = nl(&|| UpnpEvents::new("127.0.0.1").with_route(route).subscribe(&[], &AtomicBool::new(false)).err().unwrap().to_string());
+        assert_eq!(said, "deze computer heeft geen netwerkroute naar 127.0.0.1: deze computer zit niet op dat netwerk");
+        // an address from the range for examples: this computer never has it
+        let said = nl(&|| Listener::start("192.0.2.1".parse().unwrap(), ip()).err().unwrap().to_string());
+        assert_eq!(said, nl(&|| msg!("events-cant-open-port", why = msg!("io-reason-no-network"))));
+    }
+
+    #[test]
+    fn a_request_to_listen_that_breaks_off_is_told_without_the_computers_own_words() {
+        let said = |at: SocketAddr, path: &str| call(at, "127.0.0.1", "SUBSCRIBE", path, &[]).unwrap_err();
+        let l = TcpListener::bind((LOCAL, 0)).unwrap();
+        let at = l.local_addr().unwrap();
+        // the system takes the connection and nobody reads or answers: no answer comes, or the request does not fit
+        assert_eq!(said(at, "/x").to_string(), msg!("events-slow"));
+        assert_eq!(said(at, &"x".repeat(64 * 1024 * 1024)).to_string(), msg!("events-slow"));
+        drop(l);
+        let e = said(at, "/x");
+        assert!(e.downcast_ref::<crate::app::ports::Unreachable>().is_some() && !e.to_string().contains("os error"), "{e}");
     }
 
     #[test]

@@ -1898,13 +1898,13 @@ io-reason-busy = een ander programma gebruikt het
 io-reason-slow = het duurde te lang
 
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
-io-reason-no-answer-there = op dat adres antwoordt niets
+io-reason-refused = het weigerde de verbinding
 
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
 io-reason-no-way = het staat uit, of is niet te bereiken vanaf dit netwerk
 
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
-io-reason-no-network = deze computer zit niet op een netwerk
+io-reason-no-network = deze computer zit niet op dat netwerk
 
 # A short reason, used inside other messages. Said when the computer's own reason is a common one.
 io-reason-cut-off = de verbinding werd verbroken

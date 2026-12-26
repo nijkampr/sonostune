@@ -104,6 +104,15 @@ pub fn resolve_within(host: &str, port: u16, within: Duration) -> std::io::Resul
     resolve_by(within, move || Ok((host.as_str(), port).to_socket_addrs()?.collect()))
 }
 
+/// The first address a lookup of `host` gave, or that it was too slow or found nothing.
+pub fn first_address(host: &str, found: std::io::Result<Vec<SocketAddr>>) -> R<SocketAddr> {
+    match found {
+        Ok(found) => found.into_iter().next().ok_or_else(|| msg!("net-cant-find", host = host).into()),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(msg!("http-slow", host = host).into()),
+        Err(_) => Err(msg!("net-cant-find", host = host).into()),
+    }
+}
+
 /// `host:port` for a Host header: an IPv6 number is put in brackets.
 pub fn host_port(host: &str, port: u16) -> String {
     if host.contains(':') {
@@ -218,11 +227,7 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
     let slow = || msg!("http-slow", host = host);
     let stopped = |e: std::io::Error| stopped(host, &e, slow);
     // the system's lookup has no time limit of its own: it gets what is left of the total
-    let sa = match resolve_within(host, port, total) {
-        Ok(found) => found.into_iter().next().ok_or_else(|| msg!("net-cant-find", host = host))?,
-        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Err(slow().into()),
-        Err(_) => return Err(msg!("net-cant-find", host = host).into()),
-    };
+    let sa = first_address(host, resolve_within(host, port, total))?;
     let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: crate::i18n::io_reason(&e) })?;
     s.set_write_timeout(Some(Duration::from_secs(6).min(total)))?;
     s.write_all(raw).map_err(stopped)?;
@@ -482,6 +487,17 @@ mod tests {
         port
     }
 
+    /// A server that takes the connection and never reads from it.
+    fn serve_silent() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let _held = l.accept();
+            std::thread::sleep(Duration::from_secs(10));
+        });
+        port
+    }
+
     const ASK: &[u8] = b"GET / HTTP/1.1\r\n\r\n";
 
     #[test]
@@ -493,6 +509,25 @@ mod tests {
         for broken in [ErrorKind::ConnectionReset, ErrorKind::BrokenPipe] {
             assert_eq!(stopped("192.0.2.5", &Error::from(broken), || "slow".into()), msg!("http-cut-off", host = "192.0.2.5"));
         }
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_looked_up_is_not_found_and_a_slow_lookup_is_slow() {
+        use std::io::{Error, ErrorKind};
+        let said = |found| first_address("speaker.home", found).unwrap_err().to_string();
+        assert_eq!(said(Err(Error::other("failed to lookup address information"))), msg!("net-cant-find", host = "speaker.home"));
+        assert_eq!(said(Ok(vec![])), msg!("net-cant-find", host = "speaker.home"));
+        assert_eq!(said(Err(Error::from(ErrorKind::TimedOut))), msg!("http-slow", host = "speaker.home"));
+        let (a, b): (SocketAddr, SocketAddr) = ("127.0.0.1:1".parse().unwrap(), "127.0.0.1:2".parse().unwrap());
+        assert_eq!(first_address("speaker.home", Ok(vec![a, b])).unwrap(), a);
+    }
+
+    #[test]
+    fn a_request_the_other_side_does_not_take_in_says_it_was_too_slow() {
+        // more than the system keeps for a server that reads nothing, so the write itself runs out of time
+        let port = serve_silent();
+        let e = exchange_within("127.0.0.1", port, &vec![b'x'; 64 * 1024 * 1024], Duration::from_secs(1), Duration::from_millis(500)).unwrap_err().to_string();
+        assert_eq!(e, msg!("http-slow", host = "127.0.0.1"));
     }
 
     #[test]

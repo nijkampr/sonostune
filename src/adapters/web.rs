@@ -629,6 +629,19 @@ mod tests {
     }
 
     #[test]
+    fn a_link_that_cannot_be_opened_says_why_in_the_language_of_the_run() {
+        // bound and let go: nothing listens there
+        let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let link = link::parse(&format!("http://127.0.0.1:{port}/live")).unwrap();
+        crate::i18n::tests::in_language("nl", || {
+            let refused = std::io::Error::from(std::io::ErrorKind::ConnectionRefused);
+            assert_eq!(said(&link, Error::Io(refused)), msg!("web-cant-open", host = "127.0.0.1", why = "het weigerde de verbinding"));
+            let e = icy_probe(&link, Instant::now() + LONG, true).err().unwrap().to_string();
+            assert!(!e.contains("os error") && e != msg!("web-old-server"), "{e}");
+        });
+    }
+
+    #[test]
     fn a_first_address_that_resolves_to_this_network_is_refused_before_anything_is_sent() {
         // the name resolves to this computer, where a server waits: it must never be asked
         let port = serve(vec!["HTTP/1.1 200 OK\r\nContent-Type: audio/mpeg\r\n\r\n".into()]);
