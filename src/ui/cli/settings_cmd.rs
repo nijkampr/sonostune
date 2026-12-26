@@ -233,12 +233,17 @@ pub(super) fn fade_cmd(room: Option<&str>, way: FadeWay, time: &str, to: Option<
     Ok(done.said)
 }
 
+/// The command that puts a room right after a run that was cut short, with the room's name as a person can read it.
+fn recover_command(room: &str) -> String {
+    format!("sonostune recover {}", crate::app::regroup::option("--room", &crate::domain::now::clean_text(room)))
+}
+
 /// The flag that a Ctrl-C sets, for a command that changes the volume and must put it right on the way out.
 pub(super) fn fade_stop_flag(sp: &UpnpSpeaker) -> R<Arc<AtomicBool>> {
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);
-    let command = format!("sonostune recover {}", crate::app::regroup::option("--room", &sp.player().room));
+    let command = recover_command(&sp.player().room);
     // without this handler a Ctrl-C would end the program with the volume half way: don't start then
     if let Err(e) = ctrlc::set_handler(move || match stop_signal(&flag, &presses) {
         Signal::Stopping => say_err(&msg!("cli-fade-stopping")),
@@ -273,4 +278,15 @@ pub(super) fn sleep_fading(room: Option<&str>, time: Option<&str>, fade: &str, s
         return Err(done.said.into());
     }
     Ok(done.said)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_recover_command_for_a_room_has_no_control_characters() {
+        assert_eq!(recover_command("Den\u{1b}[2J\n"), format!("sonostune recover {}", crate::app::regroup::option("--room", "Den[2J")));
+        assert!(!recover_command("Living\r\nroom\u{7}").chars().any(char::is_control));
+    }
 }

@@ -309,6 +309,12 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         (Ended::Finished, Way::Out) if still_playing => Some(0),
         _ if music_left => None,
         _ if restore => Some(was),
+        // a fade in on music that plays leaves the volume where it got to, but not above a ceiling that was set or lowered
+        // since its last step
+        _ if matches!(ended, Ended::Stopped | Ended::Failed | Ended::Crashed) => volume(sp).ok().and_then(|now| {
+            let to = crate::domain::ceiling::capped(now, super::ceiling::standing_or(store, &uuid, cap));
+            (to < now).then_some(to)
+        }),
         _ => None,
     };
     let (mut settled, mut now) = (true, None);
@@ -346,7 +352,8 @@ pub fn fade(sp: &dyn Speaker, store: &dyn Store, o: &Opts, pace: &dyn Pace, log:
         said.push(msg!("fade-not-back", room = room_s, now = shown(now), was = want.unwrap_or(was), command = format!("sonostune recover {}", super::regroup::option("--room", room_s))));
     } else {
         let left = shown(volume(sp).ok());
-        let back = want.is_some();
+        // only a volume that goes back to the one the room had is "back": one brought down to a ceiling is "left" there
+        let back = want.is_some() && restore;
         said.push(match (&ended, o.way) {
             (Ended::Finished, Way::In) => msg!("fade-done-in", room = room_s, to = last),
             (Ended::Finished, Way::Out) if still_playing => msg!("fade-done-out-playing", room = room_s),
@@ -1164,6 +1171,60 @@ mod tests {
             true
         });
         assert_eq!((d.ended, sp.state().volume, store.note_count()), (Ended::Finished, 20, 0), "{}", d.said);
+    }
+
+    #[test]
+    fn a_fade_in_on_music_that_plays_is_brought_down_to_a_ceiling_lowered_after_its_last_step() {
+        let lower = |sp: &FakeSpeaker, store: &MemStore, level: i64| {
+            store.save_ceilings(&crate::domain::ceiling::with(&[], &sp.player().uuid, "Fake Room", Some(level))).unwrap();
+        };
+        // stopped: the ceiling comes just as the fade is stopped, so no step has held the volume under it
+        let (sp, store) = room(10, true);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+            if n == 5 {
+                lower(&sp, &store, 12);
+                return false;
+            }
+            true
+        });
+        assert_eq!(d.ended, Ended::Stopped, "{}", d.said);
+        assert!(sp.volumes_written().iter().any(|v| *v > 12), "the fade got above the ceiling first: {:?}", sp.volumes_written());
+        assert_eq!((sp.state().volume, store.note_count()), (12, 0), "{}", d.said);
+        assert!(!d.trouble && d.said.contains("12") && !d.said.contains("back at"), "{}", d.said);
+        // failed: the speaker stops answering at the same moment
+        let (sp, store) = room(10, true);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+            if n == 5 {
+                lower(&sp, &store, 12);
+                sp.fail_next_volume_reads(1);
+            }
+            true
+        });
+        assert_eq!(d.ended, Ended::Failed, "{}", d.said);
+        assert_eq!((sp.state().volume, store.note_count()), (12, 0), "{}", d.said);
+        assert!(!d.trouble && d.said.contains("12"), "{}", d.said);
+        // a ceiling above where the fade got to changes nothing: the volume stays where the fade got to
+        let (sp, store) = room(10, true);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+            if n == 5 {
+                lower(&sp, &store, 50);
+                return false;
+            }
+            true
+        });
+        assert_eq!(d.ended, Ended::Stopped);
+        assert_eq!(sp.state().volume, *sp.volumes_written().last().unwrap(), "{}", d.said);
+        // a volume the person turned is left alone, ceiling or not
+        let (sp, store) = room(10, true);
+        let d = run(&sp, &store, opts(Way::In, 10, Some(30)), &|n| {
+            if n == 5 {
+                lower(&sp, &store, 12);
+                sp.edit(|s| s.volume = 25);
+                return false;
+            }
+            true
+        });
+        assert_eq!((d.ended, sp.state().volume), (Ended::ByHand, 25), "{}", d.said);
     }
 
     #[test]

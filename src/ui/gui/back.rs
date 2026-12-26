@@ -1,7 +1,7 @@
 //! The phone's Back. On Android the activity hands each press to `press`, from its own thread: when the window has a page to go
 //! back to (any page but Playing, see `phone::can_go_back`) or a question or menu open, it takes the press and acts on it on its next turn
 //! (`take`): it closes the question, or goes one page back. On Playing with nothing open, and while a measurement has the window,
-//! `press` says no and the activity does what Back does for any app: it leaves.
+//! `press` says no and the activity puts the app in the background, as Home does (it keeps running; see `MainActivity`).
 //!
 //! This file also keeps the window to wake from other threads: Back, and the phone's insets (`shell::set_insets`) have no input
 //! of their own that would make the window draw.

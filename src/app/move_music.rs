@@ -102,7 +102,7 @@ fn move_with(sp: &dyn Speaker, rooms: &[Player], ours: Ours, open: Open, target:
         Found::One(p) => p.clone(),
         Found::Several(same) => return Err(several_called(wanted, &same)),
         Found::Nobody => {
-            return Err(if others.is_empty() { msg!("move-no-other-room", wanted = wanted) } else { noted(msg!("rooms-no-room", wanted = wanted, rooms = list.as_str()), twins) }.into());
+            return Err(if others.is_empty() { msg!("move-no-other-room", wanted = clean_text(wanted)) } else { noted(msg!("rooms-no-room", wanted = clean_text(wanted), rooms = list.as_str()), twins) }.into());
         }
     };
     let theirs = clean_text(&to.room);
@@ -820,6 +820,20 @@ mod tests {
         let said = go("RINCON_F2");
         assert!(said.is_ok(), "{said:?}");
         assert!(sp.changes().iter().any(|c| c.contains("RINCON_F2")), "{:?}", sp.changes());
+    }
+
+    #[test]
+    fn a_name_typed_or_found_with_a_control_character_reaches_the_screen_without_it() {
+        let sp = house(Source::Queue);
+        let (a, b) = (p("Den\u{1b}[2J", "RINCON_D1"), p("Den\u{1b}[2J", "RINCON_D2"));
+        let all = vec![p("Fake Room", ME), a, b];
+        let said = |all: &[Player], to: &str| move_with(&sp, all, &|_| None, &quiet, to, &MemStore::default(), fast(17), false, &NEVER).unwrap_err().to_string();
+        let e = said(&all, "Den\u{1b}[2J");
+        assert!(e.contains("Den") && !e.chars().any(|c| c.is_control() && c != '\n'), "two rooms of one name: {e:?}");
+        let e = said(&all, "Zzz\u{7}\u{1b}[2J");
+        assert!(e.contains("Zzz") && !e.chars().any(|c| c.is_control() && c != '\n'), "no such room: {e:?}");
+        let e = said(&all[..1], "Zzz\u{7}\u{1b}[2J");
+        assert!(e.contains("Zzz") && !e.chars().any(|c| c.is_control() && c != '\n'), "no other room: {e:?}");
     }
 
     #[test]
