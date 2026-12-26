@@ -1085,11 +1085,24 @@ mod tests {
     fn closing_in_the_middle_of_a_run_waits_for_it_and_leaves_no_room_half_changed() {
         let mut h = house();
         h.wait("the list", |s| s.page.is_some());
+        // the first volume waits for this test, so a fast run can't be over before it looks
+        let (go, gate) = channel::<()>();
+        let gate = std::sync::Mutex::new(gate);
+        h.sp.after_step(move |step| {
+            if step == "volume" {
+                let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(20));
+            }
+        });
         h.scenes.press_run("Dinner");
         // the window is told to close right now: it must wait, and the wait ends with the run over
         assert!(h.scenes.busy(), "busy from the press, before the worker has begun");
-        h.scenes.stop_and_wait(Duration::from_secs(5));
+        let release = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(100));
+            drop(go);
+        });
+        h.scenes.stop_and_wait(Duration::from_secs(20));
         assert!(!h.scenes.busy());
+        release.join().unwrap();
         assert_eq!(h.volumes(), (20, 25), "all of the rooms, not some");
         assert!(h.store.load_scene_undo().unwrap().is_some(), "and the way back was kept");
     }
