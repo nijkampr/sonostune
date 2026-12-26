@@ -631,14 +631,24 @@ mod tests {
         }
         events.notify();
         assert!(rx.recv_timeout(secs(5)).is_ok(), "a notice wakes the reader");
-        thread::sleep(Duration::from_millis(300));
-        assert_eq!(pace.every(FAST), SAFETY);
+        // the pace follows a moment after the wake, and a busy computer can take its time
+        let started = Instant::now();
+        while pace.every(FAST) != SAFETY {
+            assert!(started.elapsed() < secs(5), "the pace never slowed down");
+            thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(live.note(), None);
         let dropped = Instant::now();
         drop(live);
         assert!(dropped.elapsed() < Duration::from_millis(1000));
+        // closing waits only a short time for the goodbye, which then finishes by itself
+        let started = Instant::now();
+        while events.shutdowns() == 0 {
+            assert!(started.elapsed() < secs(5), "never said goodbye");
+            thread::sleep(Duration::from_millis(5));
+        }
         assert_eq!(events.shutdowns(), 1);
-        assert!(rx.recv_timeout(secs(1)).is_err(), "disconnected: the reader stops too");
+        assert_eq!(rx.recv_timeout(secs(5)), Err(std::sync::mpsc::RecvTimeoutError::Disconnected), "the reader stops too");
     }
 
     #[test]

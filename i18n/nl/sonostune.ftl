@@ -7193,8 +7193,8 @@ gather-left-busy = { $count ->
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
 gather-left-unreadable = { $count ->
-    [one] Kon niet zien wat { $rooms } speelt, dus die is overgeslagen.
-   *[other] Kon niet zien wat { $rooms } spelen, dus die zijn overgeslagen.
+    [one] Kon niet zien wat { $rooms } speelt, dus die is overgeslagen. Aansluiten kan de muziek daar stoppen of de sessie van een andere app beëindigen.
+   *[other] Kon niet zien wat { $rooms } spelen, dus die zijn overgeslagen. Aansluiten kan de muziek daar stoppen of de sessie van een andere app beëindigen.
   }
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
@@ -7316,7 +7316,7 @@ cli-gather-no-ctrlc = Kon Ctrl-C niet instellen ({ $why }), dus er is niets vera
 window-rooms-gather = Kamers hierheen halen...
 
 # Under the action: what it does, said before you tap.
-window-rooms-gather-note = Zet de kamers aan die samen met deze kamer moeten spelen. Ze spelen wat deze kamer speelt. Als een kamer iets kwijtraakt door mee te doen, zoals zijn eigen muziek of zijn groep, krijg je eerst een vraag. Een kamer die bezig is, andere kamers leidt of veranderd is achtergebleven door iets dat werd afgebroken, blijft erbuiten. Het antwoord zegt waarom.
+window-rooms-gather-note = Zet de kamers aan die samen met deze kamer moeten spelen. Ze spelen wat deze kamer speelt. Als een kamer iets kwijtraakt door mee te doen, zoals zijn eigen muziek of zijn groep, krijg je eerst een vraag. Een kamer die bezig is, andere kamers leidt of door een afgebroken actie is veranderd, blijft erbuiten. Het antwoord zegt waarom.
 
 # Said over the switches when some rooms play together with this room already. { $rooms } is a list of room names.
 window-rooms-gather-already = Spelen hier al mee: { $rooms }.

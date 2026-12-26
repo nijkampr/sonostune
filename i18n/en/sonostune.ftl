@@ -7119,8 +7119,8 @@ gather-left-busy = { $count ->
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
 gather-left-unreadable = { $count ->
-    [one] Couldn't see what { $rooms } is playing, so it was left out.
-   *[other] Couldn't see what { $rooms } are playing, so they were left out.
+    [one] Couldn't see what { $rooms } is playing, so it was left out. Joining could stop its music or end another app's session.
+   *[other] Couldn't see what { $rooms } are playing, so they were left out. Joining could stop their music or end another app's session.
   }
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
