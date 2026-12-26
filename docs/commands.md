@@ -94,7 +94,7 @@ sonostune crossfade on        fade one track into the next; each one changes onl
 sonostune play song.flac      play a file from this computer (in a group, the whole group plays it)
 sonostune play Music/Jazz     play a folder or an .m3u playlist, track after track
 sonostune play http://radio.example/live   play a web radio stream or an audio link
-sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists
+sonostune favourites          your Sonos favourites, numbered; playlists lists the Sonos playlists, and playlists Friday the songs in one
 sonostune play --favourite 2  play a favourite by number or name (also --playlist); --add puts it at the end of the queue, --next right after the track that plays now
 sonostune play Music/Jazz --queue   put it in the speaker's own queue, replacing what is there (--add puts it at the end instead and leaves what plays alone)
 sonostune library             the music library set up in the Sonos app (first, when the room has one) and music servers on your network (a NAS, a storage box); library 1 Albums --search abbey, library 2 Music/Jazz --play

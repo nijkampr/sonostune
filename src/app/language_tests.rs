@@ -747,6 +747,36 @@ fn loading_a_queue_and_playing_a_list_speak_the_language() {
 }
 
 #[test]
+fn looking_inside_a_playlist_speaks_the_language() {
+    use crate::app::inside::{look, Cut, Gone, Inside, Song, WITHIN};
+    use crate::domain::library::Entry;
+    in_language("xx", || {
+        let sp = FakeSpeaker::new();
+        sp.put_library("SQ:", vec![Entry { id: "SQ:1".into(), title: "Friday".into(), ..Default::default() }]);
+        let playlist = |id: &str| Entry { id: id.into(), title: "Friday".into(), ..Default::default() };
+        // empty, gone, a service's playlist and a speaker that says no
+        for (entry, what) in [(playlist("SQ:7"), "gone"), (playlist("FV:2/3"), "from a service")] {
+            let e = look(&sp, &entry, WITHIN, &|| false).unwrap_err().to_string();
+            assert!(marked(&e), "{what}: {e}");
+        }
+        sp.refuse_list("SQ:1");
+        let e = look(&sp, &playlist("SQ:1"), WITHIN, &|| false).unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        let e = look(&sp, &playlist("SQ:1"), WITHIN, &|| true).unwrap_err().to_string();
+        assert!(marked(&e), "{e}");
+        let some = Inside { id: "SQ:1".into(), title: "Friday".into(), songs: vec![Song { number: 1, title: String::new(), artist: String::new(), album: String::new() }], total: 9, left_out: 2, more: true, cut: Cut::Limit };
+        assert!(marked(&some.heading()) && marked(&some.empty_note()), "{}", some.heading());
+        assert!(some.notes().len() == 2 && some.notes().iter().all(|n| marked(n)), "{:?}", some.notes());
+        for cut in [Cut::Limit, Cut::Short, Cut::Failed] {
+            let part = Inside { cut, ..some.clone() };
+            assert!(part.notes().iter().all(|n| marked(n)), "{cut:?}: {:?}", part.notes());
+        }
+        let gone = Gone { title: "Friday".into() };
+        assert!(marked(&gone.to_string()) && marked(&gone.in_window()), "{gone}");
+    });
+}
+
+#[test]
 fn the_buttons_say_what_they_did_in_the_language() {
     use crate::app::playback::{act, Action};
     in_language("xx", || {

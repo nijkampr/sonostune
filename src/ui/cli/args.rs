@@ -716,8 +716,12 @@ pub(super) enum MoreCmd {
     },
     /// List the speaker's Sonos favourites, numbered. Play one with: sonostune play --favourite 2
     Favourites,
-    /// List the Sonos playlists the speaker keeps. Play one with: sonostune play --playlist Friday
-    Playlists,
+    /// List the Sonos playlists the speaker keeps, or show the songs in one: sonostune playlists Friday. Play one with: sonostune play --playlist Friday
+    Playlists {
+        /// A playlist's number or name (see: sonostune playlists): show the songs in it instead of the list
+        #[arg(value_name = "PLAYLIST")]
+        which: Option<String>,
+    },
 
     /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning, or listen while you run Trueplay. Changes nothing
     Tuning {

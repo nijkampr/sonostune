@@ -7413,3 +7413,75 @@ window-gather-leave-not-tried = Gestopt voordat { $rooms } kon vertrekken. Doe h
 
 # { $room } is the room that stays in the group.
 window-gather-stays-cut-short = Een afgebroken actie heeft { $room } veranderd achtergelaten, dus die blijft in de groep. Kies { $room } op de pagina Kamers: de kamer wordt teruggezet als hij opent.
+
+# The songs inside a Sonos playlist (`sonostune playlists 2`, and Look inside in the window). { $title } is the playlist's name.
+# { $title } is a favourite from a music service: the speaker doesn't keep its songs.
+inside-not-sonos = "{ $title }" komt van een muziekdienst, dus de speaker weet niet welke nummers erin staan. Speel hem af om hem te horen, of open hem in de app van de muziekdienst zelf.
+
+# { $title } is the playlist's name. { $next } is what to do, a whole sentence. Said when the speaker's list no longer has it.
+inside-gone = De Sonos-afspeellijst "{ $title }" staat niet meer op de speaker. { $next }
+
+# { $title } is the playlist's name. { $why } is the reason from the speaker.
+inside-cant-read = Kon de nummers in "{ $title }" niet lezen ({ $why }). Probeer het zo meteen opnieuw.
+
+# { $title } is the playlist's name.
+inside-slow = De speaker deed te lang over het antwoord over "{ $title }". Controleer of hij aan staat en op hetzelfde netwerk zit, en probeer het dan opnieuw.
+
+# { $title } is the playlist's name. Nobody sees this: the person went to another page, so the read was stopped.
+inside-stopped = Gestopt met kijken in "{ $title }".
+
+# { $title } is the playlist's name.
+inside-empty = Er staan geen nummers in "{ $title }". Zet nummers erin in de Sonos-app en kijk dan opnieuw.
+
+# The name shown for a song the speaker lists without a title.
+inside-untitled = (geen titel)
+
+# { $title } is the playlist's name. { $count } is how many songs are shown.
+inside-heading = { $count ->
+    [one] Eén nummer in "{ $title }":
+   *[other] { $count } nummers in "{ $title }":
+  }
+
+# { $shown } is how many songs are shown. { $total } is how many the playlist holds.
+inside-first-part = { $shown ->
+    [one] Je ziet het eerste nummer van { $total }. Open de Sonos-app om de rest te zien.
+   *[other] Je ziet de eerste { $shown } van { $total } nummers. Open de Sonos-app om de rest te zien.
+  }
+
+# { $count } is how many entries the speaker listed without the details needed to show them.
+inside-left-out = { $count ->
+    [one] Eén onderdeel is weggelaten omdat de speaker er geen gegevens bij gaf.
+   *[other] { $count } onderdelen zijn weggelaten omdat de speaker er geen gegevens bij gaf.
+  }
+
+window-inside-look = Kijk erin
+# { $title } is a favourite or playlist name.
+window-inside-look-about = Kijk in { $title }
+# { $title } is a favourite or playlist name.
+window-inside-look-tip = Toont de nummers in { $title }. Er verandert niets en er speelt niets.
+# { $title } is a playlist name. A quiet line while the songs are read.
+window-inside-reading = de nummers in { $title } worden gelezen
+window-inside-close = Sluit de lijst
+# { $title } is a playlist name.
+window-inside-close-about = Sluit de nummers in { $title }
+# { $number } is the place of the song in the playlist. { $title } is the song's title.
+window-inside-song = { $number }. { $title }
+window-filter-hint = filter op naam
+window-filter-tip = Typ een deel van een naam om alleen de favorieten en afspeellijsten te tonen met dat in hun naam. Hoofdletters en accenten maken niet uit.
+# { $query } is what the person typed.
+window-filter-none = Niets hier heet "{ $query }".
+window-filter-clear = Wis het filter
+
+# { $command } is the command to run again. The second sentence of inside-gone on the command line.
+inside-gone-next-command = Voer { $command } opnieuw uit om te zien wat er nu is.
+# { $button } is the name of the button that reads the lists again. The second sentence of inside-gone in the window.
+inside-gone-next-window = Kies '{ $button }' om te zien wat er nu is.
+# { $shown } is how many songs were read, { $total } how many the speaker says there are. The speaker gave no more songs than these.
+inside-short = De speaker stopte na { $shown } van { $total } nummers. Probeer het zo meteen opnieuw, of open de Sonos-app om de rest te zien.
+# { $shown } is how many songs were read, { $total } how many the speaker says there are. A later part could not be read.
+inside-failed-later = Je ziet { $shown } van { $total } nummers. De rest kon niet gelezen worden. Probeer het zo meteen opnieuw.
+window-inside-more = Toon meer nummers
+# { $title } is a playlist name.
+window-inside-more-about = Toon meer nummers van { $title }
+# { $shown } is how many songs are on the page now, { $total } how many were read.
+window-inside-shown = { $shown } van { $total } nummers getoond
