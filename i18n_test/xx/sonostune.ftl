@@ -4742,6 +4742,8 @@ fade-stopped-left = { $now ->
     [unknown] xx: The fade on { $room } was stopped. The volume could not be read, so check it in the Sonos app.
    *[other] xx: The fade on { $room } was stopped. The volume is left at { $now }, where the fade got to.
   }
+# { $room } is a room name. { $now } is a volume (a number), the limit it was brought down to.
+fade-stopped-limit = xx: The fade on { $room } was stopped. The volume is left at { $now }, the volume limit of this room.
 # { $room } is a room name. { $now } is a volume (a number), or the key unknown when it could not be read. Keep the key unknown.
 fade-by-hand = { $now ->
     [unknown] xx: The volume on { $room } was changed while it faded, so the fade stopped. The volume could not be read, so check it in the Sonos app.
@@ -4756,6 +4758,8 @@ fade-failed-left = { $now ->
     [unknown] xx: The fade on { $room } stopped because the speaker didn't answer. The volume could not be read, so check it in the Sonos app.
    *[other] xx: The fade on { $room } stopped because the speaker didn't answer. The volume is left at { $now }, where the fade got to.
   }
+# { $room } is a room name. { $now } is a volume (a number), the limit it was brought down to.
+fade-failed-limit = xx: The fade on { $room } stopped because the speaker didn't answer. The volume is left at { $now }, the volume limit of this room.
 # { $room } is a room name.
 fade-internal = xx: Something went wrong inside sonostune, so the fade on { $room } stopped. Try again, and if it happens again, restart sonostune.
 # { $room } is a room name. { $was } is a volume (a number).
@@ -4765,6 +4769,8 @@ fade-internal-left = { $now ->
     [unknown] xx: Something went wrong inside sonostune, so the fade on { $room } stopped. The volume could not be read, so check it in the Sonos app. Try again, and if it happens again, restart sonostune.
    *[other] xx: Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is left at { $now }, where the fade got to. Try again, and if it happens again, restart sonostune.
   }
+# { $room } is a room name. { $now } is a volume (a number), the limit it was brought down to.
+fade-internal-limit = xx: Something went wrong inside sonostune, so the fade on { $room } stopped. The volume is left at { $now }, the volume limit of this room. Try again, and if it happens again, restart sonostune.
 # { $room } is a room name. { $now } is the volume now (a number), or the key unknown when it could not be read. Keep the key unknown. { $was } is the volume it should be. { $command } is a command, shown as it is.
 fade-not-back = { $now ->
     [unknown] xx: The volume on { $room } could not be read, and it should be { $was }. Check that the speaker is on and on the same Wi-Fi, then run: { $command }
@@ -7228,7 +7234,7 @@ cli-gather-no-ctrlc = xx: Couldn't set up Ctrl-C ({ $why }), so nothing was chan
 window-rooms-gather = xx: Bring rooms here...
 
 # Under the action: what it does, said before you tap.
-window-rooms-gather-note = xx: Switch on the rooms that should play together with this room. They play what this room plays. A room that plays something of its own, or plays with other rooms, is left out first, and you are asked before it joins.
+window-rooms-gather-note = xx: Switch on the rooms that should play together with this room. They play what this room plays. If a room would lose something by joining, such as its own music or its group, you are asked first. A room that is busy, leads other rooms or was left changed by something that was cut short stays out, and the answer says why.
 
 # Said over the switches when some rooms play together with this room already. { $rooms } is a list of room names.
 window-rooms-gather-already = xx: Already playing here: { $rooms }.
@@ -7279,8 +7285,8 @@ window-gather-offer-session = xx: { $count ->
 
 # { $count } is how many rooms. { $rooms } is a list of room names.
 window-gather-offer-unreadable = xx: { $count ->
-    [one] xx: Couldn't see what { $rooms } is playing. If it joins, whatever it plays stops.
-   *[other] xx: Couldn't see what { $rooms } are playing. If they join, whatever they play stops.
+    [one] xx: Couldn't see what { $rooms } is playing. If it joins, whatever it plays stops. If it holds a session from another app (the Spotify app or AirPlay), sonostune can't put that back.
+   *[other] xx: Couldn't see what { $rooms } are playing. If they join, whatever they play stops. If one of them holds a session from another app (the Spotify app or AirPlay), sonostune can't put that back.
   }
 
 # { $count } is how many rooms. { $rooms } is a list of room names.

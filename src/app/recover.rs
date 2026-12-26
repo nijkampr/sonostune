@@ -609,7 +609,13 @@ fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &c
             return o;
         }
     }
-    match plan_fade(f, st.volume) {
+    // a fade with nothing to go back to (a fade in on music that plays) still must not leave the volume above the limit: that
+    // is the one thing its note is kept for, when the write that brought it down failed
+    let plan = match (plan_fade(f, st.volume), limit) {
+        (FadePlan::Fine, Some(l)) if !f.restore && st.volume > l && (f.low..=f.high).contains(&st.volume) => FadePlan::Write(l),
+        (plan, _) => plan,
+    };
+    match plan {
         FadePlan::Fine => {}
         FadePlan::Write(v) => {
             let v = crate::domain::ceiling::capped(v, limit);
@@ -864,6 +870,47 @@ mod tests {
     fn job_note() -> Note {
         use crate::domain::note::Fade;
         Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Fade(Fade { before: 30, low: 0, high: 30, started: false, restore: true }) }
+    }
+
+    #[test]
+    fn a_fade_note_with_nothing_to_go_back_to_only_brings_the_volume_under_the_limit() {
+        use crate::domain::note::Fade;
+        let case = |volume: i64, limit: Option<i64>, restore: bool| {
+            let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+            sp.edit(|s| s.volume = volume);
+            store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Fade(Fade { before: if restore { volume } else { 10 }, low: 10, high: 30, started: false, restore }) }).unwrap();
+            if let Some(l) = limit {
+                store.save_ceilings(&crate::domain::ceiling::with(&[], ME, "Fake Room", Some(l))).unwrap();
+            }
+            let r = recover_locked(&sp, &store);
+            (sp.state().volume, store.note_text(ME).is_some(), r)
+        };
+        // above the limit, inside the range the fade moved in: brought down to the limit, and the note goes
+        let (v, kept, r) = case(25, Some(12), false);
+        assert_eq!((v, kept), (12, false));
+        assert!(matches!(r, Recovery::Done(Some(_))));
+        // at or under the limit, or no limit: left alone
+        assert_eq!(case(12, Some(12), false).0, 12);
+        assert_eq!(case(8, Some(12), false).0, 8);
+        assert_eq!(case(25, None, false).0, 25);
+        // above the range the fade moved in: the person set it, and it is left alone
+        assert_eq!(case(60, Some(12), false).0, 60);
+        // a fade that has a volume to go back to: the volume is already that, so nothing is written
+        assert_eq!(case(25, Some(12), true).0, 25);
+    }
+
+    #[test]
+    fn a_volume_that_cannot_be_brought_under_the_limit_keeps_the_note() {
+        use crate::domain::note::Fade;
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 25);
+        store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now(), job: Job::Fade(Fade { before: 10, low: 10, high: 30, started: false, restore: false }) }).unwrap();
+        store.save_ceilings(&crate::domain::ceiling::with(&[], ME, "Fake Room", Some(12))).unwrap();
+        sp.fail_all_writes(true);
+        let r = recover_locked(&sp, &store);
+        assert!(!matches!(r, Recovery::Done(None) | Recovery::Nothing), "{r:?}");
+        assert_eq!(sp.state().volume, 25);
+        assert!(store.note_text(ME).is_some(), "the note stays so the next start tries again");
     }
 
     #[test]

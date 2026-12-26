@@ -4754,6 +4754,8 @@ fade-stopped-left = { $now ->
     [unknown] De fade op { $room } is gestopt. Het volume kon niet worden gelezen, dus controleer het in de Sonos-app.
    *[other] De fade op { $room } is gestopt. Het volume blijft op { $now }, waar de fade was gekomen.
   }
+# { $room } is a room name. { $now } is a volume (a number), the limit it was brought down to.
+fade-stopped-limit = De fade op { $room } is gestopt. Het volume blijft op { $now }, de volumegrens van deze kamer.
 # { $room } is a room name. { $now } is a volume (a number), or the key unknown when it could not be read. Keep the key unknown.
 fade-by-hand = { $now ->
     [unknown] Het volume van { $room } is veranderd tijdens de fade, dus de fade stopte. Het volume kon niet worden gelezen, dus controleer het in de Sonos-app.
@@ -4768,6 +4770,8 @@ fade-failed-left = { $now ->
     [unknown] De fade op { $room } stopte omdat de speaker niet antwoordde. Het volume kon niet worden gelezen, dus controleer het in de Sonos-app.
    *[other] De fade op { $room } stopte omdat de speaker niet antwoordde. Het volume blijft op { $now }, waar de fade was gekomen.
   }
+# { $room } is a room name. { $now } is a volume (a number), the limit it was brought down to.
+fade-failed-limit = De fade op { $room } stopte omdat de speaker niet antwoordde. Het volume blijft op { $now }, de volumegrens van deze kamer.
 # { $room } is a room name.
 fade-internal = Er ging iets mis binnen sonostune, dus de fade op { $room } stopte. Probeer het opnieuw en start sonostune opnieuw als het weer gebeurt.
 # { $room } is a room name. { $was } is a volume (a number).
@@ -4777,6 +4781,8 @@ fade-internal-left = { $now ->
     [unknown] Er ging iets mis binnen sonostune, dus de fade op { $room } stopte. Het volume kon niet worden gelezen, dus controleer het in de Sonos-app. Probeer het opnieuw en start sonostune opnieuw als het weer gebeurt.
    *[other] Er ging iets mis binnen sonostune, dus de fade op { $room } stopte. Het volume blijft op { $now }, waar de fade was gekomen. Probeer het opnieuw en start sonostune opnieuw als het weer gebeurt.
   }
+# { $room } is a room name. { $now } is a volume (a number), the limit it was brought down to.
+fade-internal-limit = Er ging iets mis binnen sonostune, dus de fade op { $room } stopte. Het volume blijft op { $now }, de volumegrens van deze kamer. Probeer het opnieuw en start sonostune opnieuw als het weer gebeurt.
 # { $room } is a room name. { $now } is the volume now (a number), or the key unknown when it could not be read. Keep the key unknown. { $was } is the volume it should be. { $command } is a command, shown as it is.
 fade-not-back = { $now ->
     [unknown] Het volume van { $room } kon niet worden gelezen en het hoort { $was } te zijn. Controleer of de speaker aanstaat en op hetzelfde wifi-netwerk zit en voer uit: { $command }
@@ -7208,8 +7214,8 @@ gather-left-playing = { $count ->
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
 gather-left-session = { $count ->
-    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, stopt de sessie en ook de muziek daarvan, en sonostune kan hem niet terugzetten, dus die is overgeslagen.
-   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, stoppen de sessies en ook de muziek daarvan, en sonostune kan ze niet terugzetten, dus die zijn overgeslagen.
+    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, eindigt de sessie en stopt de muziek, en sonostune kan de sessie niet terugzetten. Daarom is die kamer overgeslagen.
+   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, eindigen de sessies en stopt de muziek, en sonostune kan de sessies niet terugzetten. Daarom zijn die kamers overgeslagen.
   }
 
 # { $count } is how many rooms were left out. { $rooms } is a list of room names.
@@ -7307,7 +7313,7 @@ cli-gather-no-ctrlc = Kon Ctrl-C niet instellen ({ $why }), dus er is niets vera
 window-rooms-gather = Kamers hierheen halen...
 
 # Under the action: what it does, said before you tap.
-window-rooms-gather-note = Zet de kamers aan die samen met deze kamer moeten spelen. Ze spelen wat deze kamer speelt. Een kamer die zelf iets speelt of al met andere kamers samen speelt, wordt eerst overgeslagen, en je krijgt een vraag voordat die meedoet.
+window-rooms-gather-note = Zet de kamers aan die samen met deze kamer moeten spelen. Ze spelen wat deze kamer speelt. Als een kamer iets kwijtraakt door mee te doen, zoals zijn eigen muziek of zijn groep, krijg je eerst een vraag. Een kamer die bezig is, andere kamers leidt of veranderd is achtergebleven door iets dat werd afgebroken, blijft erbuiten. Het antwoord zegt waarom.
 
 # Said over the switches when some rooms play together with this room already. { $rooms } is a list of room names.
 window-rooms-gather-already = Spelen hier al mee: { $rooms }.
@@ -7352,14 +7358,14 @@ window-gather-offer-line-in = { $count ->
 
 # { $count } is how many rooms. { $rooms } is a list of room names.
 window-gather-offer-session = { $count ->
-    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, stopt de sessie en ook de muziek daarvan, en sonostune kan hem niet terugzetten.
-   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, stoppen de sessies en ook de muziek daarvan, en sonostune kan ze niet terugzetten.
+    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, eindigt de sessie en stopt de muziek, en sonostune kan de sessie niet terugzetten.
+   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, eindigen de sessies en stopt de muziek, en sonostune kan de sessies niet terugzetten.
   }
 
 # { $count } is how many rooms. { $rooms } is a list of room names.
 window-gather-offer-unreadable = { $count ->
-    [one] Kon niet zien wat { $rooms } speelt. Als die kamer aansluit, stopt wat daar speelt.
-   *[other] Kon niet zien wat { $rooms } spelen. Als die kamers aansluiten, stopt wat daar speelt.
+    [one] Kon niet zien wat { $rooms } speelt. Als die kamer aansluit, stopt wat daar speelt. Heeft die kamer een sessie van een andere app (de Spotify-app of AirPlay), dan kan sonostune die niet terugzetten.
+   *[other] Kon niet zien wat { $rooms } spelen. Als die kamers aansluiten, stopt wat daar speelt. Heeft een van die kamers een sessie van een andere app (de Spotify-app of AirPlay), dan kan sonostune die niet terugzetten.
   }
 
 # { $count } is how many rooms. { $rooms } is a list of room names.

@@ -41,7 +41,7 @@ pub enum Why {
     Busy,
     /// Something that was cut short left the room changed: waiting does not help, `recover` does.
     CutShort,
-    /// What it plays can't be read.
+    /// What it plays, or what is loaded in it, can't be read.
     Unreadable,
     /// It shows the TV.
     Tv,
@@ -324,10 +324,14 @@ fn own_state(room: &Player, open: Open, yes: &Yes) -> Result<bool, Why> {
     let why = match n.source {
         Source::Tv => Some(Why::Tv),
         Source::LineIn => Some(Why::LineIn),
-        // a session from another app has its own loss, whether it plays or not; a room whose address can't be read counts as playing
-        _ if super::session::looking(&*speaker).is_some() => Some(Why::Session),
-        _ if matches!(n.state, Play::Playing | Play::Busy) => Some(Why::Playing),
-        _ => None,
+        // a session from another app has its own loss, whether it plays or not. When what is loaded can't be read we can't tell
+        // whether it is one, playing or not, and a yes would end it: that room is unreadable, not playing
+        _ => match super::session::read(&*speaker) {
+            Err(_) => Some(Why::Unreadable),
+            Ok(Some(_)) => Some(Why::Session),
+            Ok(None) if matches!(n.state, Play::Playing | Play::Busy) => Some(Why::Playing),
+            Ok(None) => None,
+        },
     };
     match why {
         Some(w) if !yes.to(&room.uuid, w) => Err(w),
@@ -766,6 +770,38 @@ mod tests {
         assert_eq!(r.left_out, [("Kitchen".to_string(), Why::Session)]);
         assert!(r.text().contains("can't put it back"), "{}", r.text());
         assert_eq!(h.go(&["Kitchen"], true).unwrap().joined, ["Kitchen"]);
+    }
+
+    #[test]
+    fn a_room_whose_loaded_music_cannot_be_read_is_unreadable_whether_it_plays_or_not() {
+        // a session from another app can't be put back, and a failed read can't tell it is not one: such a room is not called Playing
+        for state in [Play::Playing, Play::Busy, Play::Paused, Play::Stopped] {
+            let h = House::new();
+            h.at("Kitchen").set_now(NowPlaying { state, source: Source::Queue, ..NowPlaying::default() });
+            h.at("Kitchen").fail_media(true);
+            let r = h.go(&["Kitchen"], false).unwrap();
+            assert_eq!(r.left_out, [("Kitchen".to_string(), Why::Unreadable)], "{state:?}");
+            assert!(h.sp.changes().is_empty());
+            assert!(r.text().contains("Couldn't see what Kitchen is playing") && r.text().contains("--anyway"), "{}", r.text());
+            // a yes was said to this: it joins
+            assert_eq!(h.go(&["Kitchen"], true).unwrap().joined, ["Kitchen"], "{state:?}");
+        }
+        // when the read works, a playing room is still Playing and a quiet one joins
+        let h = House::new();
+        h.at("Kitchen").set_now(NowPlaying { state: Play::Playing, source: Source::Queue, ..NowPlaying::default() });
+        assert_eq!(h.go(&["Kitchen"], false).unwrap().left_out, [("Kitchen".to_string(), Why::Playing)]);
+        assert!(House::new().go(&["Kitchen"], false).unwrap().ok());
+    }
+
+    #[test]
+    fn a_yes_about_a_playing_room_does_not_cover_a_room_whose_loaded_music_cannot_be_read_by_then() {
+        let h = House::new();
+        h.at("Kitchen").set_now(NowPlaying { state: Play::Playing, source: Source::Queue, ..NowPlaying::default() });
+        let yes = Yes::To(vec![("RINCON_K".to_string(), Why::Playing)]);
+        h.at("Kitchen").fail_media(true);
+        let r = gather_as(&*h.sp, &h.rooms, &h.open(), &*h.store, Asked::Named(&["Kitchen".to_string()]), &yes, &NEVER).unwrap();
+        assert_eq!(r.left_out, [("Kitchen".to_string(), Why::Unreadable)]);
+        assert!(h.sp.changes().is_empty());
     }
 
     #[test]

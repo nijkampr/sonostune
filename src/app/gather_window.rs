@@ -239,12 +239,34 @@ mod tests {
         assert_eq!(offer.text(), "Bath holds a session from another app (the Spotify app or AirPlay). If it joins, the session ends, any music from it stops, and sonostune can't put it back.\nKitchen plays together with other rooms already. If it joins, it leaves that group.");
         let h = House::new();
         h.at("RINCON_K").fail_read_answer(true);
-        assert_eq!(h.go(&["RINCON_K"]).offer.unwrap().text(), "Couldn't see what Kitchen is playing. If it joins, whatever it plays stops.");
+        assert_eq!(h.go(&["RINCON_K"]).offer.unwrap().text(), "Couldn't see what Kitchen is playing. If it joins, whatever it plays stops. If it holds a session from another app (the Spotify app or AirPlay), sonostune can't put that back.");
         // rooms with the same loss share one sentence, in the plural
         let h = House::new();
         h.plays("RINCON_K");
         h.plays("RINCON_B");
         assert_eq!(h.go(&["RINCON_K", "RINCON_B"]).offer.unwrap().text(), "Kitchen and Bath play something of their own. If they join, that stops.");
+    }
+
+    #[test]
+    fn a_room_whose_loaded_music_cannot_be_read_is_asked_about_as_unreadable_with_the_session_named_and_the_yes_brings_it() {
+        let h = House::new();
+        h.plays("RINCON_K");
+        h.at("RINCON_K").fail_media(true);
+        let w = h.go(&["RINCON_K"]);
+        assert!(h.sp.changes().is_empty());
+        let offer = w.offer.expect("an offer");
+        assert_eq!(offer.text(), "Couldn't see what Kitchen is playing. If it joins, whatever it plays stops. If it holds a session from another app (the Spotify app or AirPlay), sonostune can't put that back.");
+        assert!(!names_a_command(&w.text), "{}", w.text);
+        assert!(h.yes(&offer).ok);
+        assert_eq!(h.sp.changes(), ["RINCON_K joins RINCON_L"]);
+        // a yes to a playing room does not cover a room that can't be read: it is asked about again
+        let h = House::new();
+        h.plays("RINCON_K");
+        let offer = h.go(&["RINCON_K"]).offer.unwrap();
+        h.at("RINCON_K").fail_media(true);
+        let again = h.yes(&offer);
+        assert!(h.sp.changes().is_empty());
+        assert_eq!(again.offer.unwrap().text(), "Couldn't see what Kitchen is playing. If it joins, whatever it plays stops. If it holds a session from another app (the Spotify app or AirPlay), sonostune can't put that back.");
     }
 
     #[test]
@@ -259,7 +281,7 @@ mod tests {
         assert!(w.text.contains("can't put it back"), "{}", w.text);
         assert!(h.yes(&offer).ok);
         assert_eq!(h.sp.changes(), ["RINCON_K joins RINCON_L"]);
-        // the TV and the line-in keep their own reason, and a room whose address can't be read is asked about as one that plays
+        // the TV and the line-in keep their own reason, and a room whose address can't be read is asked about as one that can't be read
         let h = House::new();
         h.at("RINCON_K").plays_session("x-sonos-vli:RINCON_K:2,spotify:abc");
         h.at("RINCON_K").set_now(NowPlaying { state: Play::Playing, source: Source::Tv, ..NowPlaying::default() });
@@ -272,7 +294,7 @@ mod tests {
         h.at("RINCON_K").plays_session("x-sonos-vli:RINCON_K:2,spotify:abc");
         h.at("RINCON_K").set_now(NowPlaying { state: Play::Playing, source: Source::Spotify, ..NowPlaying::default() });
         h.at("RINCON_K").fail_media(true);
-        assert_eq!(h.go(&["RINCON_K"]).offer.unwrap().text(), "Kitchen plays something of its own. If it joins, that stops.");
+        assert_eq!(h.go(&["RINCON_K"]).offer.unwrap().text(), "Couldn't see what Kitchen is playing. If it joins, whatever it plays stops. If it holds a session from another app (the Spotify app or AirPlay), sonostune can't put that back.");
     }
 
     #[test]
