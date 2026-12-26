@@ -41,6 +41,39 @@ enum Said {
 enum Found {
     Favourites(Result<Vec<Entry>, String>),
     Playlists(Result<Vec<Entry>, String>),
+    /// The thread that reads the playlists crashed.
+    Died,
+}
+
+/// Tells the page when the thread that holds it is cut short by a crash, since the worker keeps the other end of the channel open.
+struct Ended(Sender<Found>);
+
+impl Drop for Ended {
+    fn drop(&mut self) {
+        if thread::panicking() {
+            let _ = self.0.send(Found::Died);
+        }
+    }
+}
+
+/// The playlists, read on a thread of their own so a slow answer holds back no tap. A request is a message; requests that pile up behind a
+/// slow read are one, and a read that is asked for again while it runs is not shown (its answer is old), so a reload never ends with the older
+/// answer. The thread ends when the requests stop coming or when the page is gone.
+fn read_playlists_apart(requests: Receiver<()>, found: Sender<Found>, ctx: egui::Context, read: impl Fn() -> Result<Vec<Entry>, String>) {
+    let _ended = Ended(found.clone());
+    while requests.recv().is_ok() {
+        let answer = loop {
+            while requests.try_recv().is_ok() {}
+            let answer = read();
+            if requests.try_recv().is_err() {
+                break answer;
+            }
+        };
+        if found.send(Found::Playlists(answer)).is_err() {
+            return;
+        }
+        ctx.request_repaint();
+    }
 }
 
 /// What a draw of the rows picked: a play, an add, or the Queue word of a row.
@@ -77,7 +110,7 @@ pub struct Favourites {
 }
 
 impl Favourites {
-    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `favs` gives the page three favourites (the demo has none), with `queue` the Queue word of the second one open, and with `replace`
+    /// Only for a picture (SONOSTUNE_LOOK with SONOSTUNE_SHOT): `favs` gives the page three favourites (the demo has none), with `queue` the Queue word of the second one open, with `reading` the playlists still on their way and with `unread` the playlists that can't be read, and with `replace`
     /// the question about replacing the queue before the second one plays.
     pub fn for_a_picture(&mut self, looks: &[String]) {
         if !looks.iter().any(|l| l == "favs") {
@@ -94,6 +127,14 @@ impl Favourites {
         self.problem = None;
         self.playlists = Some(vec![Entry { id: "SQ:1".into(), title: "Friday night".into(), uri: "x-rincon-playlist:RINCON_1#SQ:1".into(), kind: Kind::Playlist, ..Default::default() }, Entry { id: "SQ:2".into(), title: "Cooking".into(), uri: "x-rincon-playlist:RINCON_1#SQ:2".into(), kind: Kind::Playlist, ..Default::default() }]);
         self.playlists_problem = None;
+        // `reading`: the playlists are still being read; `unread`: they can't be read
+        if looks.iter().any(|l| l == "reading") {
+            self.playlists = None;
+        }
+        if looks.iter().any(|l| l == "unread") {
+            self.playlists = None;
+            self.playlists_problem = Some("picture".into());
+        }
         // `queue`: the Queue word of the second favourite is open
         if looks.iter().any(|l| l == "queue") {
             self.open = Some(("FV:2/2".into(), "x-rincon-cpcontainer:2".into()));
@@ -118,16 +159,15 @@ impl Favourites {
         let (list_tx, list_rx) = channel();
         let (job_tx, job_rx) = channel::<Job>();
         let (said_tx, said_rx) = channel();
+        let (read_tx, read_rx) = channel::<()>();
         let ctx = ctx.clone();
+        {
+            let (sp, found, ctx) = (sp.clone(), list_tx.clone(), ctx.clone());
+            thread::spawn(move || read_playlists_apart(read_rx, found, ctx, || favourites::playlists(&*sp).map_err(|e| e.to_string())));
+        }
         thread::spawn(move || {
-            let read = |sp: &Arc<dyn Device>| {
-                if list_tx.send(Found::Favourites(favourites::favourites(&**sp).map_err(|e| e.to_string()))).is_err() {
-                    return false;
-                }
-                // the favourites show while the playlists are still being read
-                ctx.request_repaint();
-                list_tx.send(Found::Playlists(favourites::playlists(&**sp).map_err(|e| e.to_string()))).is_ok()
-            };
+            // the playlists are asked for first and read on their own thread: the favourites show, and a tap is taken, while they are still coming
+            let read = |sp: &Arc<dyn Device>| read_tx.send(()).is_ok() && list_tx.send(Found::Favourites(favourites::favourites(&**sp).map_err(|e| e.to_string()))).is_ok();
             if !read(&sp) {
                 return;
             }
@@ -166,12 +206,16 @@ impl Favourites {
                 ctx.request_repaint();
             }
         });
+        Self::from_parts(list_rx, job_tx, said_rx)
+    }
+
+    fn from_parts(list_rx: Receiver<Found>, job_tx: Sender<Job>, said_rx: Receiver<Said>) -> Favourites {
         Favourites { list: None, problem: None, playlists: None, playlists_problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, adding: None }
     }
 
     /// Take what the worker found. Returns what playing said, for the status line.
     pub fn drain(&mut self) -> Vec<Result<String, String>> {
-        let (lists, gone) = super::take_all(&self.list_rx);
+        let (lists, mut gone) = super::take_all(&self.list_rx);
         for found in lists {
             // what is shown stays as it was when a list can't be read
             match found {
@@ -185,6 +229,7 @@ impl Favourites {
                     self.playlists_problem = None;
                 }
                 Found::Playlists(Err(e)) => self.playlists_problem = Some(e),
+                Found::Died => gone = true,
             }
         }
         let mut notes = Vec::new();
@@ -247,6 +292,11 @@ impl Favourites {
         }
         let mut picked = Picked::default();
         rows(ui, list, &self.open, &self.adding, &mut picked);
+        // the playlists come after the favourites: a quiet line says so the first time (a reload keeps what is shown, and says nothing)
+        if self.playlists.is_none() && self.playlists_problem.is_none() {
+            ui.add_space(6.0);
+            ui.label(prose_sized(msg!("window-playlists-reading"), 12.0).color(super::theme::MUTED));
+        }
         // the Sonos playlists, under their own heading: nothing when there are none, and a line when only they can't be read
         if let Some(playlists) = self.playlists.as_ref().filter(|p| !p.is_empty()) {
             // the row above ends in a line of its own, so the heading brings none
@@ -257,8 +307,8 @@ impl Favourites {
         }
         if let (Some(p), None) = (&self.playlists_problem, &self.problem) {
             ui.add_space(6.0);
-            // the page's own button below reads both lists again
-            ui.label(prose_sized(msg!("window-playlists-cant-read"), 12.0).color(PAPER)).on_hover_text(p);
+            // the page's own button below reads both lists again, and the line names it
+            ui.label(prose_sized(msg!("window-playlists-cant-read", button = msg!("window-phone-favourites-reload")), 12.0).color(PAPER)).on_hover_text(p);
         }
         let Picked { play, add, toggled } = picked;
         if let Some(key) = toggled {
@@ -958,5 +1008,198 @@ mod tests {
         let (_sp, mut f) = read_both(None, None);
         let frame = narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
         assert_eq!(frame.pressable.len(), 1, "{:?}", frame.words);
+    }
+    /// Drain until `done`, for at most five seconds.
+    fn wait_until(f: &mut Favourites, done: &dyn Fn(&Favourites) -> bool) -> bool {
+        let until = Instant::now() + Duration::from_secs(5);
+        while !done(f) && Instant::now() < until {
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        done(f)
+    }
+
+    /// The words on the page, lower case.
+    fn words_of(f: &mut Favourites) -> Vec<String> {
+        let frame = narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        frame.words.iter().map(|(_, t)| t.to_lowercase()).collect()
+    }
+
+    /// A speaker that holds the playlists back, with these favourites.
+    fn slow_playlists(favs: Vec<Entry>) -> (Arc<FakeSpeaker>, std::sync::mpsc::Sender<()>, Favourites) {
+        use crate::app::favourites::PLAYLISTS;
+        let sp = Arc::new(FakeSpeaker::new());
+        sp.put_library(FAVOURITES, favs);
+        sp.put_library(PLAYLISTS, vec![sonos_playlist(1)]);
+        let answer = sp.hold_list(PLAYLISTS);
+        let mut f = Favourites::start(&egui::Context::default(), sp.clone());
+        assert!(wait_until(&mut f, &|f| f.list.is_some()), "the favourites wait for nothing");
+        (sp, answer, f)
+    }
+
+    #[test]
+    fn a_tap_on_play_is_taken_while_the_playlists_are_still_being_read() {
+        let (sp, answer, mut f) = slow_playlists(vec![radio(0)]);
+        assert!(f.playlists.is_none(), "the playlists are still held back");
+        let window = narrow::Window::new();
+        let frame = window.frame(vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        window.tap(frame.pressable[0].center(), &mut |ui| f.phone_ui(ui, "Den"));
+        let said = wait_for_note(&mut f);
+        assert!(matches!(said.as_slice(), [Ok(note)] if note.contains("Station 0")), "{said:?}");
+        assert!(sp.transport().unwrap().contains("PLAYING"));
+        assert!(f.playlists.is_none(), "and they were still not there when it played");
+        drop(answer);
+        assert!(wait_until(&mut f, &|f| f.playlists.is_some()));
+    }
+
+    #[test]
+    fn a_reload_while_an_older_read_of_the_playlists_runs_never_ends_with_the_older_answer() {
+        use crate::app::favourites::PLAYLISTS;
+        let (sp, answer, mut f) = slow_playlists(vec![radio(0)]);
+        // the list changes on the speaker and the page is asked to read it again, while the first read of the playlists is still out
+        sp.put_library(PLAYLISTS, vec![sonos_playlist(2)]);
+        f.job_tx.send(Job::Reload).unwrap();
+        let favourite_reads = |sp: &FakeSpeaker| sp.browses().iter().filter(|(id, _, _)| id == FAVOURITES).count();
+        let until = Instant::now() + Duration::from_secs(5);
+        while favourite_reads(&sp) < 2 && Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(favourite_reads(&sp), 2, "the reload read the favourites again");
+        drop(answer);
+        let (mut seen, until) = (Vec::new(), Instant::now() + Duration::from_secs(5));
+        while !seen.iter().any(|t| t == "Mix 2") && Instant::now() < until {
+            f.drain();
+            seen.extend(f.playlists.iter().flatten().map(|e| e.title.clone()));
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        std::thread::sleep(Duration::from_millis(100));
+        f.drain();
+        assert_eq!(f.playlists.as_ref().map(|l| l.iter().map(|e| e.title.as_str()).collect::<Vec<_>>()), Some(vec!["Mix 2"]));
+        assert!(!seen.iter().any(|t| t == "Mix 1"), "the older answer was never shown: {seen:?}");
+    }
+
+    #[test]
+    fn a_quiet_line_says_the_playlists_are_coming_the_first_time_and_nothing_after() {
+        let (_sp, answer, mut f) = slow_playlists(Vec::new());
+        let line = "reading the sonos playlists";
+        let words = words_of(&mut f);
+        assert!(words.iter().any(|t| t == line), "{words:?}");
+        // with no favourites the page still says so, and the line is under it
+        assert!(words.iter().any(|t| t.starts_with("no favourites yet")), "{words:?}");
+        drop(answer);
+        assert!(wait_until(&mut f, &|f| f.playlists.is_some()));
+        assert!(!words_of(&mut f).iter().any(|t| t == line), "gone once they are in");
+        // a reload keeps what is shown and says nothing
+        f.job_tx.send(Job::Reload).unwrap();
+        f.drain();
+        assert!(!words_of(&mut f).iter().any(|t| t == line));
+        // playlists that could not be read are not "being read" either
+        let (_sp, mut f) = read_both(Some(vec![radio(0)]), None);
+        assert!(!words_of(&mut f).iter().any(|t| t == line));
+    }
+
+    #[test]
+    fn the_quiet_line_has_a_message_in_the_made_up_language() {
+        use crate::i18n::tests::in_language;
+        let (_sp, answer, mut f) = slow_playlists(vec![radio(0)]);
+        in_language("xx", || {
+            let words = words_of(&mut f);
+            assert!(words.iter().any(|t| t == "xx: reading the sonos playlists"), "{words:?}");
+        });
+        drop(answer);
+        let (_sp, mut f) = read_both(Some(vec![radio(0)]), None);
+        in_language("xx", || {
+            let words = words_of(&mut f);
+            assert!(words.iter().any(|t| t.starts_with("xx: can't read the sonos playlists") && t.contains("xx: read the list again")), "{words:?}");
+        });
+    }
+
+    #[test]
+    fn the_line_about_unread_playlists_says_what_to_do_in_the_words_of_the_button() {
+        use crate::i18n::tests::in_language;
+        let (_sp, mut f) = read_both(Some(vec![radio(0)]), None);
+        for language in ["en", "nl"] {
+            in_language(language, || {
+                let words = words_of(&mut f);
+                let button = msg!("window-phone-favourites-reload").to_lowercase();
+                let line = words.iter().find(|t| t.starts_with("can't read the sonos") || t.starts_with("kan de sonos")).unwrap_or_else(|| panic!("{words:?}"));
+                assert!(line.contains(&button), "{language}: the line names the button {button:?}: {line}");
+                assert!(words.contains(&button), "{language}: and the button is there: {words:?}");
+            });
+        }
+    }
+
+    #[test]
+    fn stale_favourites_after_a_failed_reload_with_the_playlists_failing_too_show_only_the_favourites_line() {
+        use crate::app::favourites::PLAYLISTS;
+        let (sp, mut f) = read_both(Some(vec![radio(0)]), Some(vec![sonos_playlist(1)]));
+        sp.refuse_list(FAVOURITES);
+        sp.refuse_list(PLAYLISTS);
+        f.job_tx.send(Job::Reload).unwrap();
+        assert!(wait_until(&mut f, &|f| f.problem.is_some() && f.playlists_problem.is_some()));
+        let words = words_of(&mut f);
+        // what was read stays on the page, with one line about the favourites and none about the playlists
+        assert!(words.iter().any(|t| t == "station 0") && words.iter().any(|t| t == "mix 1"), "{words:?}");
+        assert!(words.iter().any(|t| t.contains("can't read the favourites")), "{words:?}");
+        assert!(!words.iter().any(|t| t.contains("can't read the sonos playlists")), "{words:?}");
+    }
+
+    #[test]
+    fn a_crash_of_the_thread_that_reads_the_playlists_is_noticed_and_the_window_closing_ends_it() {
+        let (list_tx, list_rx) = channel();
+        let (job_tx, _job_rx) = channel::<Job>();
+        let (_said_tx, said_rx) = channel();
+        let mut f = Favourites::from_parts(list_rx, job_tx, said_rx);
+        let (read_tx, read_rx) = channel();
+        // the worker keeps its end of the channel open, so the crash is only known by what the guard sends
+        let _worker = list_tx.clone();
+        let handle = thread::spawn(move || read_playlists_apart(read_rx, list_tx, egui::Context::default(), || panic!("a bug")));
+        read_tx.send(()).unwrap();
+        assert!(handle.join().is_err());
+        let mut notes = Vec::new();
+        let until = Instant::now() + Duration::from_secs(5);
+        while notes.is_empty() && Instant::now() < until {
+            notes = f.drain();
+        }
+        assert!(matches!(notes.as_slice(), [Err(e)] if *e == msg!("window-worker-gone")), "{notes:?}");
+        // said once
+        assert!(f.drain().is_empty());
+        // and the thread ends when the requests stop coming (the page is gone), without a crash
+        let (list_tx, list_rx) = channel();
+        let (read_tx, read_rx) = channel();
+        let handle = thread::spawn(move || read_playlists_apart(read_rx, list_tx, egui::Context::default(), || Ok(Vec::new())));
+        drop(read_tx);
+        assert!(handle.join().is_ok() && list_rx.try_recv().is_err());
+        // and when the page stops listening while a read was out
+        let (list_tx, list_rx) = channel();
+        let (read_tx, read_rx) = channel();
+        drop(list_rx);
+        let handle = thread::spawn(move || read_playlists_apart(read_rx, list_tx, egui::Context::default(), || Ok(Vec::new())));
+        read_tx.send(()).unwrap();
+        assert!(handle.join().is_ok());
+    }
+
+    #[test]
+    fn a_read_of_the_playlists_that_is_asked_for_again_while_it_runs_is_never_sent() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        let (found_tx, found_rx) = channel();
+        let (read_tx, read_rx) = channel();
+        let (reads, again) = (AtomicUsize::new(0), std::sync::Mutex::new(Some(read_tx.clone())));
+        let handle = thread::spawn(move || {
+            read_playlists_apart(read_rx, found_tx, egui::Context::default(), || {
+                // the first read is out when the page asks again, and so is a third request behind it
+                let n = reads.fetch_add(1, Ordering::SeqCst);
+                if let Some(again) = again.lock().unwrap().take() {
+                    again.send(()).unwrap();
+                    again.send(()).unwrap();
+                }
+                Ok(vec![Entry { title: format!("read {n}"), ..Default::default() }])
+            })
+        });
+        read_tx.send(()).unwrap();
+        drop(read_tx);
+        handle.join().unwrap();
+        let sent: Vec<String> = found_rx.try_iter().filter_map(|f| match f { Found::Playlists(Ok(l)) => Some(l[0].title.clone()), _ => None }).collect();
+        assert_eq!(sent, ["read 1"], "one answer, the newest (two requests behind a slow read are one)");
     }
 }

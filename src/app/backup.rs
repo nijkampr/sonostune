@@ -727,6 +727,8 @@ pub struct Report {
     pub put_back: Vec<String>,
     /// Written, and could not be put back (or not put back on purpose).
     pub stuck: Vec<String>,
+    /// What to do about a step in `stuck`, a whole sentence each, shown on a line of its own (never joined into a list).
+    pub help: Vec<String>,
     /// Not tried, because an earlier step failed.
     pub not_done: Vec<String>,
     /// A room that was not joined to a room that was playing then, with what to type to do it by hand.
@@ -754,6 +756,7 @@ impl Report {
                 }
                 if !self.stuck.is_empty() {
                     lines.push(msg!("backup-failed-stuck", steps = list_short(&self.stuck)));
+                    lines.extend(self.help.iter().cloned());
                 }
                 if !self.not_done.is_empty() {
                     lines.push(msg!("backup-failed-not-done", steps = list_short(&self.not_done)));
@@ -954,6 +957,18 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
         report.failed = Some(why);
         return report;
     }
+    // the scenes are looked at once more before anything is written: the step that writes them comes after the others, and a scene
+    // that changed since the preview must stop the restore with nothing written (the step looks again under the list's lock)
+    if let Some(step @ Step::Scenes { from, here, .. }) = plan.steps.iter().find(|s| matches!(s, Step::Scenes { .. })) {
+        let why = match store.load_scenes() {
+            Ok(now) => scene_moved(&now, from, here),
+            Err(e) => Some(e.to_string()),
+        };
+        if let Some(why) = why {
+            report.failed = Some(msg!("backup-step-failed", step = step.words(), why = why));
+            return report;
+        }
+    }
     // said again with the result: the preview may be long gone
     report.notes.extend(plan.layout_notes.iter().cloned());
     let mut guard = Guard { log: Vec::new(), attempt: None, rooms, clock, store };
@@ -1023,12 +1038,8 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
                     // The yes was for the scenes the preview named as they were then: one of those that is different now is not replaced unasked
                     let done = locked_change(store, super::scene::LIST, || {
                         let now = store.load_scenes()?;
-                        if let Some(s) = from.iter().find(|s| scene::find(&now, &s.name).is_some_and(|n| scene::find(here, &s.name) != Some(n) && backup::scene_kept(n) != **s)) {
-                            return Err(msg!("backup-scene-changed-since", name = s.name.as_str()).into());
-                        }
-                        // deleted is a change too: a scene the preview saw and that is gone now is not brought back unasked
-                        if let Some(s) = from.iter().find(|s| scene::find(here, &s.name).is_some() && scene::find(&now, &s.name).is_none()) {
-                            return Err(msg!("backup-scene-gone-since", name = s.name.as_str()).into());
+                        if let Some(why) = scene_moved(&now, from, here) {
+                            return Err(why.into());
                         }
                         let merge = merge_scenes(&now, from)?;
                         if merge.to == now {
@@ -1082,6 +1093,15 @@ pub fn apply(plan: &Plan, rooms: &[&dyn Speaker], clock: &dyn AlarmClock, store:
     report
 }
 
+/// Is a scene the preview named different now? The yes was for the scenes as the preview saw them (`here`): one of those that is
+/// saved or changed since is not replaced unasked, and one that is deleted since is not brought back unasked. The words say which one.
+fn scene_moved(now: &[Scene], from: &[Scene], here: &[Scene]) -> Option<String> {
+    if let Some(s) = from.iter().find(|s| scene::find(now, &s.name).is_some_and(|n| scene::find(here, &s.name) != Some(n) && backup::scene_kept(n) != **s)) {
+        return Some(msg!("backup-scene-changed-since", name = s.name.as_str()));
+    }
+    from.iter().find(|s| scene::find(here, &s.name).is_some() && scene::find(now, &s.name).is_none()).map(|s| msg!("backup-scene-gone-since", name = s.name.as_str()))
+}
+
 /// The number of the alarm a restore made: the one the speaker said, or, when it said none, the one alarm in the list that was not there
 /// before and is what was sent. None in any doubt (no list from before, a list that can't be read, no match or more than one).
 fn alarm_number(said: String, made: &Alarm, before: Option<Vec<String>>, clock: &dyn AlarmClock) -> Option<String> {
@@ -1105,7 +1125,8 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
                 Some(id) => clock.destroy(&id).map(|_| true),
                 // a request to take away "" would ask the speaker for something that does not exist: the alarm is named instead
                 None => {
-                    report.stuck.push(msg!("backup-alarm-no-number", step = said, list = "sonostune alarm list", remove = "sonostune alarm remove <number>"));
+                    report.help.push(msg!("backup-alarm-no-number", step = said.as_str(), list = "sonostune alarm list", remove = "sonostune alarm remove <number>"));
+                    report.stuck.push(said);
                     continue;
                 }
             },
@@ -1137,6 +1158,7 @@ fn roll_back(report: &mut Report, log: Vec<(String, Undo)>, rooms: &[&dyn Speake
     }
     report.put_back.reverse();
     report.stuck.reverse();
+    report.help.reverse();
 }
 
 /// A plan with one step to write, for a window test that needs a question that can be answered yes (tests).
@@ -1485,7 +1507,10 @@ mod tests {
         assert!(!report.is_ok());
         assert_eq!(l.stored_alarms().len(), 2, "nothing was taken away: {:?}", l.alarm_calls());
         assert!(!l.alarm_calls().iter().any(|c| c.starts_with("destroy")), "{:?}", l.alarm_calls());
-        assert!(report.stuck.iter().any(|s| s.contains("Sonos app") && s.contains("alarm remove") && s.contains("07:30")), "{:?}", report.stuck);
+        assert!(report.help.iter().any(|s| s.contains("Sonos app") && s.contains("alarm remove") && s.contains("07:30")), "{:?}", report.stuck);
+        // the step is in the list and the sentence has a line of its own: a sentence is never an item of the list
+        let text = report.text();
+        assert!(report.stuck.iter().any(|s| s.contains("07:30")) && !text.contains(".,") && text.lines().any(|l| l.starts_with("The alarm was added")), "{text}");
         assert!(report.text().contains("check these by hand"), "{}", report.text());
         // the list can't be read after: the same
         let (l, k, store) = rooms_of();
@@ -1496,7 +1521,7 @@ mod tests {
         let racing = crate::app::fakes::Racing::after_create(&l, || l.refuse_alarms(true));
         let report = apply_now(&p, &rooms, &racing, &store);
         assert!(!l.alarm_calls().iter().any(|c| c.starts_with("destroy")), "{:?}", l.alarm_calls());
-        assert!(report.stuck.iter().any(|s| s.contains("Sonos app")), "{report:?}");
+        assert!(report.help.iter().any(|s| s.contains("Sonos app")), "{report:?}");
     }
 
     #[test]
@@ -1515,7 +1540,7 @@ mod tests {
             assert!(!report.is_ok());
             assert!(!l.alarm_calls().iter().any(|c| c.starts_with("destroy")), "{unreadable_before}/{unreadable_after}: {:?}", l.alarm_calls());
             assert_eq!(l.stored_alarms().len(), 1, "the alarm stays");
-            assert!(report.stuck.iter().any(|s| s.contains("Sonos app") && s.contains("07:30")), "{unreadable_before}/{unreadable_after}: {report:?}");
+            assert!(report.help.iter().any(|s| s.contains("Sonos app") && s.contains("07:30")), "{unreadable_before}/{unreadable_after}: {report:?}");
         }
         // an alarm that was there before and looks exactly like what we wrote is never the one that is taken away, even when it is the only match
         let l = living();
@@ -1546,7 +1571,7 @@ mod tests {
             assert!(!report.is_ok());
             assert!(!l.alarm_calls().iter().any(|c| c.starts_with("destroy")), "{name}: {:?}", l.alarm_calls());
             assert_eq!(l.stored_alarms().len(), 1, "{name}: the person's alarm is still there");
-            assert!(report.stuck.iter().any(|s| s.contains("Sonos app") && s.contains("07:30")), "{name}: {report:?}");
+            assert!(report.help.iter().any(|s| s.contains("Sonos app") && s.contains("07:30")), "{name}: {report:?}");
         }
     }
 
@@ -2548,10 +2573,59 @@ mod tests {
                 assert_eq!(now.contains(&scene("Mine", 1)), after.contains(&scene("Mine", 1)));
             } else {
                 assert_eq!(now, after);
+                // looked at before the first write: nothing was written, so nothing is put back and the rooms are as they were
+                assert!(report.put_back.is_empty() && report.stuck.is_empty() && report.written.is_empty(), "{report:?}");
+                assert_eq!((l.read().unwrap().volume, k.read().unwrap().volume), (50, 5));
+                assert!(l.stored_alarms().is_empty() && store.load_profile("evening").unwrap().is_none() && l.alarm_calls().is_empty(), "{:?}", l.alarm_calls());
                 let words = if after.is_empty() { "'Dinner' was deleted" } else { "'Dinner' was saved or changed" };
                 assert!(report.text().contains(words), "{}", report.text());
             }
         }
+    }
+
+    #[test]
+    fn a_scene_changed_or_deleted_during_the_restore_puts_back_what_was_written() {
+        let (mut b, _) = made();
+        b.scenes = made_with_scenes().scenes;
+        // (the list at the preview, the list when it changes in the middle of the restore, the words)
+        for (before, during, words) in [
+            (vec![], vec![scene("Dinner", 40)], "'Dinner' was saved or changed"),
+            (vec![scene("Dinner", 40)], vec![scene("Dinner", 41)], "'Dinner' was saved or changed"),
+            (vec![scene("Dinner", 40)], vec![], "'Dinner' was deleted"),
+        ] {
+            let (l, k, store) = wrecked();
+            store.save_scenes(&before).unwrap();
+            let rooms: [&dyn Speaker; 2] = [&l, &k];
+            let p = plan(&b, &rooms, &l, &store);
+            assert!(p.steps.iter().any(|s| matches!(s, Step::Scenes { .. })));
+            // the person changes the scenes in a terminal right after the alarm is made: the first look has passed by then
+            let racing = crate::app::fakes::Racing::after_create(&l, || store.save_scenes(&during).unwrap());
+            let report = apply_now(&p, &rooms, &racing, &store);
+            assert!(!report.is_ok() && report.text().contains(words), "{}", report.text());
+            assert_eq!(store.load_scenes().unwrap(), during, "their change stays");
+            // what was written before the scenes is back
+            assert_eq!((l.read().unwrap().volume, k.read().unwrap().volume), (50, 5));
+            assert!(l.stored_alarms().is_empty(), "the added alarm is taken away");
+            assert_eq!(store.load_pins().unwrap(), Vec::<String>::new());
+            assert_eq!(store.load_auto().unwrap().to_text(), MemStore::default().load_auto().unwrap().to_text(), "the rules are back");
+            let said = |list: &[String], what: &str| list.iter().any(|s| s.contains(what));
+            assert!(said(&report.put_back, "Add the alarm"), "{report:?}");
+            // a new profile is left (harmless) and named
+            assert!(said(&report.stuck, "evening"), "{report:?}");
+        }
+    }
+
+    #[test]
+    fn a_scene_looked_at_before_the_first_write_that_cannot_be_read_stops_the_restore_with_nothing_written() {
+        let (mut b, _) = made();
+        b.scenes = made_with_scenes().scenes;
+        let (l, k, store) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l, &k];
+        let p = plan(&b, &rooms, &l, &store);
+        store.fail_scene_loads.store(true, Ordering::SeqCst);
+        let report = apply_now(&p, &rooms, &l, &store);
+        assert!(!report.is_ok() && report.put_back.is_empty() && report.stuck.is_empty(), "{report:?}");
+        assert_eq!(l.read().unwrap().volume, 50);
     }
 
     #[test]
