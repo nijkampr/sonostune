@@ -383,7 +383,8 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
     };
     // a ceiling set since the note was made holds a saved volume down too. A ceiling that can't be read does not stop
     // the speaker being put back: that matters more here.
-    let limit = super::ceiling::standing(store, &uuid).ok().flatten();
+    let ceiling = super::ceiling::standing(store, &uuid);
+    let limit = ceiling.as_ref().ok().copied().flatten();
     // what a rule grouped and could not be put back: the note keeps only that, so the next try starts from there
     let mut left_group = None;
     let mut left_played = None;
@@ -485,7 +486,7 @@ fn recover_slot(sp: &dyn Speaker, store: &dyn Store, key: &str) -> Recovery {
             }
             o
         }
-        Job::Fade(f) => fade_back(sp, &room, f, &st, age, limit),
+        Job::Fade(f) => fade_back(sp, &room, f, &st, age, &ceiling),
         Job::Announce(a) => announce_back(sp, a, &media.uri),
     };
     if let Job::Auto { before, wrote, .. } = &note.job {
@@ -587,7 +588,7 @@ fn finish(store: &dyn Store, uuid: &str, room: &str, o: Outcome) -> Recovery {
 }
 
 /// A fade that was killed: the volume goes back to what the person had, only while it is still a volume the fade could have set.
-fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &crate::domain::State, age: u64, limit: Option<i64>) -> Outcome {
+fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &crate::domain::State, age: u64, ceiling: &R<Option<i64>>) -> Outcome {
     use crate::domain::note::{plan_fade, FadePlan, FADE_FRESH};
     let mut o = Outcome { what: What::Fade, restored: Vec::new(), theirs: Vec::new(), failed: Vec::new(), by_hand: Vec::new(), info: Vec::new() };
     // a note from hours ago: the room has been used since, so no one's music is paused and no volume is written
@@ -611,8 +612,15 @@ fn fade_back(sp: &dyn Speaker, room: &str, f: &crate::domain::note::Fade, st: &c
     }
     // a fade with nothing to go back to (a fade in on music that plays) still must not leave the volume above the limit: that
     // is the one thing its note is kept for, when the write that brought it down failed
-    let plan = match (plan_fade(f, st.volume), limit) {
-        (FadePlan::Fine, Some(l)) if !f.restore && st.volume > l && (f.low..=f.high).contains(&st.volume) => FadePlan::Write(l),
+    let ours = !f.restore && (f.low..=f.high).contains(&st.volume);
+    let limit = ceiling.as_ref().ok().copied().flatten();
+    let plan = match (plan_fade(f, st.volume), ceiling) {
+        (FadePlan::Fine, Ok(Some(l))) if ours && st.volume > *l => FadePlan::Write(*l),
+        // nobody can tell whether the volume is above the limit: the note stays, so a later start looks again
+        (FadePlan::Fine, Err(why)) if ours => {
+            o.by_hand.push(msg!("auto-volume-kept", why = why.to_string()));
+            return o;
+        }
         (plan, _) => plan,
     };
     match plan {
@@ -911,6 +919,40 @@ mod tests {
         assert!(!matches!(r, Recovery::Done(None) | Recovery::Nothing), "{r:?}");
         assert_eq!(sp.state().volume, 25);
         assert!(store.note_text(ME).is_some(), "the note stays so the next start tries again");
+    }
+
+    #[test]
+    fn a_fade_note_waits_when_the_limits_cannot_be_read() {
+        use crate::domain::note::Fade;
+        // (the volume now, does the fade have a volume to go back to, how old is the note) -> (the volume after, is the note kept, what was said)
+        let case = |volume: i64, restore: bool, age: u64| {
+            let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+            sp.edit(|s| s.volume = volume);
+            store.save_note(&Note { room: ME.into(), name: "Fake Room".into(), since: unix_now() - age, job: Job::Fade(Fade { before: 10, low: 10, high: 30, started: false, restore }) }).unwrap();
+            store.save_ceilings(&crate::domain::ceiling::with(&[], ME, "Fake Room", Some(12))).unwrap();
+            store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
+            let r = recover_locked(&sp, &store);
+            let kept = store.note_text(ME).is_some();
+            // the file is readable again: the next start brings the volume down and the note goes
+            store.fail_ceiling_loads.store(false, std::sync::atomic::Ordering::SeqCst);
+            if kept {
+                assert!(matches!(recover_locked(&sp, &store), Recovery::Done(_)));
+                assert!(store.note_text(ME).is_none());
+                assert_eq!(sp.state().volume, 12);
+            }
+            (sp.state().volume, kept, r)
+        };
+        // inside the range the fade moved in: it may be above the limit, so the note waits and says why
+        let (_, kept, r) = case(25, false, 0);
+        assert!(kept);
+        let Recovery::Pending(said) = r else { panic!("{r:?}") };
+        assert!(said.contains("volume ceilings can't be read"), "{said}");
+        // above that range the person set it: nothing waits
+        assert_eq!((case(60, false, 0).0, case(60, false, 0).1), (60, false));
+        // a volume to go back to is put back, limits or not
+        assert_eq!((case(25, true, 0).0, case(25, true, 0).1), (10, false));
+        // and a note from too long ago holds nobody up
+        assert!(!case(25, false, crate::domain::note::FADE_FRESH + 60).1);
     }
 
     #[test]
