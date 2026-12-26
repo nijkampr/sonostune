@@ -26,6 +26,37 @@ sonostune ungroup
 
 We refuse and say why when you name the room itself, a room that isn't on the network, or a room you already play with. `ungroup` on a room that is alone does nothing and says so. If a change fails, we say we aren't sure and tell you how the room is grouped now.
 
+### Several rooms at once
+
+`sonostune group --here Kitchen Bath` makes Kitchen and Bath join the room you control (or the room that leads its group). `sonostune group --all` makes every room on the network that can be joined join. `sonostune ungroup --all` makes every room of the group play on its own again, and the room that leads keeps the music.
+
+```
+sonostune --room "Living Room" group --here Kitchen Bath
+sonostune group --all
+sonostune ungroup --all
+```
+
+`group Kitchen` and `ungroup` work as before. We refuse before anything is sent when `--here` has no names, when `--all` comes with names, when both are given, when a name is not on the network, is the room itself, or fits two rooms. Sub, surround and the second speaker of a stereo pair are not rooms and are never joined.
+
+**What is left out.** A room is left out, and the answer names it with the reason, when:
+
+- it plays something of its own (music, a radio station, a Spotify or AirPlay session, even paused), because joining would stop it
+- it plays the TV or the line-in
+- it is busy with something else of ours (a clock rule, a scene, a move, a note of cut-short work)
+- we can't read what it plays
+- it already plays together with other rooms (it is in another group)
+- it leads a group of its own
+
+`--anyway` joins anyway every room of that list except the busy ones and the ones that lead a group, as `move --anyway` does. A room from another group leaves that group to join. A room that leads other rooms is never taken apart: take it out of its group first with `sonostune --room X ungroup`. A busy room is never forced: try again when it is done. When the room you control or the room that leads is busy itself, nothing is sent. A paused or stopped room is free to join. A room that joins with `--anyway` while on the TV loses the TV sound, and the answer says how to get it back. Rooms that are in the group already are said so and not joined again.
+
+**One failing room doesn't stop the others.** The answer says who joined, who was already there, who was left out and who failed, and then how the group looks, read again from the speakers. If we can't tell whether a room joined, we say we aren't sure. The exit code is 1 when a room you named did not join (for whatever reason), and with `--all` when one failed, when we are unsure, or when no room joined and not every room was in the group already (for example because they all play something). While at least one room joined, a room that `--all` leaves out is not a failure.
+
+**Volume.** Nothing changes any volume. A room that joins plays at its own volume at once, so a loud room can be loud for the whole group. Check `sonostune volume` after a join. This is different from `move`, which lowers the room to the level of the other. The volume ceiling of a room (see [Rules and timers](rules-and-timers.md)) is not changed or checked: each room keeps its own, and it holds while `ceiling watch` or the service runs.
+
+**Ctrl-C.** The rooms that joined stay joined (a part of the rooms together is a valid group). The rooms not yet tried are named and not joined, and the exit code is 1. A second press stops at once.
+
+`ungroup --all` lets every room but the lead leave. If the room you control is a follower, the whole group falls apart, you included. A busy room stays and is named, and the exit code is then 1, as when a room could not leave. A room that is alone says so and nothing changes.
+
 Joining makes a room play what the other room plays. A soundbar that was on the TV loses the TV sound while it is grouped. Run `sonostune ungroup`, then `sonostune tv`, to get it back.
 
 In the window, the Rooms tab shows who the room plays together with, with a **leave group** button. **join...** lists the other rooms. It is left out when there are no other rooms.

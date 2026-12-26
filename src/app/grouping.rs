@@ -15,6 +15,36 @@ use crate::R;
 pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
     let me = sp.player();
     let mine = clean_text(&me.room);
+    let other = find_other(me, rooms, target)?;
+    let theirs = clean_text(&other.room);
+    let cant_check = |_| -> Box<dyn std::error::Error + Send + Sync> {
+        msg!("group-cant-check", room = mine.as_str()).into()
+    };
+    if sp.grouped_with().map_err(cant_check)?.iter().any(|n| n.eq_ignore_ascii_case(other.room.trim())) {
+        return Err(msg!("group-already", room = mine.as_str(), other = theirs.as_str()).into());
+    }
+    let lead = sp
+        .coordinator_of(&other.uuid)
+        .map_err(|_| msg!("group-no-layout", other = theirs.as_str()))?;
+    // joining plays what the other room plays: a soundbar on the TV loses the TV sound
+    let was_tv = sp.media().is_ok_and(|m| is_tv(&m.uri));
+    if let Err(e) = sp.join(&lead) {
+        let (stands, grouped) = where_it_stands(sp, &mine);
+        // it may have joined after all: then the TV sound is gone too
+        let tv = if was_tv && grouped { format!(" {}", tv_gone(&mine)) } else { String::new() };
+        return Err(format!("{} {stands}{tv}", msg!("group-join-unsure", room = mine.as_str(), other = theirs.as_str(), why = e.to_string())).into());
+    }
+    let said = match sp.grouped_with() {
+        Ok(mates) if !mates.is_empty() => msg!("group-now-with", room = mine.as_str(), rooms = names(&mates)),
+        _ => msg!("group-joined", room = mine.as_str(), other = theirs.as_str()),
+    };
+    Ok(if was_tv { format!("{said} {}", tv_gone(&mine)) } else { said })
+}
+
+/// The room called `target` among the other rooms of the network, or the sentence on why there is none: nothing is said to
+/// any speaker. Used by every command that names a room to bring together with `me`.
+pub(super) fn find_other(me: &Player, rooms: &[Player], target: &str) -> R<Player> {
+    let mine = clean_text(&me.room);
     // a room that has this room's name is another room (two speakers can be called the same): only its id or address picks it
     let others: Vec<&Player> = rooms.iter().filter(|p| p.uuid != me.uuid).collect();
     let wanted = target.trim();
@@ -39,29 +69,7 @@ pub fn group(sp: &dyn Speaker, rooms: &[Player], target: &str) -> R<String> {
         .into());
         }
     };
-    let theirs = clean_text(&other.room);
-    let cant_check = |_| -> Box<dyn std::error::Error + Send + Sync> {
-        msg!("group-cant-check", room = mine.as_str()).into()
-    };
-    if sp.grouped_with().map_err(cant_check)?.iter().any(|n| n.eq_ignore_ascii_case(other.room.trim())) {
-        return Err(msg!("group-already", room = mine.as_str(), other = theirs.as_str()).into());
-    }
-    let lead = sp
-        .coordinator_of(&other.uuid)
-        .map_err(|_| msg!("group-no-layout", other = theirs.as_str()))?;
-    // joining plays what the other room plays: a soundbar on the TV loses the TV sound
-    let was_tv = sp.media().is_ok_and(|m| is_tv(&m.uri));
-    if let Err(e) = sp.join(&lead) {
-        let (stands, grouped) = where_it_stands(sp, &mine);
-        // it may have joined after all: then the TV sound is gone too
-        let tv = if was_tv && grouped { format!(" {}", tv_gone(&mine)) } else { String::new() };
-        return Err(format!("{} {stands}{tv}", msg!("group-join-unsure", room = mine.as_str(), other = theirs.as_str(), why = e.to_string())).into());
-    }
-    let said = match sp.grouped_with() {
-        Ok(mates) if !mates.is_empty() => msg!("group-now-with", room = mine.as_str(), rooms = names(&mates)),
-        _ => msg!("group-joined", room = mine.as_str(), other = theirs.as_str()),
-    };
-    Ok(if was_tv { format!("{said} {}", tv_gone(&mine)) } else { said })
+    Ok(other.clone())
 }
 
 /// Said after a join that took the TV sound away.

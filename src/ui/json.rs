@@ -430,6 +430,36 @@ struct Everywhere {
 }
 
 #[derive(Serialize)]
+struct Gathered {
+    ok: bool,
+    message: String,
+    /// The room the others joined: the room that leads the group.
+    lead: String,
+    joined: Vec<String>,
+    already: Vec<String>,
+    left_out: Vec<LeftRoom>,
+    failed: Vec<String>,
+    unsure: Vec<String>,
+    not_tried: Vec<String>,
+    tv_off: Vec<String>,
+    /// Who plays together afterwards (the lead first), from a fresh reading; null when it could not be read.
+    group: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct Dissolved {
+    ok: bool,
+    message: String,
+    lead: String,
+    ungrouped: Vec<String>,
+    busy: Vec<String>,
+    failed: Vec<String>,
+    unsure: Vec<String>,
+    not_tried: Vec<String>,
+    group: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
 struct SceneRoomItem {
     room: String,
     unit: String,
@@ -529,6 +559,32 @@ pub fn everywhere(r: &crate::app::pause_all::Report) -> String {
         forgotten: rooms(&r.forgotten),
         failed,
     })
+}
+
+/// `group --here` and `group --all`: the sentences the plain output prints, and what happened to each room.
+pub fn gathered(r: &crate::app::gather::Gathered) -> String {
+    let rooms = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
+    let named = |list: &[(String, String)]| list.iter().map(|(room, _)| text(room)).collect::<Vec<_>>();
+    line(Gathered {
+        ok: r.ok(),
+        message: r.text().trim().to_string(),
+        lead: text(&r.lead),
+        joined: rooms(&r.joined),
+        already: rooms(&r.already),
+        left_out: r.left_out.iter().map(|(room, why)| LeftRoom { room: text(room), reason: why.word() }).collect(),
+        failed: named(&r.failed),
+        unsure: named(&r.unsure),
+        not_tried: rooms(&r.not_tried),
+        tv_off: rooms(&r.tv_off),
+        group: r.group.as_deref().map(rooms),
+    })
+}
+
+/// `ungroup --all`: the same.
+pub fn dissolved(r: &crate::app::gather::Dissolved) -> String {
+    let rooms = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
+    let named = |list: &[(String, String)]| list.iter().map(|(room, _)| text(room)).collect::<Vec<_>>();
+    line(Dissolved { ok: r.ok(), message: r.text().trim().to_string(), lead: text(&r.lead), ungrouped: rooms(&r.left), busy: rooms(&r.busy), failed: named(&r.failed), unsure: named(&r.unsure), not_tried: rooms(&r.not_tried), group: r.group.as_deref().map(rooms) })
 }
 
 /// An answer that is already JSON, with the fields of what happened, carried as an error so the exit code is not 0.
@@ -1931,6 +1987,49 @@ mod tests {
             volume_in_group(&st, &l),
             r#"{"version":1,"setting":"volume","available":true,"value":20,"message":null,"group_volume":25,"rooms":[{"room":"Kitchen","uuid":"RINCON_K","volume":20},{"room":"Den","uuid":"RINCON_D","volume":30}]}"#
         );
+    }
+
+    #[test]
+    fn group_here_lists_who_joined_who_was_left_out_and_who_failed() {
+        use crate::app::gather::{Gathered, Why};
+        let r = Gathered {
+            lead: "Den".into(),
+            joined: vec!["Kitchen".into()],
+            already: vec!["Hall".into()],
+            left_out: vec![("Bath".into(), Why::Playing), ("Shed".into(), Why::LeadsOthers), ("Loft".into(), Why::Session)],
+            failed: vec![("Garage".into(), "no".into())],
+            tv_off: vec!["Kitchen".into()],
+            group: Some(vec!["Den".into(), "Hall".into(), "Kitchen".into()]),
+            ..Gathered::default()
+        };
+        let v: serde_json::Value = serde_json::from_str(&gathered(&r)).unwrap();
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["lead"], "Den");
+        assert_eq!(v["joined"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["already"], serde_json::json!(["Hall"]));
+        assert_eq!(v["left_out"], serde_json::json!([{"room": "Bath", "reason": "playing"}, {"room": "Shed", "reason": "leads_others"}, {"room": "Loft", "reason": "app_session"}]));
+        assert_eq!(v["failed"], serde_json::json!(["Garage"]));
+        assert_eq!(v["unsure"], serde_json::json!([]));
+        assert_eq!(v["not_tried"], serde_json::json!([]));
+        assert_eq!(v["tv_off"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["group"], serde_json::json!(["Den", "Hall", "Kitchen"]));
+        assert!(v["message"].as_str().unwrap().contains("Kitchen joined Den."));
+        // a group that could not be read is null, not a short list
+        let v: serde_json::Value = serde_json::from_str(&gathered(&Gathered { lead: "Den".into(), ..Gathered::default() })).unwrap();
+        assert!(v["group"].is_null() && v["ok"] == true);
+    }
+
+    #[test]
+    fn ungroup_all_lists_who_left_and_who_stays() {
+        use crate::app::gather::Dissolved;
+        let r = Dissolved { lead: "Den".into(), left: vec!["Kitchen".into()], busy: vec!["Bath".into()], not_tried: vec!["Hall".into()], group: Some(vec!["Den".into(), "Bath".into()]), ..Dissolved::default() };
+        let v: serde_json::Value = serde_json::from_str(&dissolved(&r)).unwrap();
+        assert_eq!(v["ok"], false);
+        assert_eq!(v["ungrouped"], serde_json::json!(["Kitchen"]));
+        assert_eq!(v["busy"], serde_json::json!(["Bath"]));
+        assert_eq!(v["not_tried"], serde_json::json!(["Hall"]));
+        assert_eq!(v["group"], serde_json::json!(["Den", "Bath"]));
+        assert_eq!(v["lead"], "Den");
     }
 
     #[test]

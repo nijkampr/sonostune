@@ -89,7 +89,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["rooms"], &["check"], &["version"], &["version", "--check"], &["use", "Kitchen"], &["pin", "Kitchen"], &["unpin", "Kitchen"], &["status"], &["volume"], &["volume", "20"], &["bass", "1"], &["treble", "1"], &["sub", "1"], &["surround", "1"],
         &["height", "1"], &["loudness", "on"], &["night", "on"], &["speech", "low"], &["light", "on"], &["lock", "on"], &["trueplay", "on"], &["tv-volume", "20"],
         &["tv"], &["line-in"], &["line-in", "--from", "Shed"], &["events"], &["film"], &["music"], &["late"], &["party"], &["profile", "film"], &["save", "mine"], &["profiles"], &["remove", "mine", "--yes"], &["export", "mine"], &["import", "sonostune1:x"], &["undo"], &["blind", "loudness"], &["blind", "sub", "0", "4", "--rounds", "3"], &["blind", "bass", "-2", "3", "--keep"], &["backup"], &["backup", "a.txt"], &["restore", "a.txt", "--yes"], &["now"], &["pause"], &["pause", "--all"], &["resume", "--all"],
-        &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["shuffle"], &["shuffle", "on"], &["repeat", "one"], &["repeat"], &["crossfade", "off"], &["group", "Kitchen"], &["ungroup"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
+        &["ceiling"], &["ceiling", "40"], &["ceiling", "off"], &["fade", "out", "10m"], &["fade", "in", "10m", "--to", "25"], &["resume"], &["next"], &["previous"], &["seek", "5"], &["shuffle"], &["shuffle", "on"], &["repeat", "one"], &["repeat"], &["crossfade", "off"], &["group", "Kitchen"], &["group", "--here", "Kitchen", "Bath"], &["group", "--here", "Kitchen", "--anyway"], &["group", "--all"], &["ungroup"], &["ungroup", "--all"], &["sleep"], &["sleep", "30m"], &["sleep", "30m", "--fade", "5m"], &["queue"], &["queue", "list"],
         &["scene"], &["scene", "list"], &["scene", "ls"], &["scene", "show", "Dinner"], &["scene", "save", "Dinner"], &["scene", "save", "Dinner", "--sound", "--favourite", "Jazz"], &["scene", "save", "Dinner", "--profile", "Music"], &["scene", "run", "Dinner"], &["scene", "run", "Dinner", "--dry-run", "--anyway", "--yes"], &["scene", "remove", "Dinner", "--yes"],
         &["auto", "on"], &["auto", "off"], &["auto", "list"], &["auto", "add", "tv", "Late"], &["auto", "remove", "1"], &["alarm"], &["alarm", "list"], &["alarm", "add", "07:30"],
         &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
@@ -1659,7 +1659,7 @@ fn a_printed_command_with_a_name_that_starts_with_a_dash_is_read_back_by_clap() 
         assert_eq!(cli.room.as_deref(), Some(name), "recover --room {name:?}");
         // a room as the last word
         let cli = parse(&line(&format!("sonostune {} group", option("--room", "Kitchen")), name, "", shell_word));
-        assert!(matches!(cli.command, Some(Cmd::Playback(PlaybackCmd::Group { other_room })) if other_room == name), "group {name:?}");
+        assert!(matches!(cli.command, Some(Cmd::Playback(PlaybackCmd::Group { rooms, .. })) if rooms == [name]), "group {name:?}");
         let cli = parse(&line("sonostune use", name, "", quoted));
         assert!(matches!(cli.command, Some(Cmd::Room(RoomCmd::Use { room })) if room == name), "use {name:?}");
         // a scene, with its flag before the name when the name starts with a dash
@@ -1678,7 +1678,7 @@ fn the_messages_that_print_commands_give_lines_clap_reads_for_a_room_with_a_dash
     let printed = hint.split("run: ").nth(1).unwrap();
     let cli = Cli::try_parse_from(shell_split(printed)).unwrap_or_else(|e| panic!("`{printed}` does not parse: {e}"));
     assert_eq!(cli.room.as_deref(), Some("-Office"));
-    assert!(matches!(cli.command, Some(Cmd::Playback(PlaybackCmd::Group { other_room })) if other_room == "-Kitchen"), "{printed}");
+    assert!(matches!(cli.command, Some(Cmd::Playback(PlaybackCmd::Group { rooms, .. })) if rooms == ["-Kitchen"]), "{printed}");
     // the list of rooms to pick from
     let said = pick_message(&[p("-Den"), Player { address: "192.0.2.8".into(), uuid: "V".into(), room: "Kitchen".into() }]);
     for printed in said.lines().filter(|l| l.trim_start().starts_with("sonostune ")) {
@@ -1747,4 +1747,43 @@ fn a_printed_alarm_command_for_a_number_with_a_dash_reads_back_as_that_number() 
             assert_eq!(got, id, "{line}");
         }
     }
+}
+
+#[test]
+fn group_reads_one_room_here_with_names_or_all_and_refuses_the_rest_before_looking_for_a_speaker() {
+    use super::gather_cmd::{group_plan, Bring, GroupPlan};
+    let names = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+    assert_eq!(group_plan(names(&["Kitchen"]), false, false, false).unwrap(), GroupPlan::Join("Kitchen".into()));
+    assert_eq!(group_plan(names(&["Kitchen", "Bath"]), true, false, true).unwrap(), GroupPlan::Gather(Bring { rooms: Some(names(&["Kitchen", "Bath"])), anyway: true }));
+    assert_eq!(group_plan(names(&["Kitchen"]), true, false, false).unwrap(), GroupPlan::Gather(Bring { rooms: Some(names(&["Kitchen"])), anyway: false }));
+    assert_eq!(group_plan(Vec::new(), false, true, false).unwrap(), GroupPlan::Gather(Bring { rooms: None, anyway: false }));
+    let said = |r: R<GroupPlan>| {
+        let e = r.unwrap_err();
+        assert_eq!(code_of(&*e), Code::Usage);
+        e.to_string()
+    };
+    let e = said(group_plan(Vec::new(), true, false, false));
+    assert!(e.contains("--here needs the names") && e.contains("sonostune group --here Kitchen Bath"), "{e}");
+    let e = said(group_plan(names(&["Kitchen"]), false, true, false));
+    assert!(e.contains("--all means every room") && e.contains("Leave one of them out"), "{e}");
+    let e = said(group_plan(names(&["Kitchen"]), true, true, false));
+    assert!(e.contains("--here and --all can't be used together"), "{e}");
+    assert!(said(group_plan(Vec::new(), true, true, false)).contains("can't be used together"));
+    let e = said(group_plan(names(&["Kitchen"]), false, false, true));
+    assert!(e.contains("--anyway only goes with --here or --all"), "{e}");
+    let e = said(group_plan(names(&["Kitchen", "Bath"]), false, false, false));
+    assert!(e.contains("group takes one room") && e.contains("sonostune group --here Kitchen Bath"), "{e}");
+    let e = said(group_plan(Vec::new(), false, false, false));
+    assert!(e.contains("Say which room") && e.contains("--here") && e.contains("--all"), "{e}");
+}
+
+#[test]
+fn group_and_ungroup_take_the_new_options() {
+    let parse = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied())).map(|c| c.command);
+    assert!(matches!(parse(&["group", "--here", "Kitchen", "Bath"]).unwrap(), Some(Cmd::Playback(PlaybackCmd::Group { here: true, all: false, anyway: false, rooms })) if rooms == ["Kitchen", "Bath"]));
+    assert!(matches!(parse(&["group", "--all", "--anyway"]).unwrap(), Some(Cmd::Playback(PlaybackCmd::Group { all: true, anyway: true, .. }))));
+    assert!(matches!(parse(&["group", "Kitchen"]).unwrap(), Some(Cmd::Playback(PlaybackCmd::Group { here: false, all: false, rooms, .. })) if rooms == ["Kitchen"]));
+    assert!(matches!(parse(&["ungroup", "--all"]).unwrap(), Some(Cmd::Playback(PlaybackCmd::Ungroup { all: true }))));
+    assert!(matches!(parse(&["ungroup"]).unwrap(), Some(Cmd::Playback(PlaybackCmd::Ungroup { all: false }))));
+    assert!(parse(&["ungroup", "Kitchen"]).is_err(), "ungroup takes no names");
 }

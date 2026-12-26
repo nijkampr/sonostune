@@ -7156,3 +7156,139 @@ window-scene-remove = Verwijderen
 
 # Window: while the favourites for the form are read.
 window-scene-reading-options = de favorieten worden gelezen
+
+## Gathering rooms into one group, and taking a group apart (src/app/gather.rs)
+
+# { $room } is the room you control.
+gather-no-other = Er is geen andere kamer om { $room } mee te groeperen. Controleer of de andere speakers aanstaan en op hetzelfde wifi-netwerk zitten.
+
+# { $count } is how many rooms. { $rooms } is a list of room names. { $lead } is the room that leads the group.
+gather-joined = { $count ->
+    [one] { $rooms } is aangesloten bij { $lead }.
+   *[other] { $rooms } zijn aangesloten bij { $lead }.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names. { $lead } is the room that leads the group.
+gather-already = { $count ->
+    [one] { $rooms } speelt al samen met { $lead } en is dus niet nog een keer aangesloten.
+   *[other] { $rooms } spelen al samen met { $lead } en zijn dus niet nog een keer aangesloten.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-busy = { $count ->
+    [one] { $rooms } is bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en is dus overgeslagen. Probeer het opnieuw als het klaar is.
+   *[other] { $rooms } zijn bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en zijn dus overgeslagen. Probeer het opnieuw als het klaar is.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-unreadable = { $count ->
+    [one] Kon niet zien wat { $rooms } speelt, dus die is overgeslagen.
+   *[other] Kon niet zien wat { $rooms } spelen, dus die zijn overgeslagen.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-tv = { $count ->
+    [one] { $rooms } staat op de tv. Als die kamer aansluit, gaat het tv-geluid daar uit, dus die is overgeslagen.
+   *[other] { $rooms } staan op de tv. Als die kamers aansluiten, gaat het tv-geluid daar uit, dus die zijn overgeslagen.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-line-in = { $count ->
+    [one] { $rooms } speelt van de line-in. Als die kamer aansluit, stopt dat geluid, dus die is overgeslagen.
+   *[other] { $rooms } spelen van de line-in. Als die kamers aansluiten, stopt dat geluid, dus die zijn overgeslagen.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-playing = { $count ->
+    [one] { $rooms } speelt iets, en door aan te sluiten stopt dat, dus die is overgeslagen.
+   *[other] { $rooms } spelen iets, en door aan te sluiten stopt dat, dus die zijn overgeslagen.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-session = { $count ->
+    [one] { $rooms } heeft een sessie van een andere app (de Spotify-app of AirPlay). Als die kamer aansluit, stopt de sessie en sonostune kan hem niet terugzetten, dus die is overgeslagen.
+   *[other] { $rooms } hebben een sessie van een andere app (de Spotify-app of AirPlay). Als die kamers aansluiten, stopt de sessie en sonostune kan hem niet terugzetten, dus die zijn overgeslagen.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-in-group = { $count ->
+    [one] { $rooms } speelt al samen met andere kamers. Door aan te sluiten gaat die kamer uit die groep, dus die is overgeslagen.
+   *[other] { $rooms } spelen al samen met andere kamers. Door aan te sluiten gaan die kamers uit die groepen, dus die zijn overgeslagen.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names. { $command } is a command to type: keep it exactly as it is.
+gather-left-leads = { $count ->
+    [one] { $rooms } leidt andere kamers, en door aan te sluiten valt die groep uit elkaar, dus die is overgeslagen. Om eerst een kamer uit zijn groep te halen, voer je bijvoorbeeld uit: { $command }
+   *[other] { $rooms } leiden andere kamers, en door aan te sluiten vallen die groepen uit elkaar, dus die zijn overgeslagen. Om eerst een kamer uit zijn groep te halen, voer je bijvoorbeeld uit: { $command }
+  }
+
+# { $flag } is an option to type: keep it exactly as it is.
+gather-anyway-hint = Wil je ze toch laten aansluiten, voer dan hetzelfde commando uit met { $flag }.
+
+# { $room } is the room that did not join. { $lead } is the room that leads the group. { $why } is the reason from the speaker.
+gather-failed = Kon { $room } niet laten aansluiten bij { $lead } ({ $why }). Voer hetzelfde commando nog eens uit om het opnieuw te proberen.
+
+# { $why } is the reason from the speaker or the computer.
+gather-unsure = Kon niet zeker weten dat { $room } is aangesloten bij { $lead } ({ $why }). Kijk in de Sonos-app.
+
+# { $rooms } is a list of room names. Said when Ctrl-C came before every room was tried.
+gather-not-tried = Gestopt voordat deze kamers aan de beurt waren om aan te sluiten: { $rooms }. Voer hetzelfde commando nog eens uit om verder te gaan.
+
+# { $room } is a room name. { $ungroup } and { $tv } are commands to type: keep them exactly as they are.
+gather-tv-gone = Het tv-geluid van { $room } staat uit zolang de kamer in een groep zit. Om het terug te krijgen, voer je { $ungroup } uit en daarna { $tv }.
+
+gather-group-unknown = Kon niet lezen hoe de kamers nu zijn gegroepeerd. Kijk in de Sonos-app.
+
+gather-some-failed = Niet elke kamer is aangesloten. Kijk bij de kamers die hierboven staan.
+
+# { $room } is a room that something cut short and left changed. { $command } is a command to type: keep it exactly as it is.
+gather-note-pending = Iets wat is afgebroken heeft { $room } veranderd achtergelaten, dus er is geen kamer aangesloten. Zet die kamer eerst terug. Om de kamer terug te zetten, typ je: { $command }
+
+# { $count } is how many rooms left. { $rooms } is a list of room names. { $lead } is the room that keeps the music.
+gather-ungrouped = { $count ->
+    [one] { $rooms } speelt nu alleen. { $lead } houdt de muziek.
+   *[other] { $rooms } spelen nu alleen. { $lead } houdt de muziek.
+  }
+
+# { $why } is the reason from the speaker.
+gather-leave-failed = Kon { $room } niet uit de groep halen ({ $why }). Voer hetzelfde commando nog eens uit om het opnieuw te proberen.
+
+# { $why } is the reason from the speaker or the computer.
+gather-leave-unsure = Kon niet zeker weten dat { $room } uit de groep is gegaan ({ $why }). Kijk in de Sonos-app.
+
+# { $rooms } is a list of room names. Said when Ctrl-C came before every room was tried.
+gather-leave-not-tried = Gestopt voordat deze kamers aan de beurt waren om uit de groep te gaan: { $rooms }. Voer hetzelfde commando nog eens uit om verder te gaan.
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+gather-stays-busy = { $count ->
+    [one] { $rooms } is bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en blijft dus in de groep. Probeer het opnieuw als het klaar is.
+   *[other] { $rooms } zijn bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en blijven dus in de groep. Probeer het opnieuw als het klaar is.
+  }
+
+# { $lead } is the room that leads the group. { $rooms } is a list of room names.
+gather-still-with = { $lead } speelt nog samen met { $rooms }.
+
+gather-leave-some-failed = Niet elke kamer is uit de groep gegaan. Kijk bij de kamers die hierboven staan.
+
+# { $command } is a command to type: keep it exactly as it is.
+gather-here-no-rooms = { $here } heeft de namen nodig van de kamers die moeten aansluiten, bijvoorbeeld: { $command }
+
+# { $all } is an option to type: keep it exactly as it is.
+gather-all-with-rooms = { $all } betekent elke kamer, dus je kunt het niet met kamernamen gebruiken. Laat een van de twee weg.
+
+gather-here-and-all = { $here } en { $all } kun je niet samen gebruiken. Gebruik { $here } met kamernamen, of { $all } alleen.
+
+# { $command } is a command to type: keep it exactly as it is.
+gather-needs-here = group neemt een kamer. Om meer kamers naar deze kamer te halen, voer je bijvoorbeeld uit: { $command }
+
+gather-anyway-alone = { $anyway } kan alleen samen met { $here } of { $all }.
+
+# { $command } is a command to type: keep it exactly as it is.
+gather-group-which = Zeg welke kamer deze kamer moet volgen, of gebruik { $here } of { $all }. Bijvoorbeeld: { $command }
+
+cli-gather-stopping = Stoppen na de kamer die nu verandert. Kamers die al veranderd zijn, blijven zoals ze zijn. Een moment.
+
+cli-gather-quitting = Meteen afsluiten. Een kamer kan half klaar zijn, dus kijk in de Sonos-app naar de groep.
+
+# Ctrl-C is a key combination: keep it. { $why } is the reason from the computer.
+cli-gather-no-ctrlc = Kon Ctrl-C niet instellen ({ $why }), dus er is niets veranderd. Probeer het opnieuw.
