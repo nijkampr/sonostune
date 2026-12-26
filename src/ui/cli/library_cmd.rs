@@ -141,8 +141,8 @@ pub(super) fn json_library_put(room: Option<&str>, query: &str, path: Option<&st
     let what = library_playable(&*ms, path, id)?;
     let put_on = real_put_on(room, &own);
     let mut before = Vec::new();
-    let placed = library_put(server, &what, if play { Mode::Replace } else { Mode::Add }, yes, &put_on, &mut |note| before.push(note.to_string()), &never_ask)?;
-    Ok(placed.json(&before))
+    let placed = library_put(server, &what, if play { Mode::Replace } else { Mode::Add }, yes, &put_on, &mut |note| before.push(note.to_string()), &never_ask);
+    answer(placed, &before)
 }
 
 /// What `library SERVER [PATH]` prints for a folder or a song, and whether it was a folder.
@@ -347,8 +347,8 @@ pub(super) fn play_library(room: Option<&str>, favourite: bool, query: &str, yes
 /// replaced needs `--yes`.
 pub(super) fn json_play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool, place: Option<favourites::Place>) -> R<String> {
     let mut before = Vec::new();
-    let placed = play_library(room, favourite, query, yes, place, &mut |note| before.push(note.to_string()), &never_ask)?;
-    Ok(placed.json(&before))
+    let placed = play_library(room, favourite, query, yes, place, &mut |note| before.push(note.to_string()), &never_ask);
+    answer(placed, &before)
 }
 
 /// Play the favourite or playlist `query` names on `sp`, the room that leads its group.

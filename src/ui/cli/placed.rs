@@ -45,12 +45,18 @@ impl Placed {
         self
     }
 
-    /// The plain command's output: the message, then the rest. `style` is how the lines after the message look.
+    /// The plain command's output.
     pub fn show(&self, style: &dyn Fn(&str) -> String) {
-        println!("{}", self.message);
+        print!("{}", self.shown(style));
+    }
+
+    /// What `show` prints: the message, then the rest, each on its own line. `style` is how the lines after the message look.
+    fn shown(&self, style: &dyn Fn(&str) -> String) -> String {
+        let mut out = format!("{}\n", self.message);
         for line in &self.after {
-            println!("{}", style(line));
+            out += &format!("{}\n", style(line));
         }
+        out
     }
 
     /// The one line of JSON. `before` is what was said before the work was done (whose queue it is): it goes in `note`
@@ -60,6 +66,22 @@ impl Placed {
         let note = (!said.is_empty()).then(|| said.join(" "));
         json::put(&self.message, &self.room, note.as_deref(), self.title.as_deref(), self.tracks, self.position)
     }
+}
+
+/// What a `--json` run answers: the line, or the error. A plain run prints the notes in `before` ahead of the question, so when the
+/// answer is that a yes is needed they come first in what would happen: whose queue it is, and why.
+pub(super) fn answer(done: R<Placed>, before: &[String]) -> R<String> {
+    let e = match done {
+        Ok(placed) => return Ok(placed.json(before)),
+        Err(e) => e,
+    };
+    Err(match e.downcast::<Unasked>() {
+        Ok(u) => {
+            let said: Vec<&str> = before.iter().map(String::as_str).chain([u.notice.as_str()]).collect();
+            Box::new(Unasked { notice: said.join(" "), advice: u.advice })
+        }
+        Err(other) => other,
+    })
 }
 
 /// How a command that may ask a question gets its answer: given what the change does and the question to put.
@@ -283,6 +305,33 @@ mod tests {
         assert!(k.queue_log().is_empty());
     }
 
+    #[test]
+    fn a_whole_folder_the_speaker_opens_itself_has_no_count_of_tracks() {
+        let (sp, lead) = lone();
+        let media = crate::domain::Media { uri: "x-rincon-playlist:RINCON_1#A:ALBUM/Blue".into(), ..Default::default() };
+        let whole = music::Playable { tracks: Vec::new(), whole: Some(crate::domain::musicserver::Whole { media, title: "Blue".into() }), ..album(2) };
+        let (placed, _) = put(&sp, &lead, &whole, Mode::Add, false, &never_ask);
+        let v = json_of(&placed.unwrap(), &[]);
+        assert_eq!((v["title"].clone(), v["tracks"].clone()), ("Kind of Blue".into(), serde_json::Value::Null), "{v}");
+    }
+
+    #[test]
+    fn needs_yes_says_first_whose_queue_it_is_and_other_errors_stay_as_they_are() {
+        let (_k, l, lead) = group();
+        l.fill_queue(2);
+        let (placed, before) = put(&l, &lead, &album(2), Mode::Replace, false, &never_ask);
+        let e = answer(placed, &before).unwrap_err();
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+        let v: serde_json::Value = serde_json::from_str(&json::error_of(&*e, &e.to_string())).unwrap();
+        assert_eq!(v["error"]["message"], "Using Living Room's queue, because Kitchen plays together with Living Room. This replaces the queue in Living Room (2 tracks).");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("--yes"), "{v}");
+        assert!(l.queue_log().is_empty(), "nothing changed");
+        let e = answer(Err(Coded::boxed(Code::UpnpOff, "Off.")), &before).unwrap_err();
+        assert_eq!((code_of(&*e), e.to_string()), (Code::UpnpOff, "Off.".to_string()));
+        let line = answer(Ok(Placed::new("Den", "Done.".into())), &before).unwrap();
+        assert!(line.contains(r#""note":"Using Living Room's queue"#), "{line}");
+    }
+
     fn queue_of(songs: usize) -> FakeSpeaker {
         let sp = FakeSpeaker::new();
         sp.fill_queue(songs);
@@ -381,8 +430,11 @@ mod tests {
             placed.json(&[]),
             r#"{"version":1,"ok":true,"message":"playing Jazz FM on Fake Room","room":"Fake Room","note":"The speaker plays it from the internet, so you can close this window. To stop it: sonostune pause.","title":"Jazz FM","tracks":null,"position":null}"#
         );
-        // the plain command prints the hint after the message, and the message first
-        assert_eq!(placed.after.len(), 1);
+        // the plain command prints the message first and the hint after it, and only the hint is dimmed
+        assert_eq!(
+            placed.shown(&|line| format!("<dim>{line}</dim>")),
+            "playing Jazz FM on Fake Room\n<dim>The speaker plays it from the internet, so you can close this window. To stop it: sonostune pause.</dim>\n"
+        );
         let (k, l, lead) = group();
         let v = json_of(&web_start(&l, &lead, &ready).unwrap(), &[]);
         assert_eq!((v["room"].clone(), v["message"].clone()), ("Living Room".into(), "Playing Jazz FM in Living Room and Kitchen.".into()));

@@ -100,7 +100,7 @@ $ sonostune --room Kitchen --json play --playlist Focus --yes
 {"version":1,"ok":true,"message":"Playing Focus in Living Room and Kitchen.","room":"Living Room","note":"Using Living Room's queue, because Kitchen plays together with Living Room.","title":"Focus","tracks":null,"position":null}
 ```
 
-**It never asks.** At a terminal too, `--json` asks no question, because a question on the screen would break the one line. Where the plain command would ask (replacing a queue that holds songs, `queue remove`, `queue move`, `queue clear`, and `queue save` with a name a Sonos playlist already has), nothing changes without `--yes` (or `-y`), and the answer is the error `needs_yes`. Its `message` says what would happen, and `what_to_do` says to add `--yes`:
+**It never asks.** At a terminal too, `--json` asks no question, because a question on the screen would break the one line. Where the plain command would ask (replacing a queue that holds songs, `queue remove`, `queue move`, `queue clear`, and `queue save` with a name a Sonos playlist already has), nothing changes without `--yes` (or `-y`), and the answer is the error `needs_yes`. Its `message` says what would happen (and first whose queue is used, when that is another room's), and `what_to_do` says to add `--yes`:
 
 ```
 $ sonostune --json queue clear

@@ -59,8 +59,7 @@ pub(super) fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
 /// needs `--yes`. The note about whose queue it is goes in the answer.
 pub(super) fn json_queue(room: Option<&str>, plan: QueuePlan) -> R<String> {
     let (sp, note) = queue_target(room)?;
-    let placed = queue_run(&sp, plan, &never_ask)?;
-    Ok(placed.json(&note.into_iter().collect::<Vec<_>>()))
+    answer(queue_run(&sp, plan, &never_ask), &note.into_iter().collect::<Vec<_>>())
 }
 
 /// Change the queue of `sp` (the room whose queue it is). What goes is shown and asked about first (`ask`, unless `--yes`); the
@@ -106,8 +105,8 @@ pub(super) fn queue_run(sp: &dyn QueueSpeaker, plan: QueuePlan, ask: Ask) -> R<P
                     }
                     match queue_edit::save_checked(sp, &room, &name, true)? {
                         queue_edit::Saved::Done(said) => said,
-                        // asked to save anyway, so it can't be asked again: nothing to say that was not said
-                        queue_edit::Saved::NameTaken(_) => return Ok(declined()),
+                        // it was told to save anyway, so this can't come back; if it ever does, nothing was saved and that is an error
+                        queue_edit::Saved::NameTaken(notice) => return Err(notice.into()),
                     }
                 }
             };
