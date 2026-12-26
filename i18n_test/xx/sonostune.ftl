@@ -7443,8 +7443,12 @@ playlist-still-there = xx: The speaker said yes, but "{ $name }" is still in its
 playlist-unconfirmed = xx: The speaker said yes, but sonostune could not read the list afterwards, so it can't say that "{ $name }" is gone. Run { $command } to check.
 # { $name } is the name of a Sonos playlist. { $command } is a command to type. The answer to the delete never came, and the list could not be read either.
 playlist-no-answer = xx: The speaker did not answer and its list could not be read, so sonostune can't say if "{ $name }" is gone. Run { $command } to check.
+# { $name } is the name of a Sonos playlist. The answer to the delete never came, and the list still has the playlist.
+playlist-not-deleted = xx: The speaker did not answer, and "{ $name }" is still in its list, so it was not deleted. Try again.
 # { $query } is what was typed. { $command } is a command to type.
 playlist-delete-whole-name = xx: "{ $query }" is only part of a name. To delete a playlist, give its whole name or its number. Run { $command } to see them.
+# { $query } is the number that was typed, { $name } the playlist that has this number, { $number } the number of the playlist that is called { $query }.
+playlist-delete-number-or-name = xx: "{ $query }" is the number of "{ $name }", and another playlist is called "{ $query }". Nothing was deleted. To delete "{ $name }", give its name. To delete the one called "{ $query }", give its number: { $number }.
 speaker-cant-edit-playlists = xx: this speaker can't change its playlists
 # { $command } is a command to type.
 speaker-playlist-delete-no = xx: The speaker said no to deleting that playlist. Run { $command } to see if it is still there, then try again.

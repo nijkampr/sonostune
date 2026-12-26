@@ -230,6 +230,8 @@ pub struct FakeSpeaker {
     keep_on_delete: AtomicBool,
     /// After a playlist is deleted the speaker stops listing its playlists.
     unreadable_after_delete: AtomicBool,
+    /// After a playlist is deleted the speaker lists only this many of its playlists.
+    short_list_after_delete: Mutex<Option<usize>>,
     /// The answer to deleting a playlist never arrives, whatever the speaker did with it.
     lose_delete_answer: AtomicBool,
     /// address -> the unit id of the device that answers there
@@ -486,6 +488,7 @@ impl FakeSpeaker {
             refuse_delete: AtomicBool::new(false),
             keep_on_delete: AtomicBool::new(false),
             unreadable_after_delete: AtomicBool::new(false),
+            short_list_after_delete: Mutex::new(None),
             lose_delete_answer: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
             silent: AtomicBool::new(false),
@@ -1110,6 +1113,10 @@ impl FakeSpeaker {
     pub fn keep_on_delete(&self, on: bool) {
         self.keep_on_delete.store(on, Ordering::SeqCst)
     }
+    /// After a playlist is deleted the speaker lists only the first `n` of its playlists.
+    pub fn short_list_after_delete(&self, n: usize) {
+        *self.short_list_after_delete.lock().unwrap() = Some(n)
+    }
     /// The answer to deleting a playlist gets lost on the way: the caller sees a failed connection.
     pub fn lose_delete_answer(&self, on: bool) {
         self.lose_delete_answer.store(on, Ordering::SeqCst)
@@ -1320,6 +1327,11 @@ impl Speaker for FakeSpeaker {
         if !self.keep_on_delete.load(Ordering::SeqCst) {
             if let Some(list) = self.library.lock().unwrap().get_mut(super::favourites::PLAYLISTS) {
                 list.retain(|e| e.id != id);
+            }
+        }
+        if let Some(n) = *self.short_list_after_delete.lock().unwrap() {
+            if let Some(list) = self.library.lock().unwrap().get_mut(super::favourites::PLAYLISTS) {
+                list.truncate(n);
             }
         }
         if self.unreadable_after_delete.load(Ordering::SeqCst) {

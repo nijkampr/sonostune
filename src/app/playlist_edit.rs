@@ -74,7 +74,8 @@ fn same(e: &Entry, doomed: &Doomed) -> bool {
 }
 
 /// The playlist `query` names: its number in `sonostune playlists`, or its whole name (capitals don't matter). Part of a name is
-/// not enough here, because a delete can't be taken back. Two playlists with the same name are refused with their numbers.
+/// not enough here, because a delete can't be taken back. Two playlists with the same name are refused with their numbers, and so is
+/// a number that is also the name of another playlist.
 /// Nothing is changed.
 pub fn find(sp: &dyn Speaker, query: &str) -> R<Doomed> {
     let list = favourites::playlists(sp)?;
@@ -85,6 +86,11 @@ pub fn find(sp: &dyn Speaker, query: &str) -> R<Doomed> {
     let by_number = typed.parse::<usize>().is_ok_and(|n| n == at + 1);
     if !by_number && entry.title.trim().to_lowercase() != typed.to_lowercase() {
         return Err(msg!("playlist-delete-whole-name", query = typed, command = SEE).into());
+    }
+    // a playlist can be called "3": then a 3 is a number and a name, and which one is meant is not ours to guess
+    if let Some(named) = list.iter().position(|e| e.title.trim() == typed).filter(|&n| by_number && n != at) {
+        let number = named + 1;
+        return Err(msg!("playlist-delete-number-or-name", query = typed, name = clean_text(&entry.title), number = number).into());
     }
     let doomed = Doomed { id: entry.id.clone(), title: clean_text(&entry.title), number: at + 1 };
     refuse_other(&doomed)?;
@@ -113,12 +119,14 @@ pub fn delete(sp: &dyn Speaker, doomed: &Doomed) -> R<String> {
         Err(_) => true,
     };
     let name = doomed.title.as_str();
-    match (favourites::playlists(sp), lost) {
-        (Ok(after), _) if !after.iter().any(|e| e.id == doomed.id) => Ok(msg!("playlist-deleted", name = name)),
-        (Ok(_), false) => Err(msg!("playlist-still-there", name = name, command = SEE).into()),
-        (Ok(_), true) => Err(msg!("speaker-no-wifi").into()),
-        (Err(_), false) => Err(msg!("playlist-unconfirmed", name = name, command = SEE).into()),
-        (Err(_), true) => Err(msg!("playlist-no-answer", name = name, command = SEE).into()),
+    // a list that lost more than this one playlist was cut short, and says nothing about what is gone
+    let after = favourites::playlists(sp).ok().filter(|after| after.len() + 1 >= fresh.len());
+    match (after, lost) {
+        (Some(after), _) if !after.iter().any(|e| e.id == doomed.id) => Ok(msg!("playlist-deleted", name = name)),
+        (Some(_), false) => Err(msg!("playlist-still-there", name = name, command = SEE).into()),
+        (Some(_), true) => Err(msg!("playlist-not-deleted", name = name).into()),
+        (None, false) => Err(msg!("playlist-unconfirmed", name = name, command = SEE).into()),
+        (None, true) => Err(msg!("playlist-no-answer", name = name, command = SEE).into()),
     }
 }
 
@@ -286,17 +294,43 @@ mod tests {
         let sp = stocked();
         sp.lose_delete_answer(true);
         assert_eq!(delete(&sp, &find(&sp, "Cooking").unwrap()).unwrap(), "Deleted the Sonos playlist \"Cooking\".");
-        // it never got there: the playlist is still listed, and the connection is what went wrong
+        // it never got there: the playlist is still listed, and that is said
         let sp = stocked();
         sp.lose_delete_answer(true);
         sp.keep_on_delete(true);
-        assert_eq!(delete(&sp, &find(&sp, "Cooking").unwrap()).unwrap_err().to_string(), msg!("speaker-no-wifi"));
+        assert_eq!(delete(&sp, &find(&sp, "Cooking").unwrap()).unwrap_err().to_string(), "The speaker did not answer, and \"Cooking\" is still in its list, so it was not deleted. Try again.");
         // and with no list either, nobody knows
         let sp = stocked();
         sp.lose_delete_answer(true);
         sp.unreadable_after_delete(true);
         let e = delete(&sp, &find(&sp, "Cooking").unwrap()).unwrap_err().to_string();
         assert!(e.contains("did not answer") && e.contains("can't say if \"Cooking\" is gone") && e.contains("sonostune playlists"), "{e}");
+    }
+
+    #[test]
+    fn a_list_that_comes_back_cut_short_is_no_proof() {
+        for lost in [false, true] {
+            let sp = stocked();
+            let doomed = find(&sp, "Cooking").unwrap();
+            sp.keep_on_delete(true);
+            sp.lose_delete_answer(lost);
+            sp.short_list_after_delete(1);
+            let e = delete(&sp, &doomed).unwrap_err().to_string();
+            assert!(e.contains("\"Cooking\" is gone") && e.contains("can't say") && e.contains("sonostune playlists"), "{e}");
+            assert_eq!(titles(&sp), ["Friday"], "the list was cut before the playlist");
+        }
+    }
+
+    #[test]
+    fn a_number_that_is_also_a_name_is_refused_and_says_how_to_pick_either() {
+        let sp = stocked();
+        sp.put_library("SQ:", vec![playlist("SQ:3", "3"), playlist("SQ:5", "2"), playlist("SQ:8", "Mix")]);
+        let e = find(&sp, "3").unwrap_err().to_string();
+        assert_eq!(e, "\"3\" is the number of \"Mix\", and another playlist is called \"3\". Nothing was deleted. To delete \"Mix\", give its name. To delete the one called \"3\", give its number: 1.");
+        assert_eq!(find(&sp, "Mix").unwrap().id, "SQ:8", "both ways out work");
+        assert_eq!(find(&sp, "1").unwrap().id, "SQ:3");
+        assert_eq!(find(&sp, "2").unwrap().id, "SQ:5", "its number and its name are the same playlist");
+        assert!(sp.destroyed().is_empty());
     }
 
     #[test]
