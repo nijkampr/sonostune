@@ -185,11 +185,7 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
     let open_other = |p: Player| -> Box<dyn Speaker> { Box::new(UpnpSpeaker::new(p)) };
     let open = |p: Player| -> Arc<dyn Speaker> { if demo { demo::shared_speaker() } else { Arc::new(UpnpSpeaker::new(p)) } };
     let around = Around { ours: &ours, rooms: &rooms, open: &open_other, now: &crate::app::recover::unix_now };
-    let mut worker = Worker::new(net, &*store, around, &open);
-    // the demo has one made-up room: nothing to pause everywhere, and nothing that may look for other speakers
-    if demo {
-        worker = worker.without_everywhere();
-    }
+    let mut worker = worker_for(demo, net, &*store, around, &open);
     let mut live: Option<(Live, Player)> = None;
     let mut window: Option<launch::Started> = None;
     let mut last: Option<Vec<Entry>> = None;
@@ -220,8 +216,7 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
             }
             collect(more, &mut clicks, &mut presses, &mut worker);
         }
-        let now = Instant::now();
-        for action in clicks.drain(..) {
+        give_clicks(&mut clicks, Instant::now, |action, now| {
             if action == Action::OpenWindow {
                 match open_window(&mut window, demo, &*store, &launch::start) {
                     Ok(true) => {}
@@ -231,9 +226,9 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
             } else {
                 worker.click(&action, now);
             }
-        }
-        give_presses(&mut presses, Instant::now, |press| worker.key(press, now));
-        show(&mut last, &tell, worker.refresh(now));
+        });
+        give_presses(&mut presses, Instant::now, |press| worker.key(press, Instant::now()));
+        show(&mut last, &tell, worker.refresh(Instant::now()));
         if let Some(d) = worker.display().filter(|d| shown_last.as_ref() != Some(d)) {
             tell(Ev::Display(d.clone()));
             shown_last = Some(d);
@@ -249,6 +244,20 @@ fn collect(m: Msg, clicks: &mut Vec<Action>, presses: &mut Vec<(Press, Instant)>
         Msg::KeysStatus(why) => worker.set_keys_refused(why),
         Msg::Poke | Msg::Stop => {}
     }
+}
+
+/// Hand on the waiting clicks in the order they came. `clock` is read for each click just before it is handed on: the one before it
+/// may have taken long, and what a click says stays for a while from its own time.
+fn give_clicks(clicks: &mut Vec<Action>, mut clock: impl FnMut() -> Instant, mut give: impl FnMut(Action, Instant)) {
+    for action in clicks.drain(..) {
+        give(action, clock());
+    }
+}
+
+/// The worker for the icon. The demo has one made-up room: nothing to pause everywhere, and nothing that may look for other speakers.
+fn worker_for<'a>(demo: bool, net: &'a dyn Network, store: &'a dyn Store, around: Around<'a>, open: &'a dyn Fn(Player) -> Arc<dyn Speaker>) -> Worker<'a> {
+    let worker = Worker::new(net, store, around, open);
+    if demo { worker.without_everywhere() } else { worker }
 }
 
 /// How long after the press a media key still does something. A speaker that does not answer keeps the icon busy for seconds;
@@ -788,6 +797,43 @@ mod tests {
             now.set(now.get() + Duration::from_secs(4));
         });
         assert_eq!(given, [Press::Play]);
+    }
+
+    #[test]
+    fn each_click_gets_the_time_it_is_handed_on_and_not_the_time_of_the_first() {
+        let t0 = Instant::now();
+        let now = std::cell::Cell::new(t0);
+        let mut waiting = vec![Action::PauseAll, Action::PauseAll, Action::Louder];
+        let mut given = Vec::new();
+        give_clicks(&mut waiting, || now.get(), |a, at| {
+            given.push((a, at));
+            now.set(now.get() + Duration::from_secs(30));
+        });
+        assert_eq!(given, [(Action::PauseAll, t0), (Action::PauseAll, t0 + Duration::from_secs(30)), (Action::Louder, t0 + Duration::from_secs(60))]);
+        assert!(waiting.is_empty());
+    }
+
+    #[test]
+    fn the_icons_worker_offers_pause_everywhere_and_the_demos_does_not() {
+        struct Two;
+        impl Network for Two {
+            fn find(&self) -> R<Vec<Player>> {
+                Ok(["A", "B"].iter().map(|u| Player { address: "192.0.2.1".into(), uuid: u.to_string(), room: u.to_string() }).collect())
+            }
+            fn resolve(&self, _: &str) -> R<Player> {
+                Err("no speaker".into())
+            }
+        }
+        for demo in [false, true] {
+            let store = MemStore::default();
+            let (ours, rooms) = (|_: &dyn Speaker| None, Vec::new);
+            let open_other = |_: Player| -> Box<dyn Speaker> { panic!("no room is opened to make a menu") };
+            let open = |_: Player| -> Arc<dyn Speaker> { panic!("two rooms and none picked: nothing to open") };
+            let around = Around { ours: &ours, rooms: &rooms, open: &open_other, now: &|| 1_000_000 };
+            let menu = worker_for(demo, &Two, &store, around, &open).refresh(Instant::now());
+            let offered = menu.iter().any(|e| matches!(e, Entry::Item { action: Some(Action::PauseAll), .. }));
+            assert_eq!(offered, !demo, "demo: {demo}, {menu:?}");
+        }
     }
 
     /// The loop itself, not only its helper: a press that waited too long is dropped on its way to the speaker, and the one behind it
