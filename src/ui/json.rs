@@ -1033,13 +1033,14 @@ struct InsideSong {
 struct InsideAnswer {
     playlist: InsidePlaylist,
     songs: Vec<InsideSong>,
-    total: usize,
+    /// Null when the speaker did not say how many there are and the read did not reach the end.
+    total: Option<usize>,
     left_out: usize,
     more: bool,
 }
 
 /// `playlists PLAYLIST`: `number` is the playlist's place in `playlists`. `more` is true when only the first part of a long playlist is
-/// there (`total` says how many it holds); an empty playlist has an empty `songs`.
+/// there (`total` says how many it holds, and is null when the speaker did not say and the end was not reached); an empty playlist has an empty `songs`.
 pub fn inside(number: usize, inside: &crate::app::inside::Inside) -> String {
     let songs = inside.songs.iter().map(|s| InsideSong { number: s.number, title: some(&s.title), artist: some(&s.artist), album: some(&s.album) }).collect();
     line(InsideAnswer { playlist: InsidePlaylist { number, id: text(&inside.id), title: some(&inside.title) }, songs, total: inside.total, left_out: inside.left_out, more: inside.more })
@@ -2338,7 +2339,7 @@ mod tests {
     fn the_songs_in_a_playlist_have_numbers_and_say_when_it_is_only_the_first_part() {
         use crate::app::inside::{Cut, Inside, Song};
         let song = |n: usize, title: &str, artist: &str| Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
-        let mut i = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: 2, left_out: 0, more: false, cut: Cut::Limit };
+        let mut i = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: Some(2), left_out: 0, more: false, cut: Cut::Limit };
         assert_eq!(
             super::inside(3, &i),
             r#"{"version":1,"playlist":{"number":3,"id":"SQ:5","title":"Friday"},"songs":[{"number":1,"title":"Blue Monday","artist":"New Order","album":null},{"number":2,"title":"Heroes","artist":null,"album":null}],"total":2,"left_out":0,"more":false}"#
@@ -2347,6 +2348,23 @@ mod tests {
         assert!(super::inside(3, &i).contains(r#""songs":[]"#));
         i.more = true;
         assert!(super::inside(3, &i).ends_with(r#""more":true}"#));
+    }
+
+    #[test]
+    fn a_total_that_is_not_known_is_null_in_json_and_a_total_that_is_known_is_a_number() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::inside::{look, MOST, WITHIN};
+        use crate::domain::library::{Entry, Kind};
+        let song = |n: usize| Entry { id: format!("S:{n}"), title: format!("Song {n}"), uri: format!("x-file-cifs://nas/{n}.mp3"), kind: Kind::Song, ..Default::default() };
+        let pl = Entry { id: "SQ:1".into(), title: "Friday".into(), kind: Kind::Playlist, ..Default::default() };
+        for (songs, with_total, want_total, want_more) in [(MOST, false, "500", "false"), (MOST + 1, false, "null", "true"), (MOST + 1, true, "501", "true"), (100, false, "100", "false"), (200, false, "200", "false")] {
+            let sp = FakeSpeaker::new();
+            sp.put_library("SQ:1", (1..=songs).map(song).collect());
+            sp.list_at_most(100);
+            sp.list_without_total(!with_total);
+            let line = super::inside(1, &look(&sp, &pl, WITHIN, &|| false).unwrap());
+            assert!(line.contains(&format!(r#""total":{want_total},"#)) && line.ends_with(&format!(r#""more":{want_more}}}"#)), "{songs} {with_total}: {}", &line[line.len() - 60..]);
+        }
     }
 
     #[test]

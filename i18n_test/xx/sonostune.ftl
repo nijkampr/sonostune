@@ -4102,6 +4102,9 @@ everywhere-cant-reach-resume = xx: Couldn't reach { $room } to start it again. C
 # { $room } is a room name. { $why } is what the speaker said, in words.
 everywhere-room-failed = xx: { $room }: { $why }
 
+# { $room } is a room name.
+everywhere-internal = xx: Something went wrong inside sonostune while working on { $room }. Check it in the Sonos app, then try again.
+
 # { $why } is a short reason from the computer.
 everywhere-cant-remember = xx: Paused, but couldn't keep a note of which rooms, so resume won't know them ({ $why }). Start those rooms again from the Sonos app or the window.
 
@@ -7369,6 +7372,12 @@ inside-first-part = { $shown ->
    *[other] xx: Showing the first { $shown } of { $total } songs. Open the Sonos app to see the rest.
   }
 
+# { $shown } is how many songs are shown. The speaker did not say how many the playlist holds, so there may be more.
+inside-first-part-unknown = { $shown ->
+    [one] xx: Showing the first song. There may be more: open the Sonos app to see the rest.
+   *[other] xx: Showing the first { $shown } songs. There may be more: open the Sonos app to see the rest.
+  }
+
 # { $count } is how many entries the speaker listed without the details needed to show them.
 inside-left-out = { $count ->
     [one] xx: One entry is left out because the speaker gave no details for it.
@@ -7390,7 +7399,7 @@ window-inside-song = xx: { $number }. { $title }
 window-filter-hint = xx: filter by name
 window-filter-tip = xx: Type part of a name to show only the favourites and playlists that have it in their name. Capital letters and accents don't matter.
 # { $query } is what the person typed.
-window-filter-none = xx: Nothing here is called "{ $query }".
+window-filter-none = xx: Nothing has "{ $query }" in its name.
 window-filter-clear = xx: Clear the filter
 
 # { $command } is the command to run again. The second sentence of inside-gone on the command line.
@@ -7401,6 +7410,8 @@ inside-gone-next-window = xx: Press '{ $button }' to see what is there now.
 inside-short = xx: The speaker stopped after { $shown } of { $total } songs. Try again in a moment, or open the Sonos app to see the rest.
 # { $shown } is how many songs were read, { $total } how many the speaker says there are. A later part could not be read.
 inside-failed-later = xx: Showing { $shown } of { $total } songs. The rest couldn't be read. Try again in a moment.
+# { $shown } is how many songs were read. The speaker did not say how many there are, so there may be more. A later part could not be read.
+inside-failed-later-unknown = xx: Showing { $shown } songs. The rest couldn't be read, and there may be more. Try again in a moment.
 window-inside-more = xx: Show more songs
 # { $title } is a playlist name.
 window-inside-more-about = xx: Show more songs from { $title }

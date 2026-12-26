@@ -4106,6 +4106,9 @@ everywhere-cant-reach-resume = Kon { $room } niet bereiken om hem weer te starte
 # { $room } is a room name. { $why } is what the speaker said, in words.
 everywhere-room-failed = { $room }: { $why }
 
+# { $room } is a room name.
+everywhere-internal = Er ging iets mis in sonostune bij { $room }. Controleer het in de Sonos-app en probeer het opnieuw.
+
 # { $why } is a short reason from the computer.
 everywhere-cant-remember = Op pauze gezet, maar kon niet bewaren welke kamers, dus hervatten weet ze niet ({ $why }). Start die kamers opnieuw vanuit de Sonos-app of het venster.
 
@@ -7448,6 +7451,12 @@ inside-first-part = { $shown ->
    *[other] Je ziet de eerste { $shown } van { $total } nummers. Open de Sonos-app om de rest te zien.
   }
 
+# { $shown } is how many songs are shown. The speaker did not say how many the playlist holds, so there may be more.
+inside-first-part-unknown = { $shown ->
+    [one] Je ziet het eerste nummer. Er zijn er misschien meer: open de Sonos-app om de rest te zien.
+   *[other] Je ziet de eerste { $shown } nummers. Er zijn er misschien meer: open de Sonos-app om de rest te zien.
+  }
+
 # { $count } is how many entries the speaker listed without the details needed to show them.
 inside-left-out = { $count ->
     [one] Eén onderdeel is weggelaten omdat de speaker er geen gegevens bij gaf.
@@ -7469,7 +7478,7 @@ window-inside-song = { $number }. { $title }
 window-filter-hint = filter op naam
 window-filter-tip = Typ een deel van een naam om alleen de favorieten en afspeellijsten te tonen met dat in hun naam. Hoofdletters en accenten maken niet uit.
 # { $query } is what the person typed.
-window-filter-none = Niets hier heet "{ $query }".
+window-filter-none = Niets gevonden met "{ $query }" in de naam.
 window-filter-clear = Wis het filter
 
 # { $command } is the command to run again. The second sentence of inside-gone on the command line.
@@ -7480,6 +7489,8 @@ inside-gone-next-window = Kies '{ $button }' om te zien wat er nu is.
 inside-short = De speaker stopte na { $shown } van { $total } nummers. Probeer het zo meteen opnieuw, of open de Sonos-app om de rest te zien.
 # { $shown } is how many songs were read, { $total } how many the speaker says there are. A later part could not be read.
 inside-failed-later = Je ziet { $shown } van { $total } nummers. De rest kon niet gelezen worden. Probeer het zo meteen opnieuw.
+# { $shown } is how many songs were read. The speaker did not say how many there are, so there may be more. A later part could not be read.
+inside-failed-later-unknown = Je ziet { $shown } nummers. De rest kon niet gelezen worden en er zijn er misschien meer. Probeer het zo meteen opnieuw.
 window-inside-more = Toon meer nummers
 # { $title } is a playlist name.
 window-inside-more-about = Toon meer nummers van { $title }

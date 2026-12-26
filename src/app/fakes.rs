@@ -55,6 +55,9 @@ impl Default for FakeModes {
 /// What a test runs after a step took effect (see `FakeSpeaker::after_step`).
 type StepHook = Box<dyn Fn(&str) + Send>;
 
+/// What a test runs at the start of a read or a button (see `FakeSpeaker::on_call`).
+type CallHook = Arc<dyn Fn(&str) + Send + Sync>;
+
 pub struct FakeSpeaker {
     player: Player,
     modes: Mutex<FakeModes>,
@@ -142,6 +145,8 @@ pub struct FakeSpeaker {
     fail_writes_of: Mutex<Vec<Setting>>,
     /// Called at the start of every write: a test uses it to do something while a restore is in the middle.
     on_write: Mutex<Option<Box<dyn Fn() + Send>>>,
+    /// Called at the start of a read of what plays ("now"), and of the pause and play buttons ("pause", "play"): a test uses it to hold a room up or to make it panic.
+    on_call: Mutex<Option<CallHook>>,
     /// Called after a volume, group or stop step took effect, with what it was: a test uses it to press Ctrl-C at an exact step.
     after_step: Mutex<Option<StepHook>>,
     /// The next write of this setting takes effect and then answers with an error (once).
@@ -206,6 +211,8 @@ pub struct FakeSpeaker {
     items: Mutex<Vec<Media>>,
     /// The most it lists in one answer.
     page_limit: Mutex<usize>,
+    /// The speaker leaves out the total of a list: the answer's total is only as long as the entries in it (what the real reader makes of it).
+    list_without_total: AtomicBool,
     /// How many Browse calls were made, as (id, start, count).
     browses: Mutex<Vec<(String, usize, usize)>>,
     refuse_library: AtomicBool,
@@ -415,6 +422,7 @@ impl FakeSpeaker {
             fail_all_writes: AtomicBool::new(false),
             fail_writes_of: Mutex::new(Vec::new()),
             on_write: Mutex::new(None),
+            on_call: Mutex::new(None),
             after_step: Mutex::new(None),
             fail_after_write: Mutex::new(None),
             panic_after_write: Mutex::new(None),
@@ -457,6 +465,7 @@ impl FakeSpeaker {
             library: Mutex::new(BTreeMap::new()),
             items: Mutex::new(Vec::new()),
             page_limit: Mutex::new(usize::MAX),
+            list_without_total: AtomicBool::new(false),
             browses: Mutex::new(Vec::new()),
             refuse_library: AtomicBool::new(false),
             refuse_lists: Mutex::new(Vec::new()),
@@ -926,6 +935,17 @@ impl FakeSpeaker {
     pub fn fail_after_writing(&self, setting: Setting) {
         *self.fail_after_write.lock().unwrap() = Some(setting);
     }
+    /// Run this at the start of every read of what plays and every pause and play button from now on, with "now", "pause" or "play".
+    pub fn on_call(&self, f: impl Fn(&str) + Send + Sync + 'static) {
+        *self.on_call.lock().unwrap() = Some(Arc::new(f));
+    }
+    fn called(&self, what: &str) {
+        // the lock is let go before the hook runs: a hook may wait for a long time
+        let hook = self.on_call.lock().unwrap().clone();
+        if let Some(f) = hook {
+            f(what);
+        }
+    }
     /// Run this at the start of every write from now on.
     pub fn on_write(&self, f: impl Fn() + Send + 'static) {
         *self.on_write.lock().unwrap() = Some(Box::new(f));
@@ -1037,6 +1057,10 @@ impl FakeSpeaker {
     /// It lists at most this many in one answer, like a speaker with a long list.
     pub fn list_at_most(&self, n: usize) {
         *self.page_limit.lock().unwrap() = n;
+    }
+    /// Its answers to a list leave out the total number (TotalMatches).
+    pub fn list_without_total(&self, on: bool) {
+        self.list_without_total.store(on, Ordering::SeqCst)
     }
     pub fn browses(&self) -> Vec<(String, usize, usize)> {
         self.browses.lock().unwrap().clone()
@@ -1250,7 +1274,8 @@ impl Speaker for FakeSpeaker {
         }
         let n = count.min(*self.page_limit.lock().unwrap());
         let entries: Vec<_> = all.iter().skip(start).take(n).cloned().collect();
-        Ok(crate::domain::library::Page { returned: entries.len(), total: all.len(), entries })
+        let total = if self.list_without_total.load(Ordering::SeqCst) { entries.len() } else { all.len() };
+        Ok(crate::domain::library::Page { returned: entries.len(), total, entries })
     }
     fn play_media(&self, item: &Media) -> R<()> {
         if self.refuse_queue.load(Ordering::SeqCst) {
@@ -1394,6 +1419,7 @@ impl Speaker for FakeSpeaker {
         self.play_url(uri, title)
     }
     fn play(&self) -> R<()> {
+        self.called("play");
         self.buttons_work()?;
         if self.panic_plays.load(Ordering::SeqCst) || self.panic_play_once.swap(false, Ordering::SeqCst) {
             panic!("the speaker's play call blew up");
@@ -1435,6 +1461,7 @@ impl Speaker for FakeSpeaker {
         Ok(self.state().transport)
     }
     fn now_playing(&self) -> R<NowPlaying> {
+        self.called("now");
         if self.read_answers_no.load(Ordering::SeqCst) {
             return Err(Box::new(super::ports::SaidNo(
                 "The speaker couldn't say what it's playing right now. Check the Sonos app, then try again.".into(),
@@ -1450,6 +1477,7 @@ impl Speaker for FakeSpeaker {
         Ok(now.clone())
     }
     fn pause(&self) -> R<()> {
+        self.called("pause");
         self.press("pause".into())?;
         self.now.lock().unwrap().state = Play::Paused;
         Ok(())
