@@ -4097,7 +4097,7 @@ everywhere-resume-nothing = xx: I haven't paused anything, so there is nothing t
 everywhere-cant-reach = xx: Couldn't reach { $room }, so it may still be playing. Check that it is on and on the same network, then try again.
 
 # { $room } is a room name.
-everywhere-cant-reach-resume = xx: Couldn't reach { $room } to start it again. Check that it is on and on the same network, then run the same command again.
+everywhere-cant-reach-resume = xx: Couldn't reach { $room } to start it again. Check that it is on and on the same network, then try again.
 
 # { $room } is a room name. { $why } is what the speaker said, in words.
 everywhere-room-failed = xx: { $room }: { $why }
@@ -6292,6 +6292,12 @@ tray-reopen-failed = xx: Opening sonostune from the Dock or Finder will not open
 
 # The small remote's menu: the line with a tick that switches the keyboard's media keys (play, pause, next, previous) on or off.
 tray-keys = xx: Media keys
+
+# The small remote's menu: pauses every room that plays, whichever room the icon controls. Shown when more than one room is known.
+tray-pause-everywhere = xx: Pause everywhere
+
+# The small remote's menu: starts again the rooms "pause everywhere" paused. Shown while some wait for it.
+tray-resume-everywhere = xx: Resume what I paused
 
 # The small remote's menu, under the media keys line when the system would not give them to us. { $why } is the system's reason.
 media-keys-refused = xx: The media keys can't be used. The icon works as before, without them. To try again, switch the media keys off and on. The system says: { $why }

@@ -184,8 +184,12 @@ fn work(demo: bool, store: Arc<dyn Store>, tell: Tell, inbox: Receiver<Msg>, pok
     let rooms = || cache.get(Instant::now(), || net.find().unwrap_or_default());
     let open_other = |p: Player| -> Box<dyn Speaker> { Box::new(UpnpSpeaker::new(p)) };
     let open = |p: Player| -> Arc<dyn Speaker> { if demo { demo::shared_speaker() } else { Arc::new(UpnpSpeaker::new(p)) } };
-    let around = Around { ours: &ours, rooms: &rooms, open: &open_other };
+    let around = Around { ours: &ours, rooms: &rooms, open: &open_other, now: &crate::app::recover::unix_now };
     let mut worker = Worker::new(net, &*store, around, &open);
+    // the demo has one made-up room: nothing to pause everywhere, and nothing that may look for other speakers
+    if demo {
+        worker = worker.without_everywhere();
+    }
     let mut live: Option<(Live, Player)> = None;
     let mut window: Option<launch::Started> = None;
     let mut last: Option<Vec<Entry>> = None;
@@ -936,6 +940,19 @@ mod tests {
                 Plan::Rule => {}
             }
         }
+    }
+
+    #[test]
+    fn the_lines_for_every_room_and_what_a_report_names_go_to_the_library_escaped_and_with_their_ids() {
+        use crate::app::tray::{menu_with, EverywhereLines, KeysLine, Note, View};
+        let rooms = vec![Player { address: "192.0.2.1".into(), uuid: "A".into(), room: "Simon & Co".into() }, Player { address: "192.0.2.2".into(), uuid: "B".into(), room: "Den".into() }];
+        let m = menu_with(&View::Pick(rooms), Some(&Note::Report("Paused Simon & Co.\nCouldn't reach Den.".into())), &KeysLine::default(), &EverywhereLines { allowed: true, resume: true });
+        let lines = plan(&m, &mut 0);
+        assert!(matches!(&lines[0], Plan::Item { text, enabled: false, .. } if text == "Paused Simon && Co."), "{:?}", lines[0]);
+        let mut ids = Vec::new();
+        super::tests::ids(&lines, &mut ids);
+        assert!(ids.contains(&("pause-all".to_string(), true)) && ids.contains(&("resume-all".to_string(), true)), "{ids:?}");
+        assert!(matches!(Action::from_key("pause-all"), Some(Action::PauseAll)) && matches!(Action::from_key("resume-all"), Some(Action::ResumeAll)));
     }
 
     #[test]

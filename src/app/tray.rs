@@ -11,11 +11,13 @@ use super::connect::{self, Connected};
 use super::control;
 use super::fast_volume;
 use super::media_keys;
+use super::pause_all::{self, Report};
 use super::playback::{self, Open, Ours};
 use super::ports::{LockOutcome, Network, Speaker, Store};
 use super::rooms;
 use super::volume;
 use crate::domain::now::clean_text;
+use crate::domain::paused;
 use crate::domain::{NowPlaying, Play, Player, Source};
 use crate::i18n::msg;
 use crate::R;
@@ -56,6 +58,10 @@ pub enum Action {
     OpenWindow,
     /// Switch the keyboard's media keys on or off: kept in the settings folder, where the running icon reads it.
     Keys(bool),
+    /// Pause every room that plays. Needs no controlled room: the rooms are searched for at the click.
+    PauseAll,
+    /// Start again the rooms that "pause everywhere" paused.
+    ResumeAll,
     Quit,
 }
 
@@ -75,6 +81,8 @@ impl Action {
             Action::Room(uuid) => format!("room:{uuid}"),
             Action::OpenWindow => "window".into(),
             Action::Keys(on) => format!("keys:{}", if *on { "on" } else { "off" }),
+            Action::PauseAll => "pause-all".into(),
+            Action::ResumeAll => "resume-all".into(),
             Action::Quit => "quit".into(),
         }
     }
@@ -91,6 +99,8 @@ impl Action {
             ("softer", None) => Action::Softer,
             ("window", None) => Action::OpenWindow,
             ("quit", None) => Action::Quit,
+            ("pause-all", None) => Action::PauseAll,
+            ("resume-all", None) => Action::ResumeAll,
             ("keys", Some("on")) => Action::Keys(true),
             ("keys", Some("off")) => Action::Keys(false),
             ("level", Some(v)) => Action::Level(v.parse().ok()?),
@@ -100,9 +110,10 @@ impl Action {
         })
     }
 
-    /// Does this go to the speaker? The window and quitting are the icon's own.
+    /// Does this go to the controlled speaker? The window and quitting are the icon's own, and the two for every room look for
+    /// their rooms themselves.
     pub fn on_speaker(&self) -> bool {
-        !matches!(self, Action::OpenWindow | Action::Quit | Action::Room(_) | Action::Keys(_))
+        !matches!(self, Action::OpenWindow | Action::Quit | Action::Room(_) | Action::Keys(_) | Action::PauseAll | Action::ResumeAll)
     }
 }
 
@@ -230,11 +241,14 @@ pub enum Note {
     Failed(String),
     /// Something to know that is not a failure: the window is open already.
     WindowOpen,
+    /// What "pause everywhere" or "resume" said, as the use case's own sentences, one to a line. Some rooms may have been
+    /// paused, so it is not put after "That didn't work".
+    Report(String),
 }
 
 /// The menu for what is known. `note` is what the last click said: it stays on top until the next read.
 pub fn menu(view: &View, note: Option<&Note>) -> Vec<Entry> {
-    menu_with(view, note, &KeysLine::default())
+    menu_with(view, note, &KeysLine::default(), &EverywhereLines::default())
 }
 
 /// What the menu says about the keyboard's media keys.
@@ -246,8 +260,17 @@ pub struct KeysLine {
     pub refused: Option<String>,
 }
 
-/// `menu`, with the line for the media keys.
-pub fn menu_with(view: &View, note: Option<&Note>, keys: &KeysLine) -> Vec<Entry> {
+/// What the menu offers for all rooms at once.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EverywhereLines {
+    /// May the icon do it at all? Not in the demo, which has one made-up room.
+    pub allowed: bool,
+    /// Does the kept list have a room that "pause everywhere" paused and nothing has started again?
+    pub resume: bool,
+}
+
+/// `menu`, with the line for the media keys and the lines for all rooms.
+pub fn menu_with(view: &View, note: Option<&Note>, keys: &KeysLine, every: &EverywhereLines) -> Vec<Entry> {
     let mut m = Vec::new();
     let tail = |m: &mut Vec<Entry>| {
         m.push(Entry::Rule);
@@ -259,11 +282,13 @@ pub fn menu_with(view: &View, note: Option<&Note>, keys: &KeysLine) -> Vec<Entry
         m.push(button(msg!("tray-quit"), Action::Quit));
     };
     if let Some(n) = note {
-        let text = match n {
-            Note::Failed(why) => msg!("tray-failed", why = why.as_str()),
-            Note::WindowOpen => msg!("tray-window-open"),
+        let lines = match n {
+            Note::Failed(why) => wrap(&msg!("tray-failed", why = why.as_str()), LINE),
+            Note::WindowOpen => wrap(&msg!("tray-window-open"), LINE),
+            // each sentence is cut on its own: `wrap` reads a line break as a space and would run them together
+            Note::Report(text) => text.lines().flat_map(|line| wrap(line, LINE)).collect(),
         };
-        m.extend(wrap(&text, LINE).into_iter().map(say));
+        m.extend(lines.into_iter().map(say));
         m.push(Entry::Rule);
     }
     match view {
@@ -322,6 +347,24 @@ pub fn menu_with(view: &View, note: Option<&Note>, keys: &KeysLine) -> Vec<Entry
             m.extend(room_choice(&f.rooms, Some(&f.room)));
         }
     }
+    // all rooms at once: they need no controlled room, so they stay when it does not answer or none is picked yet
+    let known = match view {
+        View::Looking => 0,
+        View::Pick(list) => list.len(),
+        View::Out { rooms, .. } => rooms.len(),
+        View::Ready(f) => f.rooms.len(),
+    };
+    let mut together = Vec::new();
+    if every.allowed && known > 1 {
+        together.push(button(msg!("tray-pause-everywhere"), Action::PauseAll));
+    }
+    if every.allowed && every.resume && !matches!(view, View::Looking) {
+        together.push(button(msg!("tray-resume-everywhere"), Action::ResumeAll));
+    }
+    if !together.is_empty() {
+        m.push(Entry::Rule);
+        m.extend(together);
+    }
     tail(&mut m);
     m
 }
@@ -346,6 +389,8 @@ pub struct Around<'a> {
     pub ours: Ours<'a>,
     pub rooms: &'a dyn Fn() -> Vec<Player>,
     pub open: Open<'a>,
+    /// The time now, in seconds since 1970 (what the list of paused rooms is kept by).
+    pub now: &'a dyn Fn() -> u64,
 }
 
 fn playing_of(n: &NowPlaying) -> Playing {
@@ -433,8 +478,8 @@ pub fn perform(sp: &dyn Speaker, store: &dyn Store, around: &Around, action: &Ac
         Action::Profile(name) => control::apply_profile(sp, store, name),
         Action::Next => playback::act_following(sp, around.ours, around.rooms, around.open, playback::Action::Next),
         Action::Previous => playback::act_following(sp, around.ours, around.rooms, around.open, playback::Action::Previous),
-        // not the speaker's: the icon's own
-        Action::Room(_) | Action::OpenWindow | Action::Keys(_) | Action::Quit => Ok(String::new()),
+        // not the speaker's: the icon's own, or for every room (`Worker::everywhere`)
+        Action::Room(_) | Action::OpenWindow | Action::Keys(_) | Action::PauseAll | Action::ResumeAll | Action::Quit => Ok(String::new()),
     }
 }
 
@@ -476,11 +521,21 @@ pub struct Worker<'a> {
     keys_refused: Option<String>,
     /// What the system's "now playing" place should show, as of the last read.
     shown: Option<media_keys::Display>,
+    /// Does the menu offer pause and resume for every room? Not in the demo.
+    everywhere: bool,
+    /// When "pause everywhere" last paused every room with nothing to add, until a resume.
+    all_paused: Option<Instant>,
 }
 
 impl<'a> Worker<'a> {
     pub fn new(net: &'a dyn Network, store: &'a dyn Store, around: Around<'a>, open: &'a dyn Fn(Player) -> std::sync::Arc<dyn Speaker>) -> Worker<'a> {
-        Worker { net, store, around, open, sp: None, waiting: None, note: None, answering: false, found_at: None, keys_refused: None, shown: None }
+        Worker { net, store, around, open, sp: None, waiting: None, note: None, answering: false, found_at: None, keys_refused: None, shown: None, everywhere: true, all_paused: None }
+    }
+
+    /// No pause or resume for every room: the demo has one made-up room and must never look for others.
+    pub fn without_everywhere(mut self) -> Worker<'a> {
+        self.everywhere = false;
+        self
     }
 
     /// The room being controlled now, None while there is none (looking, or a list to pick from).
@@ -524,7 +579,10 @@ impl<'a> Worker<'a> {
         }
         self.shown = Some(media_keys::display(&view));
         let keys = KeysLine { on: self.store.load_media_keys(), refused: self.keys_refused.clone() };
-        menu_with(&view, self.note.as_ref().map(|(n, _)| n), &keys)
+        // read at each look, like the window does: a `pause --all` or `resume --all` from the command line shows up too
+        let at = (self.around.now)();
+        let resume = self.store.load_paused().is_ok_and(|l| l.iter().any(|p| !paused::expired(p, at)));
+        menu_with(&view, self.note.as_ref().map(|(n, _)| n), &keys, &EverywhereLines { allowed: self.everywhere, resume })
     }
 
     /// What the system's "now playing" place should show, as of the last read. None before the first one.
@@ -591,7 +649,9 @@ impl<'a> Worker<'a> {
     }
 
     /// Carry out a click on the speaker or the choice of a room. What went wrong is kept as a note for the menu.
+    /// `now` is when the click came. The work can take long, so a note counts its time from the end of the work.
     pub fn click(&mut self, action: &Action, now: Instant) {
+        let began = Instant::now();
         let done = match (action, self.sp.clone()) {
             (Action::Keys(on), _) => self.store.save_media_keys(*on).map(|()| String::new()),
             (Action::Room(uuid), _) => choose(self.store, uuid).map(|p| {
@@ -600,13 +660,101 @@ impl<'a> Worker<'a> {
                 self.found_at = Some(now);
                 String::new()
             }),
+            (Action::PauseAll, _) => return self.everywhere_for(pause_all::Which::Pause, now),
+            (Action::ResumeAll, _) => return self.everywhere_for(pause_all::Which::Resume, now),
             (a, Some(sp)) if a.on_speaker() => perform(&*sp, self.store, &self.around, a),
             _ => return,
         };
+        let now = now + began.elapsed();
         match done {
             Ok(_) => self.note = None,
             Err(e) => self.note = Some((Note::Failed(clean_text(&control::window_text(&*e))), now)),
         }
+    }
+}
+
+impl Worker<'_> {
+    /// The rooms to work on, looked for now and not taken from the cache: the layout the controlled room gives (what the window asks),
+    /// else a search, for when that room is off or none is picked. None when no room was found.
+    fn rooms_now(&self) -> Option<Vec<Player>> {
+        if let Some(sp) = &self.sp {
+            if let Ok(list) = self.net.house(&sp.player().address) {
+                if !list.is_empty() {
+                    return Some(list);
+                }
+            }
+        }
+        self.net.find().ok().filter(|list| !list.is_empty())
+    }
+
+    /// Pause or resume every room, and say in the menu what the use case said (a note, unless every room was simply done).
+    fn everywhere_for(&mut self, which: pause_all::Which, now: Instant) {
+        let began = Instant::now();
+        if !self.everywhere {
+            self.note = Some((Note::Failed(msg!("demo-no-everywhere")), now));
+            return;
+        }
+        let just_paused = self.all_paused.take();
+        let Some(found) = self.rooms_now() else {
+            let now = now + began.elapsed();
+            let why = match which {
+                pause_all::Which::Pause => msg!("window-cant-see-rooms-pause"),
+                pause_all::Which::Resume => msg!("window-cant-see-rooms-resume"),
+            };
+            self.note = Some((Note::Failed(why), now));
+            return;
+        };
+        let speakers: Vec<Box<dyn Speaker>> = found.into_iter().map(|p| (self.around.open)(p)).collect();
+        let rooms: Vec<&dyn Speaker> = speakers.iter().map(|s| &**s).collect();
+        let report = pause_all::run(self.store, &rooms, self.around.ours, which, (self.around.now)());
+        let now = now + began.elapsed();
+        match everywhere_note(&report) {
+            Say::Note(text) => self.note = Some((Note::Report(text), now)),
+            Say::Clear => {
+                self.note = None;
+                self.all_paused = (which == pause_all::Which::Pause).then_some(now);
+            }
+            // a second click on the same line, queued while the first one ran, finds nothing left to do: it must not push away
+            // what the first one said, nor say that nothing plays when the first one has just paused it all
+            Say::IfQuiet(text) => {
+                self.all_paused = just_paused.filter(|at| now.saturating_duration_since(*at) < NOTE_FOR);
+                if self.note.is_none() && self.all_paused.is_none() {
+                    self.note = Some((Note::Report(text), now));
+                }
+            }
+            Say::Nothing => {}
+        }
+    }
+}
+
+/// What a click on pause or resume for every room leaves in the menu.
+#[derive(Debug, PartialEq, Eq)]
+enum Say {
+    /// These lines, whatever the note was.
+    Note(String),
+    /// Everything was done and there is nothing to add: the old note goes.
+    Clear,
+    /// Nothing was done: this is said only when there is no note, so it never pushes away a note that says more.
+    IfQuiet(String),
+    /// Nothing was done and there is nothing worth saying: the old note stays.
+    Nothing,
+}
+
+/// The report as a menu says it. Rooms that failed, that were left alone (the TV) or forgotten (somebody started them) are said
+/// whatever else was done, in the use case's own sentences. A pause that found nothing playing says so when the menu has nothing
+/// else to say; a resume that found nothing says nothing, as its sentence tells a person to type a command and the line goes
+/// from the menu by itself.
+fn everywhere_note(report: &Report) -> Say {
+    let news = !report.left.is_empty() || !report.forgotten.is_empty() || report.any_failed();
+    let lines = || report.text().lines().map(clean_text).collect::<Vec<_>>().join("\n");
+    if news {
+        Say::Note(lines())
+    } else if !report.done.is_empty() {
+        Say::Clear
+    } else if report.resuming {
+        Say::Nothing
+    } else {
+        Say::IfQuiet(lines())
     }
 }
 
@@ -770,7 +918,7 @@ mod tests {
         let ours = |_: &dyn Speaker| None;
         let none = Vec::new;
         let open = |p: Player| -> Box<dyn Speaker> { Box::new(FakeSpeaker::with_player(p)) };
-        f(&Around { ours: &ours, rooms: &none, open: &open })
+        f(&Around { ours: &ours, rooms: &none, open: &open, now: &|| AT })
     }
 
     #[test]
@@ -1036,9 +1184,10 @@ mod tests {
                     View::Ready(paused),
                 ];
                 for view in views {
-                    for note in [None, Some(Note::WindowOpen), Some(Note::Failed("it broke".into()))] {
+                    let said = Note::Report([msg!("everywhere-paused", rooms = "Den"), msg!("everywhere-tv-left", rooms = "Hall"), msg!("everywhere-changed", rooms = "Kitchen")].join("\n"));
+                    for note in [None, Some(Note::WindowOpen), Some(Note::Failed("it broke".into())), Some(said)] {
                         let mut lines = Vec::new();
-                        all_lines(&menu(&view, note.as_ref()), &mut lines);
+                        all_lines(&menu_with(&view, note.as_ref(), &KeysLine::default(), &every()), &mut lines);
                         for line in lines {
                             assert!(line.chars().count() <= room_for, "{language}: {} characters, too long for a menu: {line}", line.chars().count());
                         }
@@ -1069,7 +1218,7 @@ mod tests {
     #[test]
     fn what_a_line_does_is_in_its_id_and_comes_back_for_odd_names_too() {
         let odd = ["film", "Late & quiet", "a:b:c", " spaces  here ", "ünï", "", "room:x", "&&"];
-        let mut all = vec![Action::Play, Action::Pause, Action::Louder, Action::Softer, Action::OpenWindow, Action::Quit];
+        let mut all = vec![Action::Play, Action::Pause, Action::Louder, Action::Softer, Action::OpenWindow, Action::Quit, Action::PauseAll, Action::ResumeAll];
         all.extend(odd.iter().flat_map(|n| [Action::Profile(n.to_string()), Action::Room(n.to_string())]));
         for a in &all {
             assert_eq!(Action::from_key(&a.key()).as_ref(), Some(a), "{}", a.key());
@@ -1299,7 +1448,7 @@ mod tests {
     fn run<T>(net: &dyn Network, store: &MemStore, sp: &Arc<FakeSpeaker>, f: impl FnOnce(&mut Worker) -> T) -> T {
         let (ours, none) = (|_: &dyn Speaker| None, Vec::new);
         let open_other = |p: Player| -> Box<dyn Speaker> { Box::new(FakeSpeaker::with_player(p)) };
-        let around = Around { ours: &ours, rooms: &none, open: &open_other };
+        let around = Around { ours: &ours, rooms: &none, open: &open_other, now: &|| AT };
         let mine = sp.clone();
         let open = move |p: Player| -> Arc<dyn Speaker> {
             if p.uuid == mine.player().uuid {
@@ -1613,14 +1762,14 @@ mod tests {
     fn a_refusal_is_said_under_the_line_only_while_the_keys_are_on() {
         let view = View::Ready(facts());
         let refused = KeysLine { on: true, refused: Some("no session bus".into()) };
-        let said = texts(&menu_with(&view, None, &refused)).join(" ");
+        let said = texts(&menu_with(&view, None, &refused, &EverywhereLines::default())).join(" ");
         assert!(said.contains("no session bus") && said.contains("works as before"), "{said}");
-        for line in texts(&menu_with(&view, None, &refused)) {
+        for line in texts(&menu_with(&view, None, &refused, &EverywhereLines::default())) {
             assert!(line.chars().count() <= LINE, "too long for a menu: {line}");
         }
         let off = KeysLine { on: false, refused: Some("no session bus".into()) };
-        assert!(!texts(&menu_with(&view, None, &off)).join(" ").contains("no session bus"), "switched off: nothing to say");
-        assert!(!texts(&menu_with(&view, None, &KeysLine { on: true, refused: None })).join(" ").contains("can't be used"));
+        assert!(!texts(&menu_with(&view, None, &off, &EverywhereLines::default())).join(" ").contains("no session bus"), "switched off: nothing to say");
+        assert!(!texts(&menu_with(&view, None, &KeysLine { on: true, refused: None }, &EverywhereLines::default())).join(" ").contains("can't be used"));
     }
 
     #[test]
@@ -1644,5 +1793,456 @@ mod tests {
             assert_eq!(Action::from_key(&a.key()), Some(a.clone()), "{a:?}");
         }
         assert!(!Action::Keys(true).on_speaker() && Action::Next.on_speaker());
+    }
+
+    const AT: u64 = 1_000_000;
+
+    fn song(name: &str, uuid: &str) -> Arc<FakeSpeaker> {
+        let sp = Arc::new(FakeSpeaker::with_player(room(name, uuid)));
+        keyed(&sp, Play::Playing, Source::Queue);
+        sp
+    }
+
+    /// A worker over a house of fakes: any room it opens is the fake of that unit id, so a test can see what was pressed.
+    fn run_house<T>(net: &dyn Network, store: &MemStore, all: &[Arc<FakeSpeaker>], f: impl FnOnce(&mut Worker) -> T) -> T {
+        let (ours, none) = (|_: &dyn Speaker| None, Vec::new);
+        let find = |p: &Player| all.iter().find(|s| s.player().uuid == p.uuid).cloned().unwrap_or_else(|| Arc::new(FakeSpeaker::with_player(p.clone())));
+        let open_other = |p: Player| -> Box<dyn Speaker> { Box::new(find(&p)) };
+        let open = |p: Player| -> Arc<dyn Speaker> { find(&p) };
+        let around = Around { ours: &ours, rooms: &none, open: &open_other, now: &|| AT };
+        f(&mut Worker::new(net, store, around, &open))
+    }
+
+    fn house_of(all: &[Arc<FakeSpeaker>]) -> Flaky {
+        Flaky(std::sync::Mutex::new(all.iter().map(|s| s.player().clone()).collect()))
+    }
+
+    fn every() -> EverywhereLines {
+        EverywhereLines { allowed: true, resume: true }
+    }
+
+    fn two_rooms() -> Vec<Player> {
+        vec![room("Living room", "RINCON_A"), room("Kitchen", "RINCON_B")]
+    }
+
+    #[test]
+    fn pause_everywhere_and_resume_have_ids_that_read_back_and_are_not_the_controlled_rooms() {
+        assert_eq!(Action::PauseAll.key(), "pause-all");
+        assert_eq!(Action::ResumeAll.key(), "resume-all");
+        for a in [Action::PauseAll, Action::ResumeAll] {
+            assert_eq!(Action::from_key(&a.key()), Some(a.clone()));
+            assert!(!a.on_speaker(), "{a:?} looks for its rooms itself");
+        }
+        for k in ["pause-all:x", "resume-all:1", "pause_all"] {
+            assert_eq!(Action::from_key(k), None, "{k}");
+        }
+    }
+
+    #[test]
+    fn pause_everywhere_shows_with_more_than_one_room_known_in_every_view_but_looking() {
+        let pause = msg!("tray-pause-everywhere");
+        let two = two_rooms();
+        let mut f = facts();
+        f.rooms = two.clone();
+        let mut alone = facts();
+        alone.rooms = vec![room("Living room", "RINCON_A")];
+        for (name, view, shown) in [
+            ("ready, two rooms", View::Ready(f), true),
+            ("ready, one room", View::Ready(alone), false),
+            ("out, two rooms", View::Out { room: Some(two[0].clone()), rooms: two.clone() }, true),
+            ("out, nobody found, none known", View::Out { room: None, rooms: vec![] }, false),
+            ("out, one room known", View::Out { room: Some(two[0].clone()), rooms: vec![two[0].clone()] }, false),
+            ("pick", View::Pick(two.clone()), true),
+            ("looking", View::Looking, false),
+        ] {
+            let m = menu_with(&view, None, &KeysLine::default(), &every());
+            assert_eq!(action_of(&m, &pause) == Some(Action::PauseAll), shown, "{name}: {:?}", texts(&m));
+            assert!(find_item(&menu_with(&view, None, &KeysLine::default(), &EverywhereLines { allowed: false, resume: true }), &pause).is_none(), "{name}: not allowed");
+        }
+    }
+
+    #[test]
+    fn resume_shows_only_while_rooms_wait_and_in_every_view_but_looking() {
+        let resume = msg!("tray-resume-everywhere");
+        let two = two_rooms();
+        let views = [
+            View::Ready(facts()),
+            View::Out { room: None, rooms: vec![] },
+            View::Out { room: Some(two[0].clone()), rooms: two.clone() },
+            View::Pick(two.clone()),
+        ];
+        for view in &views {
+            let waiting = menu_with(view, None, &KeysLine::default(), &every());
+            assert_eq!(action_of(&waiting, &resume), Some(Action::ResumeAll), "{view:?}");
+            let none = menu_with(view, None, &KeysLine::default(), &EverywhereLines { allowed: true, resume: false });
+            assert!(find_item(&none, &resume).is_none(), "{view:?}: nothing kept, no line");
+            let off = menu_with(view, None, &KeysLine::default(), &EverywhereLines { allowed: false, resume: true });
+            assert!(find_item(&off, &resume).is_none(), "{view:?}: not allowed");
+        }
+        assert!(find_item(&menu_with(&View::Looking, None, &KeysLine::default(), &every()), &resume).is_none());
+    }
+
+    #[test]
+    fn the_lines_for_every_room_sit_between_rules_and_open_and_quit_stay_last() {
+        let mut f = facts();
+        f.rooms = two_rooms();
+        let m = menu_with(&View::Ready(f), None, &KeysLine::default(), &every());
+        let t = texts(&m);
+        let at = t.iter().position(|l| *l == msg!("tray-pause-everywhere")).unwrap();
+        assert_eq!(t[at + 1], msg!("tray-resume-everywhere"));
+        assert_eq!((t[at - 1].as_str(), t[at + 2].as_str()), ("-", "-"));
+        assert_eq!(m[m.len() - 2], button(msg!("tray-open"), Action::OpenWindow));
+        assert_eq!(m[m.len() - 1], button(msg!("tray-quit"), Action::Quit));
+    }
+
+    #[test]
+    fn a_report_note_is_each_sentence_on_its_own_lines_with_no_that_did_not_work_in_front() {
+        let long = format!("Kitchen: {}", "the speaker said no because it is not something this room can do right now ".repeat(2).trim());
+        let text = format!("Paused Den.\n{long}\nLeft alone, because a TV can't be paused: Hall.");
+        let m = texts(&menu(&View::Looking, Some(&Note::Report(text))));
+        let rule = m.iter().position(|t| t == "-").unwrap();
+        let said = &m[..rule];
+        assert_eq!(said[0], "Paused Den.");
+        assert_eq!(said.last().unwrap(), "Left alone, because a TV can't be paused: Hall.");
+        assert!(said.len() >= 4, "the long sentence went over lines: {said:?}");
+        assert!(said.iter().all(|l| l.chars().count() <= LINE), "{said:?}");
+        assert!(!said.join(" ").contains("That didn't work"), "{said:?}");
+        assert_eq!(said[1..said.len() - 1].join(" "), long);
+    }
+
+    #[test]
+    fn without_a_controlled_room_pause_everywhere_pauses_the_rooms_found_now_and_says_nothing() {
+        let (a, b) = (song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B"));
+        let all = [a.clone(), b.clone()];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            let m = w.refresh(Instant::now());
+            assert!(texts(&m).contains(&msg!("tray-pick")) && w.room().is_none());
+            assert_eq!(action_of(&m, &msg!("tray-pause-everywhere")), Some(Action::PauseAll));
+            assert!(find_item(&m, &msg!("tray-resume-everywhere")).is_none(), "nothing paused yet");
+            w.click(&Action::PauseAll, Instant::now());
+            assert_eq!((a.actions(), b.actions()), (vec!["pause".to_string()], vec!["pause".to_string()]));
+            let after = w.refresh(Instant::now());
+            assert!(!texts(&after).iter().any(|t| t.starts_with("Paused") || t.starts_with(NOTE_START)), "everything paused: no note, {:?}", texts(&after));
+            assert_eq!(action_of(&after, &msg!("tray-resume-everywhere")), Some(Action::ResumeAll), "the kept list has them now");
+            // and it starts them again, with no controlled room either
+            w.click(&Action::ResumeAll, Instant::now());
+            assert_eq!((a.actions(), b.actions()), (vec!["pause".to_string(), "play".to_string()], vec!["pause".to_string(), "play".to_string()]));
+            assert!(find_item(&w.refresh(Instant::now()), &msg!("tray-resume-everywhere")).is_none(), "the list is empty again");
+        });
+    }
+
+    #[test]
+    fn the_rooms_are_searched_for_at_the_click_and_not_taken_from_a_list_kept_before() {
+        let (a, b) = (song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B"));
+        let net = Flaky(std::sync::Mutex::new(vec![a.player().clone()]));
+        let store = MemStore::default();
+        // the house the icon knew was only the living room (it is what the store remembers)
+        store.remember_house(&[a.player().clone()]);
+        let all = [a.clone(), b.clone()];
+        run_house(&net, &store, &all, |w| {
+            w.refresh(Instant::now());
+            *net.0.lock().unwrap() = all.iter().map(|s| s.player().clone()).collect();
+            w.click(&Action::PauseAll, Instant::now());
+        });
+        assert_eq!(b.actions(), ["pause"], "a room that came after the last look is paused too");
+    }
+
+    #[test]
+    fn a_room_that_does_not_answer_and_a_tv_are_said_in_the_menu_while_the_others_are_paused() {
+        let (a, b, tv) = (song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B"), Arc::new(FakeSpeaker::with_player(room("Den", "RINCON_C"))));
+        tv.set_now(NowPlaying { source: Source::Tv, state: Play::Playing, controls: Controls::default(), ..NowPlaying::default() });
+        let all = [a.clone(), b.clone(), tv.clone()];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        store.remember(a.player());
+        store.remember_house(&all.iter().map(|s| s.player().clone()).collect::<Vec<_>>());
+        run_house(&net, &store, &all, |w| {
+            w.refresh(Instant::now());
+            a.fail_reads(true);
+            let out = w.refresh(Instant::now());
+            assert!(texts(&out).contains(&msg!("tray-silent", room = "Living room")), "{:?}", texts(&out));
+            assert_eq!(action_of(&out, &msg!("tray-pause-everywhere")), Some(Action::PauseAll), "the room that does not answer does not take the line away");
+            w.click(&Action::PauseAll, Instant::now());
+            assert_eq!(b.actions(), ["pause"]);
+            assert!(tv.actions().is_empty());
+            let said = texts(&w.refresh(Instant::now())).join(" ");
+            assert!(said.contains("Paused Kitchen."), "{said}");
+            assert!(said.contains(&msg!("everywhere-tv-left", rooms = "Den")), "{said}");
+            assert!(said.contains(&msg!("everywhere-cant-reach", room = "Living room")), "a room that is off is named: {said}");
+            assert!(!said.contains(NOTE_START), "some rooms were paused, so it did not simply fail: {said}");
+        });
+    }
+
+    #[test]
+    fn when_the_controlled_room_gives_no_layout_the_rooms_are_searched_for() {
+        /// A network where asking one room for the house fails (it is off) and a search still finds the others.
+        struct OffRoom(Vec<Player>);
+        impl Network for OffRoom {
+            fn find(&self) -> R<Vec<Player>> {
+                Ok(self.0.clone())
+            }
+            fn resolve(&self, _: &str) -> R<Player> {
+                Err("connection refused".into())
+            }
+            fn house(&self, _: &str) -> R<Vec<Player>> {
+                Err("connection refused".into())
+            }
+        }
+        let (a, b) = (song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B"));
+        let all = [a.clone(), b.clone()];
+        let (store, net) = (MemStore::default(), OffRoom(all.iter().map(|s| s.player().clone()).collect()));
+        let t0 = Instant::now();
+        store.remember_house(&[a.player().clone(), b.player().clone()]);
+        run_house(&net, &store, &all, |w| {
+            w.click(&Action::Room("RINCON_A".into()), t0);
+            assert!(w.room().is_some(), "a room is controlled, and it is off");
+            a.fail_reads(true);
+            w.click(&Action::PauseAll, t0);
+        });
+        assert_eq!(b.actions(), ["pause"]);
+    }
+
+    #[test]
+    fn a_tv_alone_is_a_note_and_not_a_failure() {
+        let tv = Arc::new(FakeSpeaker::with_player(room("Den", "RINCON_A")));
+        tv.set_now(NowPlaying { source: Source::Tv, state: Play::Playing, controls: Controls::default(), ..NowPlaying::default() });
+        let other = song("Hall", "RINCON_B");
+        keyed(&other, Play::Paused, Source::Queue);
+        let all = [tv.clone(), other];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            w.click(&Action::PauseAll, Instant::now());
+            let said = texts(&w.refresh(Instant::now())).join(" ");
+            assert!(said.contains(&msg!("everywhere-tv-left", rooms = "Den")) && !said.contains(NOTE_START), "{said}");
+        });
+    }
+
+    #[test]
+    fn no_room_found_is_the_windows_failed_message_for_each() {
+        let (a, store) = (song("Living room", "RINCON_A"), MemStore::default());
+        let net = Flaky(Default::default());
+        run_house(&net, &store, std::slice::from_ref(&a), |w| {
+            for (action, said) in [(Action::PauseAll, msg!("window-cant-see-rooms-pause")), (Action::ResumeAll, msg!("window-cant-see-rooms-resume"))] {
+                w.click(&action, Instant::now());
+                let m = texts(&w.refresh(Instant::now()));
+                let rule = m.iter().position(|t| t == "-").unwrap();
+                assert_eq!(m[..rule].join(" "), msg!("tray-failed", why = said.as_str()), "{m:?}");
+                assert!(m[0].starts_with(NOTE_START), "a failed note: {m:?}");
+            }
+        });
+        assert!(a.actions().is_empty() && a.reached().is_empty());
+    }
+
+    #[test]
+    fn nothing_playing_says_so_once_and_a_second_click_does_not_push_away_what_the_first_said() {
+        let (a, b) = (song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B"));
+        keyed(&a, Play::Paused, Source::Queue);
+        keyed(&b, Play::Paused, Source::Queue);
+        let all = [a.clone(), b.clone()];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            w.click(&Action::PauseAll, Instant::now());
+            assert_eq!(texts(&w.refresh(Instant::now()))[0], msg!("everywhere-nothing"));
+            // a note that says more is not pushed away by a click that found nothing to do
+            w.say_failed("it broke", Instant::now());
+            w.click(&Action::PauseAll, Instant::now());
+            assert!(texts(&w.refresh(Instant::now()))[0].starts_with(NOTE_START));
+        });
+        // a first click that said more, and a second one queued behind it
+        let (c, d) = (song("Den", "RINCON_C"), song("Hall", "RINCON_D"));
+        c.fail_reads(true);
+        let all = [c.clone(), d.clone()];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            w.click(&Action::PauseAll, Instant::now());
+            w.click(&Action::PauseAll, Instant::now());
+            let said = texts(&w.refresh(Instant::now())).join(" ");
+            assert!(said.contains("Couldn't reach Den"), "{said}");
+            assert!(!said.contains(&msg!("everywhere-nothing")), "{said}");
+        });
+        assert_eq!(d.actions(), ["pause"], "the second click pressed nothing again");
+    }
+
+    #[test]
+    fn a_second_click_after_a_clean_pause_does_not_say_that_nothing_plays() {
+        let all = [song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B")];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            let nothing = msg!("everywhere-nothing");
+            let t = Instant::now();
+            for _ in 0..3 {
+                w.click(&Action::PauseAll, t);
+                assert!(!texts(&w.refresh(t)).contains(&nothing), "the first click has just paused both rooms");
+            }
+            // long after, it is news again
+            let later = t + NOTE_FOR * 2;
+            w.click(&Action::PauseAll, later);
+            assert!(texts(&w.refresh(later)).contains(&nothing));
+        });
+        // a resume in between ends it too
+        let all = [song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B")];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            w.click(&Action::PauseAll, Instant::now());
+            w.click(&Action::ResumeAll, Instant::now());
+            for sp in &all {
+                keyed(sp, Play::Paused, Source::Queue);
+            }
+            w.click(&Action::PauseAll, Instant::now());
+            assert!(texts(&w.refresh(Instant::now())).contains(&msg!("everywhere-nothing")));
+        });
+    }
+
+    /// How long the slow parts of the next test take.
+    const SLOW: Duration = Duration::from_millis(80);
+
+    struct SlowNet(Flaky);
+    impl Network for SlowNet {
+        fn find(&self) -> R<Vec<Player>> {
+            std::thread::sleep(SLOW);
+            self.0.find()
+        }
+        fn resolve(&self, address: &str) -> R<Player> {
+            self.0.resolve(address)
+        }
+    }
+
+    #[test]
+    fn a_note_counts_its_time_from_the_end_of_the_work_and_not_from_the_click() {
+        let silent = song("Kitchen", "RINCON_B");
+        silent.fail_reads(true);
+        let all = [song("Living room", "RINCON_A"), silent];
+        // no room found, and a report: both after a slow search
+        for (found, says) in [(vec![], "every room"), (all.iter().map(|s| s.player().clone()).collect(), "Couldn't reach Kitchen")] {
+            let none_found = found.is_empty();
+            let (store, net) = (MemStore::default(), SlowNet(Flaky(std::sync::Mutex::new(found))));
+            run_house(&net, &store, &all, |w| {
+                let clicked = Instant::now();
+                w.click(&Action::PauseAll, clicked);
+                let (_, at) = w.note.clone().expect(says);
+                assert!(at >= clicked + SLOW, "nothing found: {none_found}");
+            });
+        }
+        // any other click that fails
+        let sp = song("Living room", "RINCON_A");
+        sp.fail_buttons(true);
+        let (store, net) = (MemStore::default(), house_of(std::slice::from_ref(&sp)));
+        let slow_ours = |_: &dyn Speaker| {
+            std::thread::sleep(SLOW);
+            None
+        };
+        let none = Vec::new;
+        let open_other = |p: Player| -> Box<dyn Speaker> { Box::new(FakeSpeaker::with_player(p)) };
+        let mine = sp.clone();
+        let open = move |_: Player| -> Arc<dyn Speaker> { mine.clone() };
+        let mut w = Worker::new(&net, &store, Around { ours: &slow_ours, rooms: &none, open: &open_other, now: &|| AT }, &open);
+        w.refresh(Instant::now());
+        let clicked = Instant::now();
+        w.click(&Action::Pause, clicked);
+        let (_, at) = w.note.clone().expect("the button was refused");
+        assert!(at >= clicked + SLOW);
+    }
+
+    #[test]
+    fn a_clean_pause_clears_an_old_note() {
+        let a = song("Living room", "RINCON_A");
+        let all = [a.clone(), song("Kitchen", "RINCON_B")];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            w.say_failed("it broke", Instant::now());
+            assert!(texts(&w.refresh(Instant::now()))[0].starts_with(NOTE_START));
+            w.click(&Action::PauseAll, Instant::now());
+            assert!(!texts(&w.refresh(Instant::now()))[0].starts_with(NOTE_START));
+        });
+    }
+
+    #[test]
+    fn resume_names_a_room_someone_started_since_and_says_nothing_when_nothing_was_kept() {
+        let (a, b) = (song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B"));
+        let all = [a.clone(), b.clone()];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            // nothing kept: no note (the use case's sentence would tell a person to type a command)
+            w.click(&Action::ResumeAll, Instant::now());
+            let m = texts(&w.refresh(Instant::now()));
+            assert!(!m.join(" ").contains("sonostune pause") && !m[0].starts_with(NOTE_START) && !m[0].starts_with("I haven't"), "{m:?}");
+            w.click(&Action::PauseAll, Instant::now());
+            // somebody played the kitchen from the phone
+            keyed(&b, Play::Playing, Source::Queue);
+            w.click(&Action::ResumeAll, Instant::now());
+            let said = texts(&w.refresh(Instant::now())).join(" ");
+            assert!(said.contains("Playing again on Living room."), "{said}");
+            assert!(said.contains(&msg!("everywhere-changed", rooms = "Kitchen")) && !said.contains(NOTE_START), "{said}");
+            assert_eq!(b.actions(), ["pause"], "the kitchen was left alone");
+        });
+    }
+
+    #[test]
+    fn a_room_that_cannot_be_started_again_stays_kept_and_the_line_stays() {
+        let (a, b) = (song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B"));
+        let all = [a.clone(), b.clone()];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        run_house(&net, &store, &all, |w| {
+            w.click(&Action::PauseAll, Instant::now());
+            b.fail_reads(true);
+            w.click(&Action::ResumeAll, Instant::now());
+            let m = w.refresh(Instant::now());
+            assert!(texts(&m).join(" ").contains(&msg!("everywhere-cant-reach-resume", room = "Kitchen")));
+            assert!(find_item(&m, &msg!("tray-resume-everywhere")).is_some(), "it can be tried again");
+        });
+    }
+
+    #[test]
+    fn old_kept_rooms_do_not_make_a_resume_line() {
+        let a = song("Living room", "RINCON_A");
+        let all = [a.clone(), song("Kitchen", "RINCON_B")];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        store.save_paused(&[paused::Paused { uuid: "RINCON_A".into(), room: "Living room".into(), at: AT - paused::MAX_AGE_SECS - 1, seen: 1 }]).unwrap();
+        run_house(&net, &store, &all, |w| {
+            assert!(find_item(&w.refresh(Instant::now()), &msg!("tray-resume-everywhere")).is_none());
+            store.save_paused(&[paused::Paused { uuid: "RINCON_A".into(), room: "Living room".into(), at: AT - 5, seen: 1 }]).unwrap();
+            assert!(find_item(&w.refresh(Instant::now()), &msg!("tray-resume-everywhere")).is_some());
+        });
+    }
+
+    #[test]
+    fn the_demo_has_neither_line_and_a_click_reaches_no_speaker() {
+        let (a, b) = (song("Living room", "RINCON_A"), song("Kitchen", "RINCON_B"));
+        let all = [a.clone(), b.clone()];
+        let (store, net) = (MemStore::default(), house_of(&all));
+        store.save_paused(&[paused::Paused { uuid: "RINCON_A".into(), room: "Living room".into(), at: AT, seen: 1 }]).unwrap();
+        let (ours, none) = (|_: &dyn Speaker| None, Vec::new);
+        let opened = std::sync::atomic::AtomicUsize::new(0);
+        let open_other = |p: Player| -> Box<dyn Speaker> {
+            opened.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Box::new(FakeSpeaker::with_player(p))
+        };
+        let open = |p: Player| -> Arc<dyn Speaker> { Arc::new(FakeSpeaker::with_player(p)) };
+        let around = Around { ours: &ours, rooms: &none, open: &open_other, now: &|| AT };
+        let mut w = Worker::new(&net, &store, around, &open).without_everywhere();
+        let m = w.refresh(Instant::now());
+        assert!(find_item(&m, &msg!("tray-pause-everywhere")).is_none() && find_item(&m, &msg!("tray-resume-everywhere")).is_none(), "{:?}", texts(&m));
+        for action in [Action::PauseAll, Action::ResumeAll] {
+            w.click(&action, Instant::now());
+            assert!(texts(&w.refresh(Instant::now())).join(" ").contains(&msg!("demo-no-everywhere")));
+        }
+        assert_eq!(opened.load(std::sync::atomic::Ordering::SeqCst), 0, "no speaker was opened");
+        assert!(a.actions().is_empty() && b.actions().is_empty());
+    }
+
+    #[test]
+    fn the_everywhere_note_is_a_report_for_news_and_clear_for_a_clean_pause() {
+        use pause_all::Why;
+        let clean = Report { done: vec!["A".into()], ..Report::default() };
+        assert_eq!(everywhere_note(&clean), Say::Clear);
+        assert!(matches!(everywhere_note(&Report { left: vec![("A".into(), Why::NoPause)], ..Report::default() }), Say::Note(_)));
+        assert!(matches!(everywhere_note(&Report { done: vec!["B".into()], forgotten: vec!["A".into()], resuming: true, ..Report::default() }), Say::Note(_)));
+        assert!(matches!(everywhere_note(&Report { warning: Some("x".into()), ..Report::default() }), Say::Note(_)));
+        assert!(matches!(everywhere_note(&Report::default()), Say::IfQuiet(_)));
+        assert_eq!(everywhere_note(&Report { resuming: true, ..Report::default() }), Say::Nothing);
+        // a line break is kept between sentences and each line is cleaned
+        let Say::Note(text) = everywhere_note(&Report { done: vec!["A".into()], failed: vec!["B\u{202e}x".into()], ..Report::default() }) else { panic!() };
+        assert_eq!(text.lines().count(), 2, "{text:?}");
+        assert!(!text.contains('\u{202e}'));
     }
 }

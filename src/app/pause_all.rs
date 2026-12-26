@@ -711,12 +711,16 @@ mod tests {
     #[test]
     fn a_member_is_still_skipped_when_rooms_are_worked_on_together() {
         let leader = speaker("Living Room", "L", playing("Song", Source::Queue));
-        let member = speaker("Bath", "B", NowPlaying { state: Play::Playing, ..Default::default() }.with_source(Source::Following("L".into())));
+        // a pause button of its own, so only the check for a member keeps it from being pressed
+        let mut follows = NowPlaying { state: Play::Playing, ..Default::default() }.with_source(Source::Following("L".into()));
+        follows.controls.pause = true;
+        let member = speaker("Bath", "B", follows);
         let other = speaker("Den", "D", playing("Tune", Source::Queue));
         let store = MemStore::default();
         let report = pause_all(&store, &refs(&[&member, &leader, &other]), &none, AT);
         assert_eq!(report.done, ["Living Room", "Den"]);
         assert!(member.actions().is_empty());
+        assert!(report.left.is_empty() && report.failed.is_empty(), "{report:?}");
         assert_eq!(kept(&store), ["L", "D"]);
     }
 
