@@ -386,7 +386,10 @@ echo "PASSED: the app stayed quiet when its window closed and opened again"
 # android-ui.py reads the window's tree (uiautomator, which sees the controls through the screen reader bridge). Exit 2 from it
 # means "not ready yet" (no tree, not turned yet) and is tried again; exit 1 is a real answer and fails at once.
 UI="python3 -I scripts/android-ui.py"
+# The last dump goes first, here and on the phone: a dump that fails must not leave an old one to be read as the screen of now.
 ui_dump() {
+  rm -f "$1"
+  adb shell rm -f /sdcard/e2e-ui.xml > /dev/null 2>&1 || true
   for _ in 1 2 3; do
     if adb shell uiautomator dump /sdcard/e2e-ui.xml > /dev/null 2>&1 && adb pull /sdcard/e2e-ui.xml "$1" > /dev/null 2>&1; then
       return 0
@@ -646,6 +649,8 @@ ours_on_top || fail "Back on the sound screen left the app"
 echo "ok: Back stayed in the app"
 
 leave_before=$(back_lines 'back: nothing to go back to')
+pid_before=$(adb shell pidof "$PKG" | tr -d '\r')
+[ -n "$pid_before" ] || fail "the window's process is not there before Back"
 adb shell input keyevent KEYCODE_BACK || fail "could not press Back on the room screen"
 wait_for 30 "the app took Back on Playing as a way out" sh -c "[ \$(adb logcat -d -s sonostune | grep -c 'back: nothing to go back to') -gt $leave_before ]"
 gone() { ! ours_on_top; }
@@ -656,7 +661,16 @@ echo "PASSED: Back went from the sound screen to the room screen, and from there
 mark_logcat
 adb shell am start -n "$PKG/nl.itsrene.tune.MainActivity" || fail "the app did not start again after Back"
 wait_for 60 "the window is open again after Back" ours_on_top
-sleep 5
+# At once, not after a wait: a window that was finished by Back and opened again within a second or two hung (its old window was not destroyed
+# yet). Back keeps the window, so it is the same process, and it still draws and takes a tap.
+wait_for 30 "the window that was opened again shows Playing" on_screen playing
+wait_for 30 "the Sound place of the bar is tapped in the window that was opened again" tap_bar sound
+wait_for 30 "the window that was opened again took the tap" on_screen sound
+wait_for 30 "the Playing place of the bar is tapped" tap_bar playing
+wait_for 30 "Playing is back" on_screen playing
+pid_after=$(adb shell pidof "$PKG" | tr -d '\r')
+[ "$pid_after" = "$pid_before" ] || fail "Back ended the window's process ($pid_before, now ${pid_after:-none}): it should keep the window"
+echo "PASSED: the app opened again right after Back shows its window and takes a tap"
 
 # 6c. The four phone screens (#229): sleep timer, alarms, queue and favourites, each opened with one step taken on it, and the step checked by what
 # the fake speaker received (the fake prints a line for each change it takes). Sleep is a place of the bar; alarms and favourites are rows of

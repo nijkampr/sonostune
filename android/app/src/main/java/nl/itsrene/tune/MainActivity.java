@@ -78,6 +78,13 @@ public class MainActivity extends GameActivity {
         // before the Rust side starts, so its first frame is drawn at the phone's text size
         Bridge.textScale(getResources().getConfiguration().fontScale);
         Bridge.animations(animationsAllowed());
+        // An older window of this process that is not destroyed yet. GameActivity keeps one native window per process: super.onCreate below ends the
+        // older one and waits for its Rust loop, and that loop only stops when it is told its window is gone, which its onDestroy does too late.
+        // Without this the app hangs. The process ends after the put-back, as it does for any window that is gone.
+        if (current != null) {
+            Log.w("sonostune", "a window was opened before the last one was gone, ending the old one");
+            Bridge.windowGone();
+        }
         // before the Rust side starts: a destroy that comes early is then still counted as this window's (#102)
         Bridge.windowCreated();
         // before super.onCreate: the Rust window starts in there and can say it has a speaker at once
@@ -306,8 +313,12 @@ public class MainActivity extends GameActivity {
     }
 
     /**
-     * Back (#205). When the window has a page to go back to (any page but Playing) it goes one page back, and an open question or menu is closed first; on Playing it does what Back does for any app. Both
+     * Back (#205). When the window has a page to go back to (any page but Playing) it goes one page back, and an open question or menu is closed first; on Playing the app leaves the screen. Both
      * ways in end here: the system's Back callback (Android 13 and newer, when it is on) and onBackPressed (when the manifest turns it off).
+     *
+     * Leaving moves the app to the back and keeps the window, as Home does and as Android 12 and newer do by themselves for an app opened from
+     * its icon. It must not finish the window: opened again before the system has destroyed the old one, the new window would share its process
+     * with the old one, and that hangs (see onCreate).
      */
     @Override
     @SuppressWarnings("deprecation")
@@ -321,7 +332,7 @@ public class MainActivity extends GameActivity {
             took = false;
         }
         Log.i("sonostune", took ? "back: one screen back" : "back: nothing to go back to, leaving");
-        if (!took) {
+        if (!took && !moveTaskToBack(true)) {
             super.onBackPressed();
         }
     }
