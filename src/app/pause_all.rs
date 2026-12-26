@@ -272,7 +272,7 @@ pub fn resume_all(store: &dyn Store, rooms: &[&dyn Speaker], ours: Ours, at: u64
                 remaining.push(p);
             }
         }
-        }
+    }
     if let Err(e) = store.save_paused(&remaining) {
         report.warning = Some(msg!("everywhere-cant-forget", why = e.to_string()));
     }
