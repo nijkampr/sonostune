@@ -3587,6 +3587,10 @@ impl FakeEvents {
             });
         }
     }
+    /// A notice turned away whose reason is there before its wake-up: the test sends that with `notify`.
+    pub fn refused_without_waking(&self, why: Refused) {
+        self.log.lock().unwrap().pending.push(why);
+    }
     /// Every subscription from now on starts with a notice with this text.
     pub fn first_notice(&self, body: &str) {
         self.log.lock().unwrap().first_notice = Some(body.to_string());

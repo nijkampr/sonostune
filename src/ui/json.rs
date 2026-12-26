@@ -453,6 +453,8 @@ struct Dissolved {
     lead: String,
     ungrouped: Vec<String>,
     busy: Vec<String>,
+    /// Rooms that something cut short left changed: `sonostune recover` puts them back.
+    cut_short: Vec<String>,
     failed: Vec<String>,
     unsure: Vec<String>,
     not_tried: Vec<String>,
@@ -584,7 +586,7 @@ pub fn gathered(r: &crate::app::gather::Gathered) -> String {
 pub fn dissolved(r: &crate::app::gather::Dissolved) -> String {
     let rooms = |list: &[String]| list.iter().map(|s| text(s)).collect::<Vec<_>>();
     let named = |list: &[(String, String)]| list.iter().map(|(room, _)| text(room)).collect::<Vec<_>>();
-    line(Dissolved { ok: r.ok(), message: r.text().trim().to_string(), lead: text(&r.lead), ungrouped: rooms(&r.left), busy: rooms(&r.busy), failed: named(&r.failed), unsure: named(&r.unsure), not_tried: rooms(&r.not_tried), group: r.group.as_deref().map(rooms) })
+    line(Dissolved { ok: r.ok(), message: r.text().trim().to_string(), lead: text(&r.lead), ungrouped: rooms(&r.left), busy: rooms(&r.busy), cut_short: rooms(&r.cut_short), failed: named(&r.failed), unsure: named(&r.unsure), not_tried: rooms(&r.not_tried), group: r.group.as_deref().map(rooms) })
 }
 
 /// An answer that is already JSON, with the fields of what happened, carried as an error so the exit code is not 0.
@@ -2022,11 +2024,12 @@ mod tests {
     #[test]
     fn ungroup_all_lists_who_left_and_who_stays() {
         use crate::app::gather::Dissolved;
-        let r = Dissolved { lead: "Den".into(), left: vec!["Kitchen".into()], busy: vec!["Bath".into()], not_tried: vec!["Hall".into()], group: Some(vec!["Den".into(), "Bath".into()]), ..Dissolved::default() };
+        let r = Dissolved { lead: "Den".into(), left: vec!["Kitchen".into()], busy: vec!["Bath".into()], cut_short: vec!["Loft".into()], not_tried: vec!["Hall".into()], group: Some(vec!["Den".into(), "Bath".into()]), ..Dissolved::default() };
         let v: serde_json::Value = serde_json::from_str(&dissolved(&r)).unwrap();
         assert_eq!(v["ok"], false);
         assert_eq!(v["ungrouped"], serde_json::json!(["Kitchen"]));
         assert_eq!(v["busy"], serde_json::json!(["Bath"]));
+        assert_eq!(v["cut_short"], serde_json::json!(["Loft"]));
         assert_eq!(v["not_tried"], serde_json::json!(["Hall"]));
         assert_eq!(v["group"], serde_json::json!(["Den", "Bath"]));
         assert_eq!(v["lead"], "Den");

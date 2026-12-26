@@ -4519,9 +4519,9 @@ backup-join-may-skip = Een kamer wordt niet aangesloten bij een kamer die speelt
 backup-nothing-restorable = Geen enkele kamer in deze back-up is bruikbaar, dus er is niets teruggezet, ook de profielen en regels niet. Zet de speakers aan en controleer of ze op dit netwerk zitten (voer { $command } uit om ze te zien) en voer restore dan opnieuw uit.
 backup-stopped = Je hebt het terugzetten gestopt.
 # Said when a measurement started while a restore was running. The speakers belong to the measurement then.
-backup-blocked = Er begon een meting, dus het terugzetten stopte. Wat geschreven was, wordt teruggezet.
+backup-blocked = Er begon een meting, dus het terugzetten stopte.
 # Said when the person left the app (the phone) while a restore ran. Like backup-blocked, for another reason.
-backup-left = Je hebt de app verlaten, dus het terugzetten is gestopt. Wat al was geschreven, wordt teruggezet.
+backup-left = Je hebt de app verlaten, dus het terugzetten is gestopt.
 # { $room } is a room that automatic profiles changed and have not put back yet.
 backup-rules-running = Automatische profielen hebben het geluid van { $room } veranderd en nog niet teruggezet. Zet de automatische profielen uit, wacht tot het geluid terug is en zet dan de back-up terug.
 # { $room } is a room that something else is changing right now, for example a measurement or a fade.
@@ -7224,8 +7224,11 @@ gather-left-leads = { $count ->
    *[other] { $rooms } leiden andere kamers, en door aan te sluiten vallen die groepen uit elkaar, dus die zijn overgeslagen. Om eerst een kamer uit zijn groep te halen, voer je bijvoorbeeld uit: { $command }
   }
 
-# { $flag } is an option to type: keep it exactly as it is.
-gather-anyway-hint = Wil je ze toch laten aansluiten, voer dan hetzelfde commando uit met { $flag }.
+# { $room } is the room that was left out. { $command } is a command to type: keep it exactly as it is.
+gather-left-cut-short = Een afgebroken actie heeft { $room } veranderd achtergelaten, dus die kamer is overgeslagen. Om de kamer terug te zetten, typ je: { $command }
+
+# { $rooms } is a list of room names, only the ones the option brings. { $flag } is an option to type: keep it exactly as it is.
+gather-anyway-hint = Wil je { $rooms } toch laten aansluiten, voer dan hetzelfde commando uit met { $flag }.
 
 # { $room } is the room that did not join. { $lead } is the room that leads the group. { $why } is the reason from the speaker.
 gather-failed = Kon { $room } niet laten aansluiten bij { $lead } ({ $why }). Voer hetzelfde commando nog eens uit om het opnieuw te proberen.
@@ -7244,7 +7247,7 @@ gather-group-unknown = Kon niet lezen hoe de kamers nu zijn gegroepeerd. Kijk in
 gather-some-failed = Niet elke kamer is aangesloten. Kijk bij de kamers die hierboven staan.
 
 # { $room } is a room that something cut short and left changed. { $command } is a command to type: keep it exactly as it is.
-gather-note-pending = Iets wat is afgebroken heeft { $room } veranderd achtergelaten, dus er is geen kamer aangesloten. Zet die kamer eerst terug. Om de kamer terug te zetten, typ je: { $command }
+gather-note-pending = Een afgebroken actie heeft { $room } veranderd achtergelaten, dus er is geen kamer aangesloten. Zet die kamer eerst terug. Om de kamer terug te zetten, typ je: { $command }
 
 # { $count } is how many rooms left. { $rooms } is a list of room names. { $lead } is the room that keeps the music.
 gather-ungrouped = { $count ->
@@ -7266,6 +7269,9 @@ gather-stays-busy = { $count ->
     [one] { $rooms } is bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en blijft dus in de groep. Probeer het opnieuw als het klaar is.
    *[other] { $rooms } zijn bezig met iets anders, zoals een meting of een profiel dat wordt vastgehouden, en blijven dus in de groep. Probeer het opnieuw als het klaar is.
   }
+
+# { $room } is the room that stays. { $command } is a command to type: keep it exactly as it is.
+gather-stays-cut-short = Een afgebroken actie heeft { $room } veranderd achtergelaten, dus die kamer blijft in de groep. Om de kamer terug te zetten, typ je: { $command }
 
 # { $lead } is the room that leads the group. { $rooms } is a list of room names.
 gather-still-with = { $lead } speelt nog samen met { $rooms }.
