@@ -199,7 +199,7 @@ pub fn delete_typed(sp: &dyn Speaker, doomed: &Doomed) -> Result<String, Failed>
         (Some(after), _) if !after.iter().any(|e| e.id == doomed.id) => Ok(msg!("playlist-deleted", name = name)),
         (Some(_), false) => Err(Failed::NotDone(NotDone::StillListed { title })),
         (Some(_), true) => Err(Failed::NotDone(NotDone::LostStillListed { title })),
-        (None, answered) => Err(Failed::NotDone(NotDone::CantTell { title, answered: !answered })),
+        (None, lost) => Err(Failed::NotDone(NotDone::CantTell { title, answered: !lost })),
     }
 }
 

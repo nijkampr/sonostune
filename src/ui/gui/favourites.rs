@@ -257,6 +257,8 @@ pub struct Favourites {
     deleting: Option<Doomed>,
     /// What the last delete came to, in words, until the next one starts or the list is read again by hand.
     report: Option<String>,
+    /// That line is new: the page scrolls to it once, because the row that was tapped can be far below it.
+    report_new: bool,
     looks: u64,
     look_tx: Sender<Looked>,
     look_rx: Receiver<Looked>,
@@ -431,7 +433,7 @@ impl Favourites {
 
     fn from_parts(list_rx: Receiver<Found>, job_tx: Sender<Job>, said_rx: Receiver<Said>, sp: Arc<dyn Device>, ctx: egui::Context) -> Favourites {
         let (look_tx, look_rx) = channel();
-        Favourites { list: None, problem: None, playlists: None, playlists_problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, bring: None, adding: None, query: String::new(), looking: None, delete_ask: Default::default(), confirm: None, deleting: None, report: None, looks: 0, look_tx, look_rx, sp, ctx, drawn: true }
+        Favourites { list: None, problem: None, playlists: None, playlists_problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, bring: None, adding: None, query: String::new(), looking: None, delete_ask: Default::default(), confirm: None, deleting: None, report: None, report_new: false, looks: 0, look_tx, look_rx, sp, ctx, drawn: true }
     }
 
     /// The read of the songs in a playlist is no longer wanted.
@@ -548,6 +550,7 @@ impl Favourites {
     fn deleted(&mut self, doomed: &Doomed, outcome: &Outcome) {
         self.deleting = None;
         self.report = Some(outcome.words(&doomed.title));
+        self.report_new = true;
         if matches!(outcome, Outcome::Done(_)) && self.open.as_ref().is_some_and(|k| k.0 == doomed.id) {
             self.open = None;
             self.sync_look();
@@ -571,7 +574,10 @@ impl Favourites {
         ui.add_space(8.0);
         // what the last delete came to: the playlist's row is gone, so the page says it here
         if let Some(said) = &self.report {
-            ui.add(egui::Label::new(prose_sized(said.as_str(), 12.0).color(PAPER)).wrap());
+            let line = ui.add(egui::Label::new(prose_sized(said.as_str(), 12.0).color(PAPER)).wrap());
+            if std::mem::take(&mut self.report_new) {
+                line.scroll_to_me(None);
+            }
             ui.add_space(8.0);
         }
         if let Some(p) = &self.problem {
@@ -2322,6 +2328,33 @@ mod tests {
     use crate::app::favourites::PLAYLISTS;
 
     /// A page with the favourites and these Sonos playlists read, and the row of the first playlist open.
+    #[test]
+    fn how_a_delete_ended_is_scrolled_into_view_once() {
+        let (_sp, mut f) = deletable(30);
+        let window = narrow::Window::new();
+        window.context().global_style_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+        let page = |f: &mut Favourites, offset: Option<f32>| {
+            window.frame_in(360.0, 640.0, vec![], &mut |ui| {
+                let mut area = egui::ScrollArea::vertical().id_salt("page");
+                if let Some(o) = offset {
+                    area = area.vertical_scroll_offset(o);
+                }
+                area.show(ui, |ui| f.phone_ui(ui, "Den"));
+            })
+        };
+        page(&mut f, Some(900.0));
+        f.deleted(&Doomed::of(&sonos_playlist(20), 20).unwrap(), &Outcome::SaidNo);
+        let line = |seen: &narrow::Frame| seen.words.iter().find(|(_, t)| t.contains("said no")).map(|(r, _)| *r);
+        page(&mut f, None);
+        page(&mut f, None);
+        let at = line(&page(&mut f, None)).expect("the page says it");
+        assert!(at.top() >= 0.0 && at.bottom() <= 640.0, "in view: {at:?}");
+        // once: scrolling down again is left alone
+        page(&mut f, Some(900.0));
+        page(&mut f, None);
+        assert!(line(&page(&mut f, None)).is_none_or(|r| r.bottom() < 0.0), "the page does not jump back");
+    }
+
     fn deletable(n: usize) -> (Arc<FakeSpeaker>, Favourites) {
         let (sp, mut f) = read_both(Some(vec![radio(0)]), Some((1..=n).map(sonos_playlist).collect()));
         f.open = Some((sonos_playlist(1).id, sonos_playlist(1).uri));
