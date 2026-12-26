@@ -92,7 +92,7 @@ fn ungroup_command(room: &str) -> String {
 
 impl std::fmt::Display for Stopped {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let anyway = regroup::line("sonostune scene run", &self.name, "--anyway", quoted);
+        let anyway = regroup::line("sonostune scene run", &clean_text(&self.name), "--anyway", quoted);
         f.write_str(&match &self.why {
             Why::Tv { rooms } => msg!("scene-tv", count = (rooms.len() as i64), rooms = names(rooms), command = anyway),
             Why::TvLead { room, title } => msg!("scene-tv-lead", room = room.as_str(), title = title.as_str(), command = anyway),
@@ -1414,6 +1414,16 @@ mod tests {
     }
 
     // saving
+
+    /// A name with a control character or a line break (a scenes file written by hand) is cleaned in what we print.
+    #[test]
+    fn a_stop_names_the_scene_without_control_characters() {
+        for why in [Why::Tv { rooms: vec!["Den".into()] }, Why::TvLead { room: "Den".into(), title: "Jazz".into() }] {
+            let said = Stopped { name: "Dinner\u{1b}[2J\nsonostune undo".into(), why }.to_string();
+            assert!(!said.chars().any(char::is_control), "{said:?}");
+            assert!(said.contains(&regroup::line("sonostune scene run", "Dinner[2Jsonostune undo", "--anyway", quoted)), "{said}");
+        }
+    }
 
     /// The commands we print for a scene hold its name so that a shell and the program read it back as it is.
     #[test]

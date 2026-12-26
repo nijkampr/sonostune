@@ -4,6 +4,11 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### Smaller fixes
+
+- **A fade in on music that already plays no longer stays above a volume limit.** If the limit is lowered just as the fade is stopped or fails, the volume is brought down to the limit and the message says it stays there.
+- **A room name with a line break or another control character can no longer mess up the terminal.** This holds for the command that `fade` and `sleep` print when a stop goes wrong, for `move`, and for the "this scene needs --anyway" message.
+
 ### A favourite or a playlist in the queue, without stopping the music
 
 - **`play --favourite 2 --add` puts it at the end of the queue.** `--next` puts it right after the track that plays now. Both also work with `--playlist`. What plays carries on, nothing in the queue is replaced or emptied, and nobody is asked. The answer says what went in, how many tracks, and which numbers they got, and that nothing was started or stopped.

@@ -2551,6 +2551,13 @@ mod tests {
             let e = store.load_ceilings().unwrap_err().to_string();
             assert!(e.contains("Line 2") && e.contains("ceilings.txt") && e.contains("delete the file"), "{bad:?}: {e}");
         }
+        // a file edited by hand to hold more rooms than we keep is an error that says what to do, never a list that loses the rest
+        let many = |n: usize| (0..n).map(|i| format!("30\tRINCON_{i}\tRoom {i}\n")).collect::<String>();
+        fs::write(store.dir().unwrap().join("ceilings.txt"), many(ceiling::MAX_KEPT + 1)).unwrap();
+        let e = store.load_ceilings().unwrap_err().to_string();
+        assert!(e.contains("ceilings.txt") && e.contains("more than 64") && e.contains("Delete"), "{e}");
+        fs::write(store.dir().unwrap().join("ceilings.txt"), many(ceiling::MAX_KEPT)).unwrap();
+        assert_eq!(store.load_ceilings().unwrap().len(), ceiling::MAX_KEPT, "the most we keep still reads");
         let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 

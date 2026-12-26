@@ -194,9 +194,9 @@ fn remembered_room(net: &dyn Network, last: Option<&Player>, wanted: &str) -> Op
 
 /// Two rooms share a name: list each by address and id, so one can be named exactly.
 pub fn several_called(name: &str, rooms: &[&Player]) -> Box<dyn std::error::Error + Send + Sync> {
-    let mut s = msg!("connect-several", count = (rooms.len() as i64), name = name, address = rooms.first().map(|p| p.address.clone()).unwrap_or_default());
+    let mut s = msg!("connect-several", count = (rooms.len() as i64), name = clean_text(name), address = rooms.first().map(|p| p.address.clone()).unwrap_or_default());
     for p in rooms {
-        s += &format!("\n  {}", msg!("connect-several-line", room = p.room.as_str(), address = p.address.as_str(), id = p.uuid.as_str()));
+        s += &format!("\n  {}", msg!("connect-several-line", room = clean_text(&p.room), address = p.address.as_str(), id = p.uuid.as_str()));
     }
     Coded::boxed(Code::DuplicateRoom, s)
 }
@@ -261,6 +261,14 @@ mod tests {
         let store = MemStore::default();
         assert_eq!(connect(&net, &store, None).unwrap(), Connected::Ready(p("Den", "A", "192.0.2.10")));
         assert_eq!(store.remembered().unwrap().uuid, "A");
+    }
+
+    #[test]
+    fn rooms_with_a_control_character_in_the_name_are_listed_without_it() {
+        let (a, b) = (p("Den\u{1b}[2J\n", "A", "192.0.2.10"), p("Den\u{1b}[2J\n", "B", "192.0.2.11"));
+        let said = several_called("Den\u{7}\r\n", &[&a, &b]).to_string();
+        assert!(said.contains("Den") && !said.chars().any(|c| c.is_control() && c != '\n'), "{said:?}");
+        assert_eq!(said.matches('\n').count(), 2, "only the lines of our own list: {said:?}");
     }
 
     #[test]
