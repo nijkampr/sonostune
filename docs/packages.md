@@ -34,7 +34,7 @@ The release has `sonostune-linux-x86_64.tar.gz` only. In the formula the Linux b
 - A zip with a program inside needs `InstallerType: zip`, `NestedInstallerType: portable` and `NestedInstallerFiles` ([installer schema 1.28.0](https://github.com/microsoft/winget-pkgs/blob/master/doc/manifest/schema/1.28.0/installer.md)). `PortableCommandAlias` puts the command on the PATH. Zip needs winget 1.5 or newer.
 - The pull request to `microsoft/winget-pkgs` goes through validation ([submit page](https://learn.microsoft.com/en-us/windows/package-manager/package/repository), updated 14 July 2026): the manifest must follow the schema, the URL must be HTTPS and come directly from the publisher's release location, the hash must match, the installer is scanned by several virus scanners and run unattended, then a person reviews it. Nothing there asks for a signed program. A scanner can still flag an unsigned `.exe` by mistake; the page says how to report that to Microsoft.
 - Windows SmartScreen can still warn on first start, as it does for the zip.
-- The identifier `Nijkampr.Sonostune` and the publisher name `Nijkampr` are a guess from the GitHub name. They sit in `packaging/winget/` and are easy to change before the first submission.
+- The identifier is `ItsRene.Sonostune` and the publisher name is `ItsRene`, after itsrene.nl (the Android app has `nl.itsrene.tune`). Both sit in `packaging/winget/`. Change them before the first submission or not at all: after it, a new name is a new package.
 - The files are checked here against Microsoft's JSON schemas once, by hand. CI only runs the structural check, because a JSON schema validator would have to be installed.
 
 ## What the owner does once
@@ -43,8 +43,8 @@ Nothing below has been done. Each item creates something outside this repository
 
 1. **The tap.** Create a public repository `nijkampr/homebrew-sonostune` (the name must start with `homebrew-`). It has a `Formula` folder and, if the cask is wanted, a `Casks` folder.
 2. **A way for a release to write to the tap**, only if releases should update it by themselves (see below). Otherwise nothing: the owner copies two files per release.
-3. **winget.** Fork `microsoft/winget-pkgs`. The first submission is a pull request from the fork with the three files in `manifests/n/Nijkampr/Sonostune/<version>/`. Test it first with `winget validate <folder>` and `Tools\SandboxTest.ps1` from the winget-pkgs repository, on Windows.
-4. **A way for a release to submit to winget**, again only if wanted. `wingetcreate update Nijkampr.Sonostune --version X.Y.Z --urls <url of the zip> --submit --token <token>` makes the pull request ([wingetcreate update](https://github.com/microsoft/winget-create/blob/main/doc/update.md)).
+3. **winget.** Fork `microsoft/winget-pkgs`. The first submission is a pull request from the fork with the three files in `manifests/i/ItsRene/Sonostune/<version>/`. Test it first with `winget validate <folder>` and `Tools\SandboxTest.ps1` from the winget-pkgs repository, on Windows.
+4. **A way for a release to submit to winget**, again only if wanted. `wingetcreate update ItsRene.Sonostune --version X.Y.Z --urls <url of the zip> --submit --token <token>` makes the pull request ([wingetcreate update](https://github.com/microsoft/winget-create/blob/main/doc/update.md)).
 
 ## What each release then needs
 
