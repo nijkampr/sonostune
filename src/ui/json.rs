@@ -361,7 +361,7 @@ pub fn usage_error_with(clap_message: &str, advice: String) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, docs/scripts.md and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "sub-helper", "spectrum", "auto", "alarm soft", "window", "tray", "service", "completions", "--for", "library play", "library add", "queue play", "queue remove", "queue move", "queue clear", "queue save",
+    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "sub-helper", "spectrum", "auto", "alarm soft", "window", "tray", "service", "completions", "--for",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -388,6 +388,27 @@ struct Done {
 /// A change was made. The message is the same sentence the plain output prints.
 pub fn ok(message: &str) -> String {
     line(Done { ok: true, message: message.trim().to_string() })
+}
+
+#[derive(Serialize)]
+struct Put {
+    ok: bool,
+    message: String,
+    /// The room the work went to: the room that leads the group when the room asked for follows another.
+    room: String,
+    /// What else was said besides the message (whose queue was used, where the songs are fetched from), or null.
+    note: Option<String>,
+    /// What was played, added or saved. Null when the command is about tracks of the queue.
+    title: Option<String>,
+    /// How many tracks went in, came out or were played. Null when it is not known.
+    tracks: Option<i64>,
+    /// The place in the queue of the track or the first track it is about. Null when it has none.
+    position: Option<i64>,
+}
+
+/// Music was put on the speaker or the queue was changed: what was done, the room it went to and what else a person was told.
+pub fn put(message: &str, room: &str, note: Option<&str>, title: Option<&str>, tracks: Option<usize>, position: Option<usize>) -> String {
+    line(Put { ok: true, message: message.trim().to_string(), room: text(room), note: note.map(text).filter(|n| !n.is_empty()), title: title.map(text), tracks: tracks.map(|n| n as i64), position: position.map(|n| n as i64) })
 }
 
 #[derive(Serialize)]
@@ -1996,7 +2017,7 @@ mod tests {
     fn commands_that_keep_running_are_refused_by_name() {
         let v = assert_error_object(&not_for_json("play"));
         assert_eq!(v["error"]["message"], "--json doesn't work with play.");
-        assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("play keeps running, asks questions or is a change to the queue, so run it without --json."));
+        assert!(v["error"]["what_to_do"].as_str().unwrap().starts_with("play keeps running or asks questions, so run it without --json."));
     }
 
     #[test]

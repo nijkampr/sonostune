@@ -57,7 +57,7 @@ impl Replacing {
 
     /// The notice and the question for the command line.
     pub fn question(&self) -> String {
-        format!("{} {}", self.notice(), msg!("queue-go-on"))
+        crate::app::queue_edit::ask_about(&self.notice())
     }
 }
 

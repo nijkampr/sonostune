@@ -43,73 +43,87 @@ pub(super) fn queue_target(room: Option<&str>) -> R<(UpnpSpeaker, Option<String>
     })
 }
 
-pub(super) fn queue_speaker(room: Option<&str>) -> R<UpnpSpeaker> {
+pub(super) fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
     let (sp, note) = queue_target(room)?;
     if let Some(note) = note {
         println!("{note}");
     }
-    Ok(sp)
-}
-
-pub(super) fn queue_command(room: Option<&str>, plan: QueuePlan) -> R<()> {
-    let sp = queue_speaker(room)?;
     match plan {
         QueuePlan::List => print!("{}", queue_table(&queue_edit::read(&sp)?)),
-        QueuePlan::Play(n) => println!("{}", queue_edit::play(&sp, &queue_edit::read(&sp)?, n)?),
-        // what goes is shown and asked about first; the speaker also checks the queue is the one we read
-        QueuePlan::Remove { block, yes, expect } => {
-            let snap = queue_edit::read(&sp)?;
-            let question = queue_edit::remove_question(&snap, block)?;
-            if let Some(t) = &expect {
-                queue_edit::expect(&snap, block.first, t)?;
-            }
-            if yes || ask(&question)? {
-                println!("{}", queue_edit::remove(&sp, &snap, block)?);
-            } else {
-                declined();
-            }
-        }
-        QueuePlan::Move { from, to, yes, expect } => {
-            let snap = queue_edit::read(&sp)?;
-            let question = queue_edit::move_question(&snap, from, to)?;
-            if let Some(t) = &expect {
-                queue_edit::expect(&snap, from, t)?;
-            }
-            if yes || ask(&question)? {
-                println!("{}", queue_edit::move_track(&sp, &snap, from, to)?);
-            } else {
-                declined();
-            }
-        }
-        QueuePlan::Save { name, yes } => match queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, yes)? {
-            queue_edit::Saved::Done(said) => println!("{said}"),
-            queue_edit::Saved::NameTaken(question) => {
-                if ask(&question)? {
-                    if let queue_edit::Saved::Done(said) = queue_edit::save_checked(&sp, &clean_text(&sp.player().room), &name, true)? {
-                        println!("{said}");
-                    }
-                } else {
-                    declined();
-                }
-            }
-        },
-        QueuePlan::Clear { yes } => {
-            let e = queue_edit::emptying(&sp)?;
-            if e.tracks == 0 {
-                println!("{}", msg!("cli-queue-already-empty", room = e.room.as_str()));
-            } else if yes || ask(&e.question())? {
-                println!("{}", queue_edit::clear(&sp, &e.room)?);
-            } else {
-                declined();
-            }
-        }
+        plan => queue_run(&sp, plan, &ask_on_terminal)?.show(&|line| line.to_string()),
     }
     Ok(())
 }
 
-/// The question was answered with no.
-pub(super) fn declined() {
-    println!("{}", msg!("cli-nothing-changed"));
+/// A `queue` command that changes something, as JSON: the same work, the answer as one line, and no question: what would be asked
+/// needs `--yes`. The note about whose queue it is goes in the answer.
+pub(super) fn json_queue(room: Option<&str>, plan: QueuePlan) -> R<String> {
+    let (sp, note) = queue_target(room)?;
+    let placed = queue_run(&sp, plan, &never_ask)?;
+    Ok(placed.json(&note.into_iter().collect::<Vec<_>>()))
+}
+
+/// Change the queue of `sp` (the room whose queue it is). What goes is shown and asked about first (`ask`, unless `--yes`); the
+/// speaker also checks the queue is the one we read. A "no" changes nothing.
+pub(super) fn queue_run(sp: &dyn QueueSpeaker, plan: QueuePlan, ask: Ask) -> R<Placed> {
+    let room = clean_text(&sp.player().room);
+    let declined = || Placed::new(&room, msg!("cli-nothing-changed"));
+    Ok(match plan {
+        QueuePlan::List => unreachable!("the list is shown, it changes nothing"),
+        QueuePlan::Play(n) => {
+            let snap = queue_edit::read(sp)?;
+            let said = queue_edit::play(sp, &snap, n)?;
+            Placed::new(&room, said).title(&snap.tracks[n - 1].title).position(n)
+        }
+        QueuePlan::Remove { block, yes, expect } => {
+            let snap = queue_edit::read(sp)?;
+            let notice = queue_edit::remove_notice(&snap, block)?;
+            if let Some(t) = &expect {
+                queue_edit::expect(&snap, block.first, t)?;
+            }
+            if !yes && !ask(&notice, &queue_edit::ask_about(&notice))? {
+                return Ok(declined());
+            }
+            Placed::new(&room, queue_edit::remove(sp, &snap, block)?).tracks(block.count()).position(block.first)
+        }
+        QueuePlan::Move { from, to, yes, expect } => {
+            let snap = queue_edit::read(sp)?;
+            let notice = queue_edit::move_notice(&snap, from, to)?;
+            if let Some(t) = &expect {
+                queue_edit::expect(&snap, from, t)?;
+            }
+            if !yes && !ask(&notice, &queue_edit::ask_about(&notice))? {
+                return Ok(declined());
+            }
+            Placed::new(&room, queue_edit::move_track(sp, &snap, from, to)?).position(to)
+        }
+        QueuePlan::Save { name, yes } => {
+            let said = match queue_edit::save_checked(sp, &room, &name, yes)? {
+                queue_edit::Saved::Done(said) => said,
+                queue_edit::Saved::NameTaken(notice) => {
+                    if !ask(&notice, &queue_edit::ask_about(&notice))? {
+                        return Ok(declined());
+                    }
+                    match queue_edit::save_checked(sp, &room, &name, true)? {
+                        queue_edit::Saved::Done(said) => said,
+                        // asked to save anyway, so it can't be asked again: nothing to say that was not said
+                        queue_edit::Saved::NameTaken(_) => return Ok(declined()),
+                    }
+                }
+            };
+            Placed::new(&room, said).title(&name)
+        }
+        QueuePlan::Clear { yes } => {
+            let e = queue_edit::emptying(sp)?;
+            if e.tracks == 0 {
+                return Ok(Placed::new(&room, msg!("cli-queue-already-empty", room = e.room.as_str())).tracks(0));
+            }
+            if !yes && !ask(&e.notice(), &e.question())? {
+                return Ok(declined());
+            }
+            Placed::new(&room, queue_edit::clear(sp, &e.room)?).tracks(e.tracks)
+        }
+    })
 }
 
 /// The queue as lines of text: the number, a marker on the track that plays, the track and its length.

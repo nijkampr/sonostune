@@ -19,6 +19,12 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **A playlist from a music service has no Look inside.** The speaker keeps only its address, not its songs, so there is nothing to read without signing in to the service.
 - **The Favourites page has a filter box from ten favourites and playlists on.** Type part of a name and only the matches stay, whatever the capital letters and accents (`cafe` finds `Café`). When nothing matches it says so and offers Clear the filter. The numbers that `play --favourite` takes do not change.
 
+### More commands answer in JSON
+
+- **`--json` works with the commands that put music on the speaker or change the queue.** These are `play --favourite`, `play --playlist` (also with `--add` or `--next`), `play` with a web link, `queue play`, `queue remove`, `queue move`, `queue clear`, `queue save`, and `library` with `--play` or `--add`. The answer has `ok`, `message`, `room` (the room that leads the group when yours plays together with another), `note` (whose queue was used and what else the plain command says), `title`, `tracks` and `position`. Nothing else is printed. `play` with a file, a folder, a playlist file or `--queue` still refuses `--json`, because sonostune serves those files while they play.
+- **`--json` never asks a question, also at a terminal.** Where the plain command asks first (replacing a queue that holds songs, removing, moving or emptying tracks, saving under a name a Sonos playlist already has), nothing changes without `--yes`, and the answer is the error `needs_yes`. It says what would happen and to add `--yes`.
+- **The refusal says what is left.** It no longer calls these commands a change to the queue. `play` is refused for a file or a folder only, and the list in [Scripts](docs/scripts.md) says so.
+
 ### Pause everywhere is quicker
 
 - **`pause --all` and `resume --all` work on the rooms at the same time.** A speaker that is off or slow used to keep every room after it waiting, so when you left the house the music went on in the other rooms for seconds. Now each room is asked and pressed on its own, up to eight at once, in the command line, `--json`, the window and the phone. The report lists the rooms in the same order as before and says the same things.

@@ -29,7 +29,9 @@ pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         Cmd::More(MoreCmd::Complete { .. }) => Some("complete"),
         Cmd::More(MoreCmd::Alarm { action: Some(AlarmCmd::Soft) }) => Some("alarm soft"),
         Cmd::Playback(PlaybackCmd::Recover { .. }) => Some("recover"),
-        Cmd::More(MoreCmd::Play { .. }) => Some("play"),
+        // a file, a folder or a playlist file is served by this program while it plays, so it keeps running. A favourite, a Sonos
+        // playlist and a web link are handed to the speaker, and a wrong mix of options gives the error the plain command gives
+        Cmd::More(MoreCmd::Play { favourite: None, playlist: None, file: Some(file), next: false, .. }) if !link::looks_like_link(&file.to_string_lossy()) => Some("play"),
         Cmd::More(MoreCmd::Serve { .. }) => Some("serve"),
         Cmd::More(MoreCmd::Tuning { .. }) => Some("tuning"),
         Cmd::More(MoreCmd::Auto { cmd: None }) => Some("auto"),
@@ -42,18 +44,6 @@ pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         // a profile for a while keeps running until the time is up
         Cmd::Profile(ProfileCmd::Film(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Music(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Late(Hold { for_a_while: Some(_) })) | Cmd::Profile(ProfileCmd::Party(Hold { for_a_while: Some(_) })) => Some("--for"),
         Cmd::Profile(ProfileCmd::Profile { hold: Hold { for_a_while: Some(_) }, .. }) => Some("--for"),
-        // looking around a music server has a JSON answer; putting something on the speaker doesn't
-        Cmd::More(MoreCmd::Library { play: true, .. }) => Some("library play"),
-        Cmd::More(MoreCmd::Library { add: true, .. }) => Some("library add"),
-        // only looking at the queue has a JSON answer; changes to it stay plain text
-        Cmd::More(MoreCmd::Queue { action: Some(a) }) => match a {
-            QueueCmd::List => None,
-            QueueCmd::Play { .. } => Some("queue play"),
-            QueueCmd::Remove { .. } => Some("queue remove"),
-            QueueCmd::Move { .. } => Some("queue move"),
-            QueueCmd::Clear { .. } => Some("queue clear"),
-            QueueCmd::Save { .. } => Some("queue save"),
-        },
         #[cfg(feature = "measure")]
         Cmd::Measure(MeasureCmd::Measure { .. }) => Some("measure"),
         #[cfg(feature = "measure")]
@@ -315,14 +305,16 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             }
         }
 
-        Cmd::More(MoreCmd::Queue { action: None | Some(QueueCmd::List) }) => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
-        Cmd::More(MoreCmd::Queue { .. }) => return Err(msg!("cli-json-not-that").into()),
-        Cmd::More(MoreCmd::Library { play: true, .. }) | Cmd::More(MoreCmd::Library { add: true, .. }) => return Err(msg!("cli-json-not-that").into()),
+        Cmd::More(MoreCmd::Queue { action }) => match queue_plan(action.unwrap_or(QueueCmd::List))? {
+            QueuePlan::List => json::queue(&queue_edit::read(&queue_target(room)?.0)?),
+            plan => json_queue(room, plan)?,
+        },
         Cmd::More(MoreCmd::Library { server: None, .. }) => {
             let (src, _) = library_sources(room);
             let list = library_servers(&src)?;
             json::music_servers(&list, src.note().as_deref())
         }
+        Cmd::More(MoreCmd::Library { server: Some(q), path, id, play, add, yes, .. }) if play || add => json_library_put(room, &q, path.as_deref(), id.as_deref(), play, yes)?,
         Cmd::More(MoreCmd::Library { server: Some(q), path, id, search, .. }) => {
             let (src, _) = library_sources(room);
             let list = library_servers(&src)?;
@@ -333,6 +325,19 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
                 None => music::look(&*ms, path.as_deref(), id.as_deref())?,
             };
             json::music_listing(server, &view, search.as_deref())
+        }
+        Cmd::More(MoreCmd::Play { favourite: Some(q), yes, add, next, .. }) => json_play_library(room, true, &q, yes, queue_place(add, next))?,
+        Cmd::More(MoreCmd::Play { playlist: Some(q), yes, add, next, .. }) => json_play_library(room, false, &q, yes, queue_place(add, next))?,
+        Cmd::More(MoreCmd::Play { file, timing, shuffle, queue, add, yes, next, .. }) => {
+            if next {
+                return Err(next_needs_a_favourite().into());
+            }
+            let file = file.ok_or_else(|| msg!("cli-say-what-to-play"))?;
+            // not_for_json refused everything but a web link before this runs
+            if !link::looks_like_link(&file.to_string_lossy()) {
+                return Err(msg!("cli-json-not-that").into());
+            }
+            play_web(room, &file.to_string_lossy(), &link_flags(queue, add, shuffle, timing, yes))?.json(&[])
         }
         Cmd::More(MoreCmd::Say { text, all, volume, anyway }) => {
             let words = text.join(" ");
@@ -352,7 +357,7 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         }
 
         // refused by not_for_json before this runs. Named one by one, so a new command has to be put on one side or the other to compile.
-        Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Play { .. }) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) | Cmd::More(MoreCmd::Service { .. }) | Cmd::More(MoreCmd::Completions { .. }) | Cmd::More(MoreCmd::Complete { .. }) => return Err(msg!("cli-json-not-that").into()),
+        Cmd::Room(RoomCmd::Events { .. }) | Cmd::Room(RoomCmd::Watch { .. }) | Cmd::Room(RoomCmd::Paths) | Cmd::More(MoreCmd::Serve { .. }) | Cmd::More(MoreCmd::Tuning { .. }) | Cmd::Playback(PlaybackCmd::Recover { .. }) | Cmd::More(MoreCmd::Window) | Cmd::More(MoreCmd::Service { .. }) | Cmd::More(MoreCmd::Completions { .. }) | Cmd::More(MoreCmd::Complete { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "tray")]
         Cmd::More(MoreCmd::Tray { .. }) => return Err(msg!("cli-json-not-that").into()),
         #[cfg(feature = "measure")]

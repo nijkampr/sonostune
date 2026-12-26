@@ -70,11 +70,10 @@ fn a_command_that_keeps_running_is_refused_as_json() {
         &["--json", "auto"],
         &["--json", "tuning", "save"],
         &["--json", "window"],
-        &["--json", "queue", "clear"],
-        &["--json", "queue", "remove", "1"],
-        &["--json", "queue", "play", "2"],
-        &["--json", "queue", "move", "1", "to", "2"],
-        &["--json", "queue", "save", "mine"],
+        &["--json", "play", "Music/"],
+        &["--json", "play", "list.m3u"],
+        &["--json", "play", "song.mp3", "--queue"],
+        &["--json", "play", "song.mp3", "--add"],
         &["--json", "history", "record"],
         &["play", "song.mp3", "--json"],
     ];
@@ -607,7 +606,7 @@ fn ids_that_are_not_the_librarys_stay_refused_and_a_song_that_is_not_there_says_
     let home = Home::new("refused");
     let long = format!("S://{}", "a".repeat(300));
     for id in ["R:0/0/1", "Q:0", "SQ:1", "FV:2", "S:", "S:/x", "S:x/y", "S://", "S://nas/a\u{7}b", "S://demo-nas/music/99.flac", long.as_str()] {
-        // --play and --add are not for --json (main refuses them there), so they are tried as text
+        // looking, and putting it on the speaker, as JSON and as text: each says no, in one line, and never shows the id
         let o = demo(&home, &["--json", "library", "1", "--id", id]);
         assert_eq!(o.status.code(), Some(1), "{id:?}: {}", stdout(&o));
         let v: serde_json::Value = serde_json::from_str(&stdout(&o)).unwrap();
@@ -617,7 +616,71 @@ fn ids_that_are_not_the_librarys_stay_refused_and_a_song_that_is_not_there_says_
             let o = demo(&home, &["library", "1", "--id", id, flag, "--yes"]);
             assert_eq!(o.status.code(), Some(1), "{id:?} {flag}: {}", stderr(&o));
             assert!(!stderr(&o).contains(id), "the id is not shown: {}", stderr(&o));
+            let o = demo(&home, &["--json", "library", "1", "--id", id, flag, "--yes"]);
+            assert_eq!(o.status.code(), Some(1), "{id:?} {flag}: {}", stdout(&o));
+            let v = one_line(&o);
+            assert!(v["error"]["code"] == "speaker_said_no" && !stdout(&o).contains(id), "{id:?} {flag}: {v}");
         }
+    }
+}
+
+/// The commands that finish at once and put music on the speaker or change its queue answer in JSON. With the network shut they
+/// can't reach a speaker, and the one line says so, as an error object, on every way out.
+#[test]
+fn putting_music_on_and_changing_the_queue_answer_in_one_line_of_json_even_when_they_fail() {
+    let home = Home::new("put");
+    let commands: &[&[&str]] = &[
+        &["--json", "play", "--favourite", "1"], &["--json", "play", "--favourite", "Jazz", "--yes"], &["--json", "play", "--favourite", "1", "--add"], &["--json", "play", "--favourite", "1", "--next"],
+        &["--json", "play", "--playlist", "1"], &["--json", "play", "--playlist", "Friday", "--yes"], &["--json", "play", "--playlist", "1", "--add"], &["--json", "play", "--playlist", "1", "--next"],
+        &["--json", "play", "http://radio.example/live"], &["--json", "play", "https://radio.example/live", "--room", "Den"],
+        &["--json", "queue", "play", "2"], &["--json", "queue", "remove", "1"], &["--json", "queue", "remove", "1-3", "--yes"], &["--json", "queue", "move", "1", "to", "2"], &["--json", "queue", "clear"], &["--json", "queue", "clear", "--yes"], &["--json", "queue", "save", "mine"],
+        &["--json", "library", "nas", "Music/1", "--play"], &["--json", "library", "nas", "Music/1", "--add"], &["--json", "library", "nas", "--id", "S://x/1.flac", "--play", "--yes"],
+    ];
+    for args in commands {
+        let o = home.run(args);
+        let v = failed(&o, 1);
+        // not refused: these have a JSON answer, and nothing could be sent anywhere
+        assert_ne!(v["error"]["code"], "not_for_json", "{args:?}: {v}");
+        assert!(v["error"]["message"].as_str().unwrap().contains("SONOSTUNE_NO_NETWORK"), "{args:?}: {v}");
+    }
+    // a wrong mix of options says what the plain command says, before any speaker is asked
+    for (args, says) in [
+        (&["--json", "play", "--favourite", "1", "--add", "--yes"][..], "--add never asks"),
+        (&["--json", "play", "song.mp3", "--next"], "--next goes with --favourite or --playlist"),
+        (&["--json", "play", "http://radio.example/live", "--yes"], "--yes"),
+        (&["--json", "play", "https://radio.example/live", "--add", "--shuffle"], "--add"),
+        (&["--json", "queue", "play", "0"], "Track numbers start at 1"),
+        (&["--json", "queue", "remove", "5-3"], "like 3-5"),
+        (&["--json", "queue", "save", " "], "Give the playlist a name"),
+    ] {
+        let v = failed(&home.run(args), 1);
+        assert_ne!(v["error"]["code"], "not_for_json", "{args:?}: {v}");
+        let said = format!("{} {}", v["error"]["message"].as_str().unwrap(), v["error"]["what_to_do"].as_str().unwrap());
+        assert!(said.contains(says), "{args:?}: {said}");
+    }
+}
+
+/// The demo has no speaker to play on: what it does for the plain command, it does for --json, in one line and without a question.
+#[test]
+fn the_demo_answers_the_put_and_queue_commands_in_one_line_of_json() {
+    let home = Home::new("demo-put");
+    for (args, code) in [
+        (&["--json", "library", "1", "Albums/1", "--play"][..], "needs_yes"),
+        (&["--json", "library", "1", "Albums/1", "--play", "--yes"], "failed"),
+        (&["--json", "library", "1", "Albums/1", "--add"], "failed"),
+        (&["--json", "library", "1", "Songs/2", "--play"], "failed"),
+        (&["--json", "play", "--favourite", "1"], "speaker_said_no"),
+        (&["--json", "play", "--playlist", "1", "--add"], "speaker_said_no"),
+        (&["--json", "play", "http://radio.example/live"], "speaker_said_no"),
+        (&["--json", "queue", "clear"], "speaker_said_no"),
+        (&["--json", "queue", "play", "1"], "speaker_said_no"),
+        (&["--json", "play", "song.mp3"], "not_for_json"),
+    ] {
+        let o = demo(&home, args);
+        assert_eq!(o.status.code(), Some(1), "{args:?}: {}", stdout(&o));
+        let v = one_line(&o);
+        assert_eq!(v["demo"], true, "{args:?}: {v}");
+        assert_eq!(v["error"]["code"], code, "{args:?}: {v}");
     }
 }
 

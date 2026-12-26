@@ -78,9 +78,36 @@ The codes are a small closed set, part of version 1. A new one would be a new fe
 | `bug` | sonostune stopped because of a bug |
 | `failed` | Anything else |
 
-`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `sub-helper`, `spectrum`, `auto`, `alarm soft`, `window`, `tray`, `service`, `completions`, `--for`, `library play`, `library add`, `queue play`, `queue remove`, `queue move`, `queue clear` and `queue save`, because they keep running, ask questions, change what plays or print a script or a report instead of one answer. Those stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. `tray login` and `tray keys` (alone or with `on`, `off` or `status`) do their one job and end, so their refusal says they print its answer as text and have no JSON form, not that they keep running. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
+`--json` works with the commands that answer once. It refuses `play`, `restore`, `watch`, `check --watch`, `ceiling watch`, `serve`, `paths`, `recover`, `history record`, `tuning`, `measure`, `sub-helper`, `spectrum`, `auto`, `alarm soft`, `window`, `tray`, `service`, `completions` and `--for`, because they keep running, ask questions or print a script or a report instead of one answer. `play` is refused with a file, a folder, a playlist file, `--queue` or `--add` with a file, because sonostune serves those files while they play. `play` with a web link, `--favourite` or `--playlist`, `queue play|remove|move|clear|save` and `library ... --play` or `--add` hand the job to the speaker and have a JSON answer (see [Putting music on, and changing the queue](#putting-music-on-and-changing-the-queue)). `restore` asks a question, so it is refused unless you add `--yes`. The refused commands stay plain text, and the refusal comes in the same error shape (`code` is `not_for_json`). A test keeps this list and the refusal in the program the same. `tray login` and `tray keys` (alone or with `on`, `off` or `status`) do their one job and end, so their refusal says they print its answer as text and have no JSON form, not that they keep running. The one command that keeps running and still takes `--json` is `events`, which prints a line for each change (see [A stream of changes](#a-stream-of-changes)).
 
-**Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, the tray icon (`tray`), and `play` with a file, a folder, a playlist file or `--queue` / `--add` (with a file or a folder) stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once, also with `--add` or `--next` (the favourite or playlist goes into the queue and the command ends). In a script, start the ones that keep running in the background.
+**Commands that keep running.** `watch`, `check --watch`, `events`, `history record`, `serve`, `auto` on its own, the window, the tray icon (`tray`), and `play` with a file, a folder, a playlist file or `--queue` / `--add` (with a file or a folder) stay running while they serve the music (press Ctrl-C to stop). `measure`, `say` and `spectrum` run for a while and then end by themselves. `play` with a web link, `--favourite` or `--playlist` gives the speaker the job and returns at once, also with `--add` or `--next` (the favourite or playlist goes into the queue and the command ends), and these have a JSON answer. In a script, start the ones that keep running in the background.
+
+### Putting music on, and changing the queue
+
+These commands finish at once, and each answers with one line of JSON: `play --favourite`, `play --playlist` (also with `--add` or `--next`), `play` with a web link, `queue play`, `queue remove`, `queue move`, `queue clear`, `queue save`, and `library SERVER PATH` with `--play` or `--add`. The answer is the same shape for all of them:
+
+| Field | What it holds |
+| --- | --- |
+| `ok`, `message` | `true`, and the sentence the plain command prints |
+| `room` | The room the job went to. When the room you asked for plays together with another, that is the room that leads the group, because a member has no queue or music of its own |
+| `note` | What else the plain command says: whose queue was used, where the songs are fetched from, how to stop a web stream. Null when there is nothing |
+| `title` | What was played, added or saved. Null for `queue remove`, `move` and `clear` |
+| `tracks` | How many tracks went in, came out or were played. Null when it isn't known (a favourite that plays at once, or a whole folder the speaker opens itself) |
+| `position` | The place in the queue: the track that plays, the first track removed, the new place of a moved track, or the first track an added favourite got. Null when it has none |
+
+```
+$ sonostune --room Kitchen --json play --playlist Focus --yes
+{"version":1,"ok":true,"message":"Playing Focus in Living Room and Kitchen.","room":"Living Room","note":"Using Living Room's queue, because Kitchen plays together with Living Room.","title":"Focus","tracks":null,"position":null}
+```
+
+**It never asks.** At a terminal too, `--json` asks no question, because a question on the screen would break the one line. Where the plain command would ask (replacing a queue that holds songs, `queue remove`, `queue move`, `queue clear`, and `queue save` with a name a Sonos playlist already has), nothing changes without `--yes` (or `-y`), and the answer is the error `needs_yes`. Its `message` says what would happen, and `what_to_do` says to add `--yes`:
+
+```
+$ sonostune --json queue clear
+{"version":1,"error":{"message":"This empties the queue in Living Room (12 tracks).","what_to_do":"It can't be put back. sonostune doesn't ask questions with --json, so nothing was changed. To go on, add --yes (or -y).","code":"needs_yes"}}
+```
+
+A wrong mix of options (`play --favourite 1 --add --yes`, a web link with `--queue`) gives the same error as in plain text, and a track number that isn't in the queue is said before anything is asked.
 
 ### A stream of changes
 
@@ -130,7 +157,7 @@ Scripts should ignore `event` kinds they do not know: new kinds can be added wit
 - A second Ctrl-C quits at once with code 130 and does not tell the speaker. The speaker then drops the subscription by itself, within about ten minutes.
 - If the first read fails, the error comes as for any other command (as JSON with `--json`) and the exit code is 1.
 
-**Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
+**Questions and exit codes.** A command that asks (replacing the queue, removing tracks) needs a person at the keyboard. With no terminal, as in a script or cron, and always with `--json`, it stops with `needs_yes` and exit code 1 instead of waiting; add `--yes` (or `-y`) to go ahead without asking. sonostune doesn't read answers from a pipe, so `yes | sonostune ...` doesn't work. Answering no at a terminal is not an error: it says "Nothing changed." and exits 0. A profile or an undo that only partly worked exits 1 and says what failed.
 
 **Removing a saved profile.** `sonostune remove evening --yes` takes the profile away and answers `ok` with a `message`. It needs no speaker and never changes one. Without `--yes` it asks at a terminal, and with no terminal or with `--json` it stops with `needs_yes`. `remove music` on one of the four that you changed puts the original back (it needs `--yes` too) and says so in `message`. On one you never changed it answers `ok` and says it is the original and that nothing was removed. A name that is not saved is `no_such_profile`, and a profile that an automatic rule uses stays and gives `profile_in_use`: change or remove the rule first (`sonostune auto list` shows the numbers, `auto remove 2` takes one away). A clock rule is such a rule too. A profile that is already gone when two programs remove it at once is `no_such_profile` for the second one.
 

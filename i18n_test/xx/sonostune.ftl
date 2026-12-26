@@ -2866,7 +2866,7 @@ json-see-help = xx: Run sonostune --help to see the commands, or sonostune COMMA
 json-refused = xx: --json doesn't work with { $command }.
 
 # { $command } is the name of a command. Keep it exactly as it is. The commands listed at the end are command names: keep them as they are.
-json-refused-advice = xx: { $command } keeps running, asks questions or is a change to the queue, so run it without --json. These commands do work with --json: rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, alarm, auto list, sleep, compare.
+json-refused-advice = xx: { $command } keeps running or asks questions, so run it without --json. These commands do work with --json: rooms, status, now, volume and the other settings, profiles, favourites, playlists, queue, library, alarm, auto list, sleep, compare, and play with a favourite, a Sonos playlist or a web link.
 
 # { $command } is the name of a command. Keep it exactly as it is.
 json-refused-once-advice = xx: { $command } prints its answer as text and has no JSON form, so run it without --json.
@@ -3305,6 +3305,9 @@ cli-queue-help = xx: Type q and Enter to stop sharing your songs. Skip tracks in
 
 # --yes and -y are options: keep them as they are.
 cli-needs-yes = xx: This needs a yes, and there is no one here to ask. Add --yes (or -y). sonostune doesn't read answers from a pipe.
+
+# { $what } says what the command would do. --json, --yes and -y are options: keep them as they are.
+cli-json-needs-yes = xx: { $what } sonostune doesn't ask questions with --json, so nothing was changed. To go on, add --yes (or -y).
 
 # { $command } is a command to type. Keep it exactly as it is.
 cli-say-what = xx: say what? Add some words, for example: { $command }

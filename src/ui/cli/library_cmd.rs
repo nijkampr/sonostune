@@ -107,20 +107,42 @@ fn note_after(src: &WithSpeaker) -> String {
 }
 
 /// The speaker to put things on, and the lead of its group: handed to `with`.
-type PutOn<'a> = &'a dyn Fn(&mut dyn FnMut(&dyn QueueSpeaker, &Lead) -> R<()>) -> R<()>;
+type PutOn<'a> = &'a dyn Fn(Go) -> R<Placed>;
+
+/// What is done on that speaker.
+type Go<'a> = &'a mut dyn FnMut(&dyn QueueSpeaker, &Lead) -> R<Placed>;
+
+/// The room that leads the group of the speaker the library was opened from (or the room asked for), and its lead.
+fn real_put_on<'a>(room: Option<&'a str>, own: &'a Option<UpnpSpeaker>) -> impl Fn(Go) -> R<Placed> + 'a {
+    move |go: Go| -> R<Placed> {
+        let (sp, lead) = match own {
+            Some(sp) => leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?,
+            None => playing_speaker(room)?,
+        };
+        go(&sp, &lead)
+    }
+}
 
 /// Browse a music server or the speaker's own library, or put an album or a song from it on the speaker.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn library_command(room: Option<&str>, server: Option<String>, path: Option<String>, id: Option<String>, search: Option<String>, play: bool, add: bool, yes: bool) -> R<()> {
     let (src, own) = library_sources(room);
-    let put_on = |go: &mut dyn FnMut(&dyn QueueSpeaker, &Lead) -> R<()>| -> R<()> {
-        let (sp, lead) = match &own {
-            Some(sp) => leading(&UpnpNetwork, UpnpSpeaker::new(sp.player().clone()))?,
-            None => playing_speaker(room)?,
-        };
-        go(&sp, &lead)
-    };
+    let put_on = real_put_on(room, &own);
     library_flow(&src, server, path, id, search, play, add, yes, &put_on)
+}
+
+/// `library SERVER PATH --play` or `--add` as JSON: the same work, the answer as one line, and no question: a queue that would be
+/// replaced needs `--yes`.
+pub(super) fn json_library_put(room: Option<&str>, query: &str, path: Option<&str>, id: Option<&str>, play: bool, yes: bool) -> R<String> {
+    let (src, own) = library_sources(room);
+    let list = library_servers(&src)?;
+    let server = music::pick_server(&list, query)?;
+    let ms = src.open(server);
+    let what = library_playable(&*ms, path, id)?;
+    let put_on = real_put_on(room, &own);
+    let mut before = Vec::new();
+    let placed = library_put(server, &what, if play { Mode::Replace } else { Mode::Add }, yes, &put_on, &mut |note| before.push(note.to_string()), &never_ask)?;
+    Ok(placed.json(&before))
 }
 
 /// What `library SERVER [PATH]` prints for a folder or a song, and whether it was a folder.
@@ -161,35 +183,45 @@ pub(super) fn library_flow(src: &WithSpeaker, server: Option<String>, path: Opti
         return Ok(());
     }
     let what = library_playable(&*ms, path.as_deref(), id.as_deref())?;
-    let mode = if play { Mode::Replace } else { Mode::Add };
+    library_put(server, &what, if play { Mode::Replace } else { Mode::Add }, yes, put_on, &mut |note| println!("{note}"), &ask_on_terminal)?.show(&|line| line.to_string());
+    Ok(())
+}
+
+/// Put `what` on the speaker that leads the group. `say` hears what a person is told before the work is done (whose queue it is), so
+/// an error that follows has its reason above it. A queue that would be replaced is asked about first: `ask` answers.
+pub(super) fn library_put(server: &Server, what: &music::Playable, mode: Mode, yes: bool, put_on: PutOn, say: &mut dyn FnMut(&str), ask: Ask) -> R<Placed> {
     put_on(&mut |sp, lead| {
         if !what.one {
             if let Some(note) = lead.queue() {
-                println!("{note}");
+                say(&note);
             }
         }
-        let done = match music::start(sp, &what, mode, yes)? {
+        let done = match music::start(sp, what, mode, yes)? {
             MusicStarted::Done(d) => d,
             MusicStarted::Replaces(replacing) => {
-                if !ask(&replacing.question())? {
-                    nothing_changed();
-                    return Ok(());
+                if !ask(&replacing.notice(), &replacing.question())? {
+                    return Ok(Placed::new(&sp.player().room, msg!("cli-nothing-changed")));
                 }
-                match music::start(sp, &what, mode, true)? {
+                match music::start(sp, what, mode, true)? {
                     MusicStarted::Done(d) => d,
                     MusicStarted::Replaces(_) => return Err(msg!("cli-queue-changed-asking").into()),
                 }
             }
         };
-        match (done.direct, lead.playing(&done.title)) {
-            (true, Some(group)) => println!("{group}"),
-            _ => println!("{}", done.words()),
+        let message = match (done.direct, lead.playing(&done.title)) {
+            (true, Some(group)) => group,
+            _ => done.words(),
+        };
+        let mut placed = Placed::new(&done.room, message).title(&done.title);
+        // a whole folder is opened by the speaker itself: there is no count of songs
+        if !done.whole {
+            placed = placed.tracks(done.tracks);
         }
         // the speaker's own library is on the speaker: there is nothing it fetches from somewhere else
         if !crate::domain::speakerlib::is_speakers(&server.id) {
-            println!("{}", msg!("cli-fetches", server = clean_text(&done.from)));
+            placed = placed.then_say(msg!("cli-fetches", server = clean_text(&done.from)));
         }
-        Ok(())
+        Ok(placed)
     })
 }
 
@@ -265,6 +297,11 @@ pub(super) fn queue_place(add: bool, next: bool) -> Option<favourites::Place> {
 /// names the leader's room has its reason above it. The text returned is what was added.
 #[doc(hidden)]
 pub fn add_to_queue(net: &dyn Network, picked: UpnpSpeaker, favourite: bool, query: &str, place: favourites::Place, say: &mut dyn FnMut(&str)) -> R<String> {
+    add_entry(net, picked, favourite, query, place, say).map(|added| added.words())
+}
+
+/// [add_to_queue], with what was done as values.
+fn add_entry(net: &dyn Network, picked: UpnpSpeaker, favourite: bool, query: &str, place: favourites::Place, say: &mut dyn FnMut(&str)) -> R<favourites::Added> {
     let (lead_sp, lead) = leading(net, picked)?;
     if let Some(note) = lead.queue() {
         say(&note);
@@ -272,7 +309,7 @@ pub fn add_to_queue(net: &dyn Network, picked: UpnpSpeaker, favourite: bool, que
     let (noun, list) = if favourite { ("favourite", favourites::favourites(&lead_sp)?) } else { ("playlist", favourites::playlists(&lead_sp)?) };
     let entry = library::pick(&list, noun, query)?;
     match favourites::add(&lead_sp, entry, place) {
-        Ok(added) => Ok(added.words()),
+        Ok(added) => Ok(added),
         // the command line names its own flag for the end of the queue
         Err(e) => match e.downcast_ref::<favourites::NoTrackNumber>() {
             Some(t) => Err(t.for_command(favourites::Place::End.flag()).into()),
@@ -281,33 +318,54 @@ pub fn add_to_queue(net: &dyn Network, picked: UpnpSpeaker, favourite: bool, que
     }
 }
 
+/// What an added favourite or playlist did, as a `Placed`: the tracks it got in the queue and the place of the first.
+pub(super) fn added_as_placed(added: &favourites::Added) -> Placed {
+    let placed = Placed::new(&added.room, added.words()).title(&added.title);
+    match added.numbers {
+        Some((first, last)) => placed.tracks(last - first + 1).position(first),
+        None => placed,
+    }
+}
+
 /// Play a favourite or a Sonos playlist. When it goes in the queue and the
 /// queue holds songs, ask first, the same way `play --queue` does. With a `place` it is added to
 /// the queue instead and what plays carries on: nothing is replaced, so nothing is asked.
-pub(super) fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool, place: Option<favourites::Place>) -> R<()> {
+/// `say` hears what a person is told before the work is done (whose queue is used).
+pub(super) fn play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool, place: Option<favourites::Place>, say: &mut dyn FnMut(&str), ask: Ask) -> R<Placed> {
     // checked before the speaker is asked anything
     if place.is_some() && yes {
         return Err(msg!("cli-add-no-yes").into());
     }
     if let Some(place) = place {
-        println!("{}", add_to_queue(&UpnpNetwork, speaker(room)?, favourite, query, place, &mut |note| println!("{note}"))?);
-        return Ok(());
+        return Ok(added_as_placed(&add_entry(&UpnpNetwork, speaker(room)?, favourite, query, place, say)?));
     }
     let (sp, lead) = playing_speaker(room)?;
-    let (noun, list) = if favourite { ("favourite", favourites::favourites(&sp)?) } else { ("playlist", favourites::playlists(&sp)?) };
+    play_entry(&sp, &lead, favourite, query, yes, say, ask)
+}
+
+/// `play --favourite` and `play --playlist` as JSON: the same work, the answer as one line, and no question: a queue that would be
+/// replaced needs `--yes`.
+pub(super) fn json_play_library(room: Option<&str>, favourite: bool, query: &str, yes: bool, place: Option<favourites::Place>) -> R<String> {
+    let mut before = Vec::new();
+    let placed = play_library(room, favourite, query, yes, place, &mut |note| before.push(note.to_string()), &never_ask)?;
+    Ok(placed.json(&before))
+}
+
+/// Play the favourite or playlist `query` names on `sp`, the room that leads its group.
+pub(super) fn play_entry(sp: &dyn QueueSpeaker, lead: &Lead, favourite: bool, query: &str, yes: bool, say: &mut dyn FnMut(&str), ask: Ask) -> R<Placed> {
+    let (noun, list) = if favourite { ("favourite", favourites::favourites(sp)?) } else { ("playlist", favourites::playlists(sp)?) };
     let entry = library::pick(&list, noun, query)?;
     if matches!(entry.how(), library::How::Queue) {
         if let Some(note) = lead.queue() {
-            println!("{note}");
+            say(&note);
         }
     }
-    if let Started::Replaces(replacing) = favourites::start(&sp, entry, yes)? {
-        if !ask(&replacing.question())? {
-            nothing_changed();
-            return Ok(());
+    if let Started::Replaces(replacing) = favourites::start(sp, entry, yes)? {
+        if !ask(&replacing.notice(), &replacing.question())? {
+            return Ok(Placed::new(&sp.player().room, msg!("cli-nothing-changed")));
         }
-        favourites::start(&sp, entry, true)?;
+        favourites::start(sp, entry, true)?;
     }
-    println!("{}", lead.playing(&entry.title).unwrap_or_else(|| msg!("cli-playing-on", title = clean_text(&entry.title), room = sp.player().room.as_str())));
-    Ok(())
+    let message = lead.playing(&entry.title).unwrap_or_else(|| msg!("cli-playing-on", title = clean_text(&entry.title), room = sp.player().room.as_str()));
+    Ok(Placed::new(&sp.player().room, message).title(&entry.title))
 }

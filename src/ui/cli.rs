@@ -75,6 +75,7 @@ mod event_cmd;
 mod tuning_cmd;
 mod history_log;
 mod play_cmd;
+mod placed;
 mod measuring;
 mod status_view;
 mod completions;
@@ -101,6 +102,7 @@ use self::event_cmd::*;
 use self::tuning_cmd::*;
 use self::history_log::*;
 use self::play_cmd::*;
+use self::placed::*;
 use self::measuring::*;
 use self::status_view::*;
 

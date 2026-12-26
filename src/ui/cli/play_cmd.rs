@@ -62,6 +62,36 @@ pub(super) fn play_list(room: Option<&str>, path: &Path, shuffle: bool, paint: &
     }
 }
 
+/// `--next` goes with a favourite or a playlist only.
+pub(super) fn next_needs_a_favourite() -> String {
+    msg!("cli-next-needs", flag = "--next", example = "sonostune play --favourite 2 --next", add = "--add")
+}
+
+/// The options a web link can't be played with, by name, for the ones that were given.
+pub(super) fn link_flags(queue: bool, add: bool, shuffle: bool, timing: bool, yes: bool) -> Vec<String> {
+    [(queue, "--queue"), (add, "--add"), (shuffle, "--shuffle"), (timing, "--timing"), (yes, "--yes")].into_iter().filter(|(on, _)| *on).map(|(_, n)| n.to_string()).collect()
+}
+
+/// Play a web link (a station or a stream) on the room that leads its group. `used` are the options that were given with it:
+/// a link takes none, and that is said before the speaker is asked anything. The speaker plays it from the internet, so the
+/// command ends at once.
+pub(super) fn play_web(room: Option<&str>, link: &str, used: &[String]) -> R<Placed> {
+    if !used.is_empty() {
+        return Err(msg!("cli-link-only", flags = list_comma(used), count = (used.len() as i64)).into());
+    }
+    // checked before the speaker is asked anything
+    let ready = web::prepare(&WebLinks, link)?;
+    let (sp, lead) = playing_speaker(room)?;
+    web_start(&sp, &lead, &ready)
+}
+
+/// Start a checked link on `sp`, the room that leads its group.
+pub(super) fn web_start(sp: &dyn Speaker, lead: &Lead, ready: &web::Ready) -> R<Placed> {
+    web::start(sp, ready)?;
+    let message = lead.playing(&ready.title).unwrap_or_else(|| msg!("cli-playing-on", title = ready.title.as_str(), room = sp.player().room.as_str()));
+    Ok(Placed::new(&sp.player().room, message).title(&ready.title).then_say(msg!("cli-web-hint", command = "sonostune pause")))
+}
+
 /// What to say when a question needs a yes and nobody is at the keyboard.
 pub(super) fn needs_yes() -> String {
     msg!("cli-needs-yes")
