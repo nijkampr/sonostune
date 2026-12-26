@@ -603,7 +603,7 @@ fn the_song_ids_of_a_plain_list_and_of_a_search_open_in_json() {
 
 #[test]
 fn ids_that_are_not_the_librarys_stay_refused_and_a_song_that_is_not_there_says_so() {
-    let home = Home::new("refused");
+    let home = Home::new("refused-ids");
     let long = format!("S://{}", "a".repeat(300));
     for id in ["R:0/0/1", "Q:0", "SQ:1", "FV:2", "S:", "S:/x", "S:x/y", "S://", "S://nas/a\u{7}b", "S://demo-nas/music/99.flac", long.as_str()] {
         // looking, and putting it on the speaker, as JSON and as text: each says no, in one line, and never shows the id
