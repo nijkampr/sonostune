@@ -5833,7 +5833,7 @@ impl Session {
         let Some(ask) = &self.restoring else { return };
         let mut answer = None;
         egui::Window::new(msg!("window-restore-title")).collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
-            egui::ScrollArea::vertical().max_height(320.0).max_width(520.0).show(ui, |ui| {
+            super::phone_backup::long_list(ui, egui::ScrollArea::vertical().max_height(320.0).max_width(520.0), ask.text.as_str(), |ui| {
                 ui.add(egui::Label::new(ask.text.as_str()).wrap());
             });
             ui.add_space(8.0);
@@ -7109,6 +7109,26 @@ mod tests {
         let (m, c, r) = (Refusal::Measuring.message(), Refusal::Closing.message(), Refusal::Rules.message());
         assert!(m.contains("measurement") && c.contains("closing") && r.contains("try again") && r.contains("not switching"), "{m} / {c} / {r}");
         assert!(m != c && c != r && m != r);
+    }
+
+    #[test]
+    fn a_restore_that_ends_any_way_makes_the_rooms_page_read_the_scenes_again() {
+        // the page reads the scenes again when this count has moved: a restore that stopped, failed or panicked after it wrote the scenes
+        // has changed the list too (and put it back), so every way out counts, not only the one that worked
+        let busy = Busy::default();
+        let over = || busy.restores_over.load(Ordering::SeqCst);
+        busy.begin_restore();
+        assert_eq!(run_put_back(&busy, false, None, || Ok("done".to_string())).unwrap(), "done");
+        assert_eq!(over(), 1, "finished");
+        busy.begin_restore();
+        assert!(run_put_back(&busy, false, None, || Err(msg!("backup-stopped").into())).is_err());
+        assert_eq!(over(), 2, "stopped or failed");
+        busy.begin_restore();
+        let caught = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run_put_back(&busy, false, None, || panic!("the worker died"))));
+        assert!(caught.is_err());
+        assert_eq!(over(), 3, "panicked");
+        // a measurement that owns the rooms refuses the restore: nothing was written, but the page may read again, which is harmless
+        assert!(!busy.restoring());
     }
 
     #[test]

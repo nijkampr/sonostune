@@ -4459,6 +4459,8 @@ backup-scenes-full = xx: With the scenes from the backup you would have more tha
 backup-scenes-big = xx: With the scenes from the backup the list of scenes would be bigger than { $kb } KB, which is the most it can be. They are left alone. Remove scenes you don't need and put the backup back again.
 # { $name } is the name of a scene.
 backup-scene-changed-since = xx: The scene '{ $name }' was saved or changed after you looked at the changes, so it is not replaced. Put the backup back again to see the new list.
+# { $name } is the name of a scene.
+backup-scene-gone-since = xx: The scene '{ $name }' was deleted after you looked at the changes, so it is not put back. Put the backup back again to see the new list.
 # { $added } and { $changed } are numbers of scenes. The names are listed under this line.
 backup-line-scenes = xx: Scenes: add { $added }, replace { $changed }
 # { $scene } is what a scene from the backup does: its name, its rooms with their volumes, and its sound profile and favourite. There is no scene with this name here now.
@@ -4483,6 +4485,8 @@ backup-failed = xx: Stopped halfway: { $step }.
 backup-failed-put-back = xx: Written, then put back as they were: { $steps }.
 # { $steps } is a list of steps.
 backup-failed-stuck = xx: Written and not put back, so check these by hand: { $steps }.
+# { $step } is the step that added the alarm, in words. { $list } and { $remove } are commands to type. Keep them exactly as they are.
+backup-alarm-no-number = xx: The alarm was added and sonostune can't take it away by itself, because the speaker did not say its number ({ $step }). Remove it in the Sonos app, or find its number with { $list } and run { $remove }.
 # { $steps } is a list of steps.
 backup-failed-not-done = xx: Not tried: { $steps }.
 # { $command } is a command to type. Keep it exactly as it is.
@@ -6084,6 +6088,8 @@ window-phone-backup-working = xx: Putting the backup back. Please wait and keep 
 
 # Over the list of what putting the backup back would change.
 window-phone-backup-ask = xx: This is what putting the backup back would change. Nothing has changed yet.
+# Under the box with what putting the backup back would change, when the list is longer than the box (phone and computer).
+window-backup-list-longer = xx: The list is longer than this box. Scroll in it to see every change.
 
 # The answer yes under that list. Short: it is a label.
 window-phone-backup-yes = xx: put it back

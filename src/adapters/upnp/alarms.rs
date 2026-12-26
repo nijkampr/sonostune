@@ -131,7 +131,7 @@ fn parse_time_now(reply: &str) -> Option<crate::domain::alarm::SpeakerTime> {
 /// The alarm that rings, from the answer to GetRunningAlarmProperties (AVTransport answers AlarmID, GroupID and
 /// LoggedStartTime). None when there is no number in it, or it is 0.
 fn parse_running(reply: &str) -> Option<String> {
-    tag(reply, "AlarmID").map(|i| i.trim().to_string()).filter(|i| !i.is_empty() && i != "0")
+    tag(reply, "AlarmID").and_then(|i| number(&i)).filter(|i| i != "0")
 }
 
 /// The arguments of SnoozeAlarm: this long, as HH:MM:SS.
@@ -226,6 +226,10 @@ mod tests {
         assert_eq!(parse_running("<AlarmID> 14 </AlarmID>"), Some("14".into()));
         for none in ["<AlarmID>0</AlarmID>", "<AlarmID></AlarmID>", "<GroupID>x</GroupID>", ""] {
             assert_eq!(parse_running(none), None, "{none:?}");
+        }
+        // a number with a code for the terminal or a line break in it is never used in a request or printed in a command
+        for odd in ["1\u{1b}[31m4", "1\n4", "14\u{202e}", "1\u{7}4"] {
+            assert_eq!(parse_running(&format!("<AlarmID>{odd}</AlarmID>")), None, "{odd:?}");
         }
     }
 

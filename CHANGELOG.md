@@ -17,6 +17,13 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **In the window and on the phone, a playlist, an album or a song has a quiet word beside Play:** **queue**. A tap on it opens **play next** and **add to the queue** under that favourite, a second tap closes them, and only one favourite is open at a time. The list is as long as it was. A tap on **play** does what it did, and a radio station has no queue word. While one add is on its way the actions are dimmed, so a double tap adds once. The row closes when the speaker has answered; when the add failed it stays open for another try.
 - **Not tried on a real speaker yet.** The requests are tested against fake answers only. How a streaming service's list shows in the queue count is not known.
 
+### Restoring a backup
+
+- **A restore that stops after it added an alarm the speaker gave no number for** no longer asks the speaker to remove "nothing". It looks in the alarm list for the one new alarm that is exactly what it wrote and removes that one. When it can't be sure which one it is, it leaves it and says so: which alarm, and that you remove it in the Sonos app or with `sonostune alarm remove <number>`.
+- **A scene you delete after the preview is not brought back by the yes.** The restore stops and says the scene was deleted, as it already does for a scene you saved or changed.
+- **A long list of changes scrolls in its own box on the phone**, so the cancel and put-it-back buttons stay near. When the list is longer than the box, a line under it says so until you have scrolled to the end. The window on the computer says the same.
+- **A number that holds a hidden character** is no longer used for the alarm that rings (snooze).
+
 ### Your own sound in the four profiles
 
 - **Film, Music, Late and Party can hold your own sound.** `sonostune save music` (or the row of four names under **Save this sound**, or the name typed in the box) asks nothing on the command line and asks first in the window. The four stay where they are with the same names. Only the sound behind the name changes, for all rooms, in the buttons on Playing, automatic rules, `--for`, the small remote, the app icon, backups and shared profiles.

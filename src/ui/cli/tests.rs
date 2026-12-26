@@ -1732,3 +1732,19 @@ fn the_hints_under_the_list_of_rooms_are_read_back_for_every_room_name() {
         }
     }
 }
+
+#[test]
+fn a_printed_alarm_command_for_a_number_with_a_dash_reads_back_as_that_number() {
+    use crate::app::regroup;
+    for id in ["-5", "--help", "-x"] {
+        for head in ["sonostune alarm remove", "sonostune alarm on", "sonostune alarm off", "sonostune --room 'Den' alarm edit"] {
+            let line = regroup::line(head, id, "", regroup::quoted);
+            // a shell takes the quotes away: here nothing is quoted, only spaces split
+            let words = line.replace('\'', "");
+            let parsed = Cli::try_parse_from(words.split(' ')).map(|c| c.command);
+            let Ok(Some(Cmd::More(MoreCmd::Alarm { action: Some(action) }))) = parsed else { panic!("{line}: not an alarm command") };
+            let (AlarmCmd::Remove { id: got } | AlarmCmd::On { id: got } | AlarmCmd::Off { id: got } | AlarmCmd::Edit { id: got, .. }) = action else { panic!("{line}: not the command that was printed") };
+            assert_eq!(got, id, "{line}");
+        }
+    }
+}
