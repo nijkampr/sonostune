@@ -225,8 +225,12 @@ pub(super) fn look_inside(sp: &UpnpSpeaker, query: &str) -> R<(usize, Inside)> {
 
 /// The songs of a playlist, numbered, with a note when only the first part is there.
 pub(super) fn inside_table(inside: &Inside) -> String {
-    if inside.songs.is_empty() {
+    if inside.is_empty() {
         return format!("{}\n", inside.empty_note());
+    }
+    if inside.songs.is_empty() {
+        // none could be read, though the speaker says there are some: the notes say why
+        return inside.notes().iter().map(|n| format!("{n}\n")).collect();
     }
     let n_w = inside.songs.len().to_string().len();
     let title_w = inside.songs.iter().map(|s| s.title.chars().count()).max().unwrap_or(5).min(48);

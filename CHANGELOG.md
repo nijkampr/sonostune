@@ -7,10 +7,10 @@ What changed in each version of sonostune, in plain words. The newest version is
 ### Look inside a Sonos playlist, and filter the favourites
 
 - **`sonostune playlists Friday` shows the songs in a Sonos playlist.** Give its number or its name. You get number, title and artist for each song, and `--json` has the same with `total`, `left_out` and `more`. It only reads: nothing plays and nothing changes.
-- **The window and the phone have Look inside.** Open Queue on a Sonos playlist on the Favourites page and tap Look inside. The songs come under the playlist, and Close the list puts them away. Leaving the page stops the read.
-- **A long playlist shows its first part and says so.** At most 500 songs are read, for no more than 20 seconds. An empty playlist, one that is gone, a failed read and a slow speaker each say what to do.
+- **The window and the phone have Look inside.** Open Queue on a Sonos playlist on the Favourites page and tap Look inside. The songs come under the playlist, 50 at a time with a count and Show more songs. Close the list sits right under the first line and leaves the playlist in view. A second tap on Queue closes the songs too. Leaving the page stops the read.
+- **A long playlist shows what was read and says so.** At most 500 songs are read, for no more than 20 seconds. When the speaker stops giving songs early, or a later part can't be read, the songs read are kept with a note, and `more` is true in `--json`. An empty playlist, one that is gone, a failed first read and a slow speaker each say what to do.
 - **A playlist from a music service has no Look inside.** The speaker keeps only its address, not its songs, so there is nothing to read without signing in to the service.
-- **The Favourites page has a filter box from ten favourites and playlists on.** Type part of a name and only the matches stay, whatever the capital letters (accents do count). When nothing matches it says so and offers Clear the filter. The numbers that `play --favourite` takes do not change.
+- **The Favourites page has a filter box from ten favourites and playlists on.** Type part of a name and only the matches stay, whatever the capital letters and accents (`cafe` finds `Café`). When nothing matches it says so and offers Clear the filter. The numbers that `play --favourite` takes do not change.
 
 ### Smaller fixes
 

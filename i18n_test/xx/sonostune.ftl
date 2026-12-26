@@ -7339,8 +7339,8 @@ window-gather-stays-cut-short = xx: Something that was cut short has left { $roo
 # { $title } is a favourite from a music service: the speaker doesn't keep its songs.
 inside-not-sonos = xx: "{ $title }" comes from a music service, so the speaker doesn't know which songs are in it. Play it to hear it, or open it in the music service's own app.
 
-# { $title } is the playlist's name. Said when the speaker's list no longer has it.
-inside-gone = xx: The Sonos playlist "{ $title }" is not on the speaker any more. Read the list of playlists again to see what is there now.
+# { $title } is the playlist's name. { $next } is what to do, a whole sentence. Said when the speaker's list no longer has it.
+inside-gone = xx: The Sonos playlist "{ $title }" is not on the speaker any more. { $next }
 
 # { $title } is the playlist's name. { $why } is the reason from the speaker.
 inside-cant-read = xx: Couldn't read the songs in "{ $title }" ({ $why }). Try again in a moment.
@@ -7388,7 +7388,21 @@ window-inside-close-about = xx: Close the songs in { $title }
 # { $number } is the place of the song in the playlist. { $title } is the song's title.
 window-inside-song = xx: { $number }. { $title }
 window-filter-hint = xx: filter by name
-window-filter-tip = xx: Type part of a name to show only the favourites and playlists that have it in their name. Capital letters don't matter.
+window-filter-tip = xx: Type part of a name to show only the favourites and playlists that have it in their name. Capital letters and accents don't matter.
 # { $query } is what the person typed.
 window-filter-none = xx: Nothing here is called "{ $query }".
 window-filter-clear = xx: Clear the filter
+
+# { $command } is the command to run again. The second sentence of inside-gone on the command line.
+inside-gone-next-command = xx: Run { $command } again to see what is there now.
+# { $button } is the name of the button that reads the lists again. The second sentence of inside-gone in the window.
+inside-gone-next-window = xx: Press '{ $button }' to see what is there now.
+# { $shown } is how many songs were read, { $total } how many the speaker says there are. The speaker gave no more songs than these.
+inside-short = xx: The speaker stopped after { $shown } of { $total } songs. Try again in a moment, or open the Sonos app to see the rest.
+# { $shown } is how many songs were read, { $total } how many the speaker says there are. A later part could not be read.
+inside-failed-later = xx: Showing { $shown } of { $total } songs. The rest couldn't be read. Try again in a moment.
+window-inside-more = xx: Show more songs
+# { $title } is a playlist name.
+window-inside-more-about = xx: Show more songs from { $title }
+# { $shown } is how many songs are on the page now, { $total } how many were read.
+window-inside-shown = xx: { $shown } of { $total } songs shown

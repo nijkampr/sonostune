@@ -115,16 +115,16 @@ The window has a Favourites tab with a play button for each one, and a button to
 
 ### Look inside a playlist
 
-`sonostune playlists Friday` shows the songs in a Sonos playlist, numbered, with the artist. It only reads: nothing is played, renamed, changed or deleted. In the window, open **Queue** on a Sonos playlist and tap **Look inside**; the songs come under the playlist, and **Close the list** puts them away.
+`sonostune playlists Friday` shows the songs in a Sonos playlist, numbered, with the artist. It only reads: nothing is played, renamed, changed or deleted. In the window, open **Queue** on a Sonos playlist and tap **Look inside**; the songs come under the playlist, and **Close the list**, right under the first line, puts them away. The page shows 50 songs at a time with a count ("50 of 120 songs shown") and **Show more songs** for the next 50. A second tap on **Queue** closes the songs together with the actions.
 
-- **Only the first part of a long one.** At most 500 songs are read, a page at a time, and for no more than 20 seconds. When the playlist is longer, or the speaker is slow, the first part is shown and the answer says how many there are in all.
-- **An empty playlist, a playlist that is gone, a speaker that says no and a speaker that is slow** each get a sentence that says what to do (add songs in the Sonos app, read the list of playlists again, try again).
+- **Only part of a long one.** At most 500 songs are read, a page at a time, and for no more than 20 seconds. When fewer songs were read than the speaker says there are (the playlist is longer, the speaker is slow, it stopped giving songs, or a later part could not be read) the songs read are shown and the answer says how many there are in all and why the rest is missing. Only when the very first part can't be read is it an error. In `--json`, `more` is true in all these cases.
+- **An empty playlist, a playlist that is gone, a speaker that says no and a speaker that is slow** each get a sentence that says what to do (add songs in the Sonos app, run `sonostune playlists` again (the window names its own Read the list again button), try again).
 - **Only Sonos playlists.** A favourite that is a playlist from a music service (Spotify and so on) can't be opened: the speaker keeps its address, not its songs, and we never sign in to a service. Those have no Look inside. A favourite that points at a Sonos playlist can be opened.
 - Not tried on a real speaker yet. The tests run against a fake speaker.
 
 ### Filter the favourites
 
-From ten favourites and playlists on the page, a box says **filter by name**. Type part of a name and only the favourites and playlists with it in their name stay, whatever the capital letters. Accents count: `cafe` does not find `Café`. When nothing matches the page says so and offers **Clear the filter**. Filtering changes no number: `play --favourite 7` is the seventh favourite in `sonostune favourites` whatever the window shows.
+From ten favourites and playlists on the page, a box says **filter by name**. Type part of a name and only the favourites and playlists with it in their name stay, whatever the capital letters and accents: `cafe` finds `Café` and `strasse` finds `Straße`. When nothing matches the page says so and offers **Clear the filter**. Filtering changes no number: `play --favourite 7` is the seventh favourite in `sonostune favourites` whatever the window shows.
 
 ### Put it in the queue without stopping the music
 

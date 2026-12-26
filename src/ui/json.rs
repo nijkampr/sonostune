@@ -2336,9 +2336,9 @@ mod tests {
 
     #[test]
     fn the_songs_in_a_playlist_have_numbers_and_say_when_it_is_only_the_first_part() {
-        use crate::app::inside::{Inside, Song};
+        use crate::app::inside::{Cut, Inside, Song};
         let song = |n: usize, title: &str, artist: &str| Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
-        let mut i = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: 2, left_out: 0, more: false };
+        let mut i = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: 2, left_out: 0, more: false, cut: Cut::Limit };
         assert_eq!(
             super::inside(3, &i),
             r#"{"version":1,"playlist":{"number":3,"id":"SQ:5","title":"Friday"},"songs":[{"number":1,"title":"Blue Monday","artist":"New Order","album":null},{"number":2,"title":"Heroes","artist":null,"album":null}],"total":2,"left_out":0,"more":false}"#
@@ -2347,6 +2347,24 @@ mod tests {
         assert!(super::inside(3, &i).contains(r#""songs":[]"#));
         i.more = true;
         assert!(super::inside(3, &i).ends_with(r#""more":true}"#));
+    }
+
+    #[test]
+    fn a_playlist_cut_short_by_a_later_failure_or_an_early_end_says_more_in_json() {
+        use crate::app::fakes::FakeSpeaker;
+        use crate::app::inside::{look, WITHIN};
+        use crate::domain::library::{Entry, Kind};
+        for says_no in [true, false] {
+            let sp = FakeSpeaker::new();
+            let song = |n: usize| Entry { id: format!("S:{n}"), title: format!("Song {n}"), uri: format!("x-file-cifs://nas/{n}.mp3"), kind: Kind::Song, ..Default::default() };
+            sp.put_library("SQ:1", (1..=250).map(song).collect());
+            sp.list_at_most(100);
+            sp.cut_list("SQ:1", 100, says_no);
+            let pl = Entry { id: "SQ:1".into(), title: "Friday".into(), kind: Kind::Playlist, ..Default::default() };
+            let i = look(&sp, &pl, WITHIN, &|| false).unwrap();
+            let line = super::inside(1, &i);
+            assert!(line.contains(r#""total":250"#) && line.ends_with(r#""more":true}"#), "{line}");
+        }
     }
 
     #[test]

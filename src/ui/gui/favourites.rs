@@ -86,6 +86,8 @@ struct Picked {
     toggled: Option<(String, String)>,
     look: Option<Entry>,
     close_look: bool,
+    /// "Show more songs" was pressed.
+    more_songs: bool,
 }
 
 /// The answer of one look inside a playlist, with which look it is the answer to.
@@ -122,6 +124,8 @@ struct Looking {
     /// Set when the read is no longer wanted: it stops before its next page.
     stop: Arc<AtomicBool>,
     seen: Seen,
+    /// How many of the songs read are on the page: `inside::SHOW` at first, then more each time Show more songs is pressed.
+    shown: usize,
 }
 
 type LeadOf = Arc<dyn Fn(&Arc<dyn Device>) -> crate::R<(Arc<dyn Device>, crate::app::leader::Lead)> + Send + Sync>;
@@ -145,6 +149,8 @@ pub struct Favourites {
     ended: bool,
     /// The favourite whose Queue actions are open (its id and address), one at a time. Kept by id, so it stays on the same favourite when the list is read again.
     open: Option<(String, String)>,
+    /// A row that was just closed (its songs, or its Queue actions): it is scrolled into view once, so the person is not left far below it.
+    bring: Option<(String, String)>,
     /// The name of what is being added now. While it is, the two actions are dimmed and a tap on them does nothing, so a double tap adds once.
     adding: Option<String>,
     /// What the filter box holds: only the favourites and playlists with it in their name are shown (the same numbers they have in the lists).
@@ -175,6 +181,10 @@ impl Favourites {
         }
         let entry = |n: usize, title: &str, kind: Kind| Entry { id: format!("FV:2/{n}"), title: title.into(), uri: if kind == Kind::Radio { format!("x-sonosapi-stream:s{n}") } else { format!("x-rincon-cpcontainer:{n}") }, kind, ..Default::default() };
         self.list = Some(vec![entry(1, "Radio 2", Kind::Radio), entry(2, "Sunday morning, the long mix of slow songs for a rainy day", Kind::Playlist), entry(3, "Night Shift", Kind::Album)]);
+        // `lists`: one favourite only, so the playlists are near the top even at the largest text
+        if looks.iter().any(|l| l == "lists") {
+            self.list = Some(vec![entry(1, "Radio 2", Kind::Radio)]);
+        }
         // `many`: twenty, most with long names (for the computer's tab)
         if looks.iter().any(|l| l == "many") {
             let kinds = [Kind::Radio, Kind::Playlist, Kind::Album];
@@ -196,14 +206,14 @@ impl Favourites {
         if looks.iter().any(|l| l == "queue") {
             self.open = Some(("FV:2/2".into(), "x-rincon-cpcontainer:2".into()));
         }
-        // `inside`: the songs of the first Sonos playlist are open (with `part` only the first part of a long one, `empty`, `failed` or `reading`);
+        // `inside`: the songs of the first Sonos playlist are open (with `part` 120 songs of a long one, `three` with only three of them on the page so the count and Show more are in the picture, `empty`, `failed` or `reading`);
         // `filter`: the filter box holds "night" (with `none` words nothing has)
         if looks.iter().any(|l| l == "inside") {
             let song = |n: usize, title: &str, artist: &str| inside::Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
             let mut songs = vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "David Bowie"), song(3, "A song with a very long title that goes on and on across the whole screen", "An artist with a long name too")];
-            let mut found = Inside { id: "SQ:1".into(), title: "Friday night".into(), songs: Vec::new(), total: 3, left_out: 0, more: false };
+            let mut found = Inside { id: "SQ:1".into(), title: "Friday night".into(), songs: Vec::new(), total: 3, left_out: 0, more: false, cut: inside::Cut::Limit };
             if looks.iter().any(|l| l == "part") {
-                songs = (1..=12).map(|n| song(n, &format!("Song number {n}"), "Some artist")).collect();
+                songs = (1..=120).map(|n| song(n, &format!("Song number {n}"), "Some artist")).collect();
                 (found.total, found.more) = (640, true);
             }
             if !looks.iter().any(|l| l == "empty") {
@@ -217,7 +227,11 @@ impl Favourites {
                 Seen::Songs(found)
             };
             self.open = Some(("SQ:1".into(), "x-rincon-playlist:RINCON_1#SQ:1".into()));
-            self.looking = Some(Looking { key: ("SQ:1".into(), "x-rincon-playlist:RINCON_1#SQ:1".into()), title: "Friday night".into(), serial: self.looks, stop: Arc::new(AtomicBool::new(false)), seen });
+            // `scroll`: the page is scrolled to the playlist's row, as closing the songs does
+            if looks.iter().any(|l| l == "scroll") {
+                self.bring = self.open.clone();
+            }
+            self.looking = Some(Looking { key: ("SQ:1".into(), "x-rincon-playlist:RINCON_1#SQ:1".into()), title: "Friday night".into(), serial: self.looks, stop: Arc::new(AtomicBool::new(false)), seen, shown: if looks.iter().any(|l| l == "three") { 3 } else { inside::SHOW } });
         }
         if looks.iter().any(|l| l == "filter") {
             self.query = if looks.iter().any(|l| l == "none") { "zzz".into() } else { "Favourite 1".into() };
@@ -295,7 +309,7 @@ impl Favourites {
 
     fn from_parts(list_rx: Receiver<Found>, job_tx: Sender<Job>, said_rx: Receiver<Said>, sp: Arc<dyn Device>, ctx: egui::Context) -> Favourites {
         let (look_tx, look_rx) = channel();
-        Favourites { list: None, problem: None, playlists: None, playlists_problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, adding: None, query: String::new(), looking: None, looks: 0, look_tx, look_rx, sp, ctx, drawn: true }
+        Favourites { list: None, problem: None, playlists: None, playlists_problem: None, list_rx, job_tx, said_rx, ask: None, asking: Default::default(), ended: false, open: None, bring: None, adding: None, query: String::new(), looking: None, looks: 0, look_tx, look_rx, sp, ctx, drawn: true }
     }
 
     /// The read of the songs in a playlist is no longer wanted.
@@ -305,16 +319,23 @@ impl Favourites {
         }
     }
 
+    /// The songs stay open only under the row that is open: when that row closes, or another one opens, the look ends and its read stops.
+    fn sync_look(&mut self) {
+        if self.looking.as_ref().is_some_and(|l| self.open.as_ref() != Some(&l.key)) {
+            self.stop_look();
+        }
+    }
+
     /// Read the songs of a Sonos playlist on a thread of its own, so the page never waits on the speaker. A look that was open is stopped.
     fn start_look(&mut self, entry: Entry) {
         self.stop_look();
         self.looks += 1;
         let (serial, stop) = (self.looks, Arc::new(AtomicBool::new(false)));
-        self.looking = Some(Looking { key: (entry.id.clone(), entry.uri.clone()), title: clean_text(&entry.title), serial, stop: stop.clone(), seen: Seen::Reading });
+        self.looking = Some(Looking { key: (entry.id.clone(), entry.uri.clone()), title: clean_text(&entry.title), serial, stop: stop.clone(), seen: Seen::Reading, shown: inside::SHOW });
         let (sp, tx, ctx) = (self.sp.clone(), self.look_tx.clone(), self.ctx.clone());
         thread::spawn(move || {
             let _ended = LookEnded(tx.clone(), serial);
-            let answer = inside::look(&*sp, &entry, inside::WITHIN, &|| stop.load(Ordering::SeqCst)).map_err(|e| e.to_string());
+            let answer = inside::look(&*sp, &entry, inside::WITHIN, &|| stop.load(Ordering::SeqCst)).map_err(|e| e.downcast_ref::<inside::Gone>().map_or_else(|| e.to_string(), |g| g.in_window()));
             if !stop.load(Ordering::SeqCst) {
                 let _ = tx.send(Looked { serial, answer });
                 ctx.request_repaint();
@@ -368,6 +389,7 @@ impl Favourites {
                     self.adding = None;
                     if n.is_ok() {
                         self.open = None;
+                        self.sync_look();
                     }
                     notes.push(n);
                 }
@@ -430,7 +452,7 @@ impl Favourites {
             // the box above has Clear the filter
             ui.add(egui::Label::new(prose_sized(msg!("window-filter-none", query = clean_text(&self.query)), 12.0).color(PAPER)).wrap());
         }
-        rows(ui, &shown, &self.open, &self.adding, self.looking.as_ref(), &mut picked);
+        rows(ui, &shown, &self.open, &self.adding, self.looking.as_ref(), self.bring.as_ref(), &mut picked);
         // the playlists come after the favourites: a quiet line says so the first time (a reload keeps what is shown, and says nothing)
         if self.playlists.is_none() && self.playlists_problem.is_none() && !self.ended {
             ui.add_space(6.0);
@@ -442,22 +464,35 @@ impl Favourites {
             ui.add_space(16.0);
             super::theme::first_section(ui);
             super::theme::section_with_gap(ui, &msg!("window-section-playlists"), None, 0.0);
-            rows(ui, &shown_playlists, &self.open, &self.adding, self.looking.as_ref(), &mut picked);
+            rows(ui, &shown_playlists, &self.open, &self.adding, self.looking.as_ref(), self.bring.as_ref(), &mut picked);
         }
         if let (Some(p), None) = (&self.playlists_problem, &self.problem) {
             ui.add_space(6.0);
             // the page's own button below reads both lists again, and the line names it
             ui.label(prose_sized(msg!("window-playlists-cant-read", button = msg!("window-phone-favourites-reload")), 12.0).color(PAPER)).on_hover_text(p);
         }
-        let Picked { play, add, toggled, look, close_look } = picked;
+        self.bring = None;
+        let Picked { play, add, toggled, look, close_look, more_songs } = picked;
         if close_look {
+            // the row stays where it is: what was under it goes, and the page is scrolled to the row if it would leave it out of sight
+            self.bring = self.looking.as_ref().map(|l| l.key.clone());
             self.stop_look();
+        }
+        if more_songs {
+            if let Some(l) = self.looking.as_mut() {
+                l.shown += inside::SHOW;
+            }
         }
         if let Some(e) = look {
             self.start_look(e);
         }
         if let Some(key) = toggled {
-            self.open = if self.open.as_ref() == Some(&key) { None } else { Some(key) };
+            // a second tap on Queue closes the row with everything under it, the songs too
+            self.open = if self.open.as_ref() == Some(&key) { None } else { Some(key.clone()) };
+            if self.open.is_none() {
+                self.bring = Some(key);
+            }
+            self.sync_look();
         }
         // the question over the page, opened once when the speaker says a favourite would replace the queue
         let mut agreed = None;
@@ -528,7 +563,7 @@ fn filter_box(ui: &mut egui::Ui, query: &mut String) {
 }
 
 /// The rows of one list: a name with its kind under it, Play at the right, and for what can wait in the queue the quiet Queue word with its two actions.
-fn rows(ui: &mut egui::Ui, list: &[&Entry], open: &Option<(String, String)>, adding: &Option<String>, looking: Option<&Looking>, out: &mut Picked) {
+fn rows(ui: &mut egui::Ui, list: &[&Entry], open: &Option<(String, String)>, adding: &Option<String>, looking: Option<&Looking>, bring: Option<&(String, String)>, out: &mut Picked) {
     use super::phone_widgets as w;
     let idle = adding.is_none();
     for e in list {
@@ -548,6 +583,9 @@ fn rows(ui: &mut egui::Ui, list: &[&Entry], open: &Option<(String, String)>, add
         let here = looking.filter(|l| l.key == key);
         let queue_about = msg!("window-phone-favourite-queue-about", title = title.as_str());
         let (r1, r2, _) = w::name_detail_two_actions(ui, &title, e.kind.label(), (&msg!("window-play"), &about), (&msg!("window-favourite-queue"), &queue_about), open, idle);
+        if bring == Some(&key) {
+            ui.scroll_to_rect(r1.rect.union(r2.rect), None);
+        }
         if r1.on_hover_text(msg!("window-play-tip", title = title.as_str())).clicked() {
             out.play = Some(e.clone());
         }
@@ -591,43 +629,62 @@ fn rows(ui: &mut egui::Ui, list: &[&Entry], open: &Option<(String, String)>, add
     }
 }
 
-/// The songs of a playlist under its row: what is being read, the songs with their numbers and a note when only the first part is there, or
-/// what went wrong and what to do. Close puts it away.
+/// The songs of a playlist under its row: what is being read, or the songs with their numbers, or what went wrong and what to do. Close sits
+/// right under the first line, so a long list never leaves it far away. The songs come in parts of `inside::SHOW` in the page itself (no box
+/// of its own to scroll in), with a count and Show more songs under them, and a note when only part of the playlist was read.
 fn songs_under(ui: &mut egui::Ui, e: &Entry, l: &Looking, out: &mut Picked) {
     use super::phone_widgets as w;
     ui.add_space(4.0);
     let muted = |t: String| egui::Label::new(prose_sized(t, 12.0).color(super::theme::MUTED)).wrap();
+    let close = |ui: &mut egui::Ui, out: &mut Picked| {
+        if w::text_action_about(ui, &msg!("window-inside-close"), &msg!("window-inside-close-about", title = l.title.as_str())).clicked() {
+            out.close_look = true;
+        }
+    };
     match &l.seen {
         Seen::Reading => {
             ui.add(muted(msg!("window-inside-reading", title = l.title.as_str())));
+            close(ui, out);
         }
         Seen::Failed(why) => {
             ui.add(egui::Label::new(prose_sized(why.as_str(), 12.0).color(PAPER)).wrap());
-            if w::text_action_about(ui, &msg!("window-try-again"), &msg!("window-inside-look-about", title = l.title.as_str())).clicked() {
-                out.look = Some(e.clone());
-            }
+            ui.horizontal_wrapped(|ui| {
+                ui.spacing_mut().item_spacing.x = 16.0;
+                if w::text_action_about(ui, &msg!("window-try-again"), &msg!("window-inside-look-about", title = l.title.as_str())).clicked() {
+                    out.look = Some(e.clone());
+                }
+                close(ui, out);
+            });
         }
         Seen::Songs(i) => {
-            if i.songs.is_empty() {
+            if i.is_empty() {
                 ui.add(egui::Label::new(prose_sized(i.empty_note(), 12.0).color(PAPER)).wrap());
+                close(ui, out);
             } else {
-                ui.add(muted(i.heading()));
+                if !i.songs.is_empty() {
+                    ui.add(muted(i.heading()));
+                }
+                close(ui, out);
                 ui.add_space(2.0);
-                for s in &i.songs {
+                let shown = l.shown.min(i.songs.len());
+                for s in &i.songs[..shown] {
                     ui.add(egui::Label::new(prose_sized(msg!("window-inside-song", number = (s.number as i64), title = s.title.as_str()), 14.0).color(PAPER)).wrap());
                     if !s.artist.is_empty() {
                         ui.add(egui::Label::new(mono_sized(s.artist.as_str(), 11.0).color(super::theme::MUTED)).wrap());
                     }
                     ui.add_space(3.0);
                 }
+                if i.songs.len() > inside::SHOW {
+                    ui.add(muted(msg!("window-inside-shown", shown = (shown as i64), total = (i.songs.len() as i64))));
+                }
+                if shown < i.songs.len() && w::text_action_about(ui, &msg!("window-inside-more"), &msg!("window-inside-more-about", title = l.title.as_str())).clicked() {
+                    out.more_songs = true;
+                }
             }
             for note in i.notes() {
                 ui.add(muted(note));
             }
         }
-    }
-    if w::text_action_about(ui, &msg!("window-inside-close"), &msg!("window-inside-close-about", title = l.title.as_str())).clicked() {
-        out.close_look = true;
     }
 }
 
@@ -1509,9 +1566,16 @@ mod tests {
         tap_word(&window, &mut f, "look inside");
         let frame = draw(&window, &mut f);
         assert!(words(&frame).iter().any(|t| t.to_lowercase().contains("reading the songs in mix 1")), "{:?}", words(&frame));
-        // the radio station plays while the songs are still on their way
+        // the radio station plays while the songs are still on their way (the page keeps being drawn, so the look is not given up)
         tap_word(&window, &mut f, "play");
-        let said = wait_for_note(&mut f);
+        let said = loop {
+            draw(&window, &mut f);
+            let said = f.drain();
+            if !said.is_empty() {
+                break said;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        };
         assert!(matches!(said.as_slice(), [Ok(_)]), "{said:?}");
         drop(answer);
         assert!(until_seen(&window, &mut f, &songs_are_in));
@@ -1543,7 +1607,7 @@ mod tests {
         sp.put_library("SQ:2", vec![song(2)]);
         f.start_look(sonos_playlist(1));
         f.start_look(sonos_playlist(2));
-        let old = Inside { id: "SQ:1".into(), title: "Mix 1".into(), songs: vec![], total: 0, left_out: 0, more: false };
+        let old = Inside { id: "SQ:1".into(), title: "Mix 1".into(), songs: vec![], total: 0, left_out: 0, more: false, cut: inside::Cut::Limit };
         let window = narrow::Window::new();
         assert!(until_seen(&window, &mut f, &songs_are_in));
         // the older look answers after the newer one did
@@ -1592,7 +1656,7 @@ mod tests {
         assert!(until_seen(&window, &mut f, &not_reading));
         // (its row is gone from the list, so it shows nothing: what it found is what a row would say)
         let Some(Looking { seen: Seen::Failed(why), .. }) = &f.looking else { panic!("failed") };
-        assert!(why.contains("not on the speaker any more") && why.contains("Read the list of playlists again"), "{why}");
+        assert!(why.contains("not on the speaker any more") && why.contains("Press 'Read the list again'") && !why.contains("sonostune"), "{why}");
         // a speaker that says no
         sp.refuse_list("SQ:2");
         f.start_look(sonos_playlist(2));
@@ -1725,5 +1789,234 @@ mod tests {
             let w = words(&narrow::settled(&narrow::Window::new(), narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den")));
             assert!(w.iter().any(|t| t.to_lowercase().starts_with("xx: 1. song 1")), "{w:?}");
         });
+    }
+
+    /// A page with a playlist whose songs are open, `n` songs long.
+    fn open_playlist(n: usize) -> (Arc<FakeSpeaker>, Favourites, narrow::Window) {
+        let (sp, mut f) = read_both(Some(Vec::new()), Some(vec![sonos_playlist(1), sonos_playlist(2)]));
+        sp.put_library("SQ:1", (1..=n).map(song).collect());
+        let window = narrow::Window::new();
+        tap_word(&window, &mut f, "queue");
+        tap_word(&window, &mut f, "look inside");
+        assert!(until_seen(&window, &mut f, &songs_are_in));
+        (sp, f, window)
+    }
+
+    fn settled_words(window: &narrow::Window, f: &mut Favourites) -> Vec<String> {
+        words(&narrow::settled(window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den")))
+    }
+
+    /// How many songs are on the page (a line like "7. Song 7").
+    fn song_lines(w: &[String]) -> usize {
+        w.iter().filter(|t| t.split_once(". Song ").is_some_and(|(a, b)| a.parse::<usize>().is_ok() && b.parse::<usize>().is_ok())).count()
+    }
+
+    fn y_of(frame: &narrow::Frame, text: &str) -> f32 {
+        frame.words.iter().find(|(_, t)| t.eq_ignore_ascii_case(text)).unwrap_or_else(|| panic!("{text}: {:?}", frame.words)).0.top()
+    }
+
+    #[test]
+    fn close_sits_right_under_the_heading_above_the_songs() {
+        let (_sp, mut f, window) = open_playlist(120);
+        let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let (heading, close, first) = (y_of(&frame, "120 songs in \"Mix 1\":"), y_of(&frame, "close the list"), y_of(&frame, "1. Song 1"));
+        assert!(heading < close && close < first, "{heading} {close} {first}");
+        assert!(first - heading < 120.0, "Close is within a screen of the top of the list: {heading} {first}");
+        // the same while it is read, when it failed and when it is empty
+        let reading = Looking { seen: Seen::Reading, ..f.looking.take().unwrap() };
+        f.looking = Some(reading);
+        assert!(settled_words(&window, &mut f).iter().any(|t| t.eq_ignore_ascii_case("close the list")));
+    }
+
+    #[test]
+    fn the_songs_come_in_parts_of_fifty_with_a_count_and_show_more_adds_the_next_part() {
+        let (_sp, mut f, window) = open_playlist(120);
+        let w = settled_words(&window, &mut f);
+        assert_eq!(song_lines(&w), 50, "{w:?}");
+        assert!(w.iter().any(|t| t == "50. Song 50") && !w.iter().any(|t| t == "51. Song 51"));
+        assert!(w.iter().any(|t| t == "50 of 120 songs shown"), "{w:?}");
+        tap_word(&window, &mut f, "show more songs");
+        let w = settled_words(&window, &mut f);
+        assert_eq!(song_lines(&w), 100, "{w:?}");
+        assert!(w.iter().any(|t| t == "100 of 120 songs shown"), "{w:?}");
+        tap_word(&window, &mut f, "show more songs");
+        let w = settled_words(&window, &mut f);
+        assert_eq!(song_lines(&w), 120);
+        assert!(w.iter().any(|t| t == "120 of 120 songs shown"), "{w:?}");
+        assert!(!w.iter().any(|t| t.eq_ignore_ascii_case("show more songs")), "nothing left to show: {w:?}");
+        // a playlist of fifty or fewer has no count and no button
+        let (_sp, mut g, window) = open_playlist(50);
+        let w = settled_words(&window, &mut g);
+        assert_eq!(song_lines(&w), 50);
+        assert!(!w.iter().any(|t| t.contains("songs shown") || t.eq_ignore_ascii_case("show more songs")), "{w:?}");
+    }
+
+    #[test]
+    fn a_new_look_starts_again_at_fifty() {
+        let (_sp, mut f, window) = open_playlist(120);
+        tap_word(&window, &mut f, "show more songs");
+        assert_eq!(song_lines(&settled_words(&window, &mut f)), 100);
+        tap_word(&window, &mut f, "close the list");
+        tap_word(&window, &mut f, "look inside");
+        assert!(until_seen(&window, &mut f, &songs_are_in));
+        assert_eq!(song_lines(&settled_words(&window, &mut f)), 50);
+    }
+
+    #[test]
+    fn a_second_tap_on_queue_closes_the_songs_with_the_actions_and_stops_the_read() {
+        let (_sp, mut f, window) = open_playlist(120);
+        let stop = f.looking.as_ref().unwrap().stop.clone();
+        tap_word(&window, &mut f, "queue");
+        assert!(f.open.is_none() && f.looking.is_none(), "the songs go with the actions");
+        assert!(stop.load(Ordering::SeqCst), "and its read is no longer wanted");
+        let w = settled_words(&window, &mut f);
+        assert!(!w.iter().any(|t| t.eq_ignore_ascii_case("close the list") || t.starts_with("1. Song")), "{w:?}");
+        // Queue again opens the actions, and the songs are not back: Look inside is offered again
+        tap_word(&window, &mut f, "queue");
+        assert!(f.open.is_some() && f.looking.is_none());
+        assert!(settled_words(&window, &mut f).iter().any(|t| t.eq_ignore_ascii_case("look inside")));
+    }
+
+    #[test]
+    fn opening_another_row_closes_the_songs_of_the_first() {
+        let (_sp, mut f, window) = open_playlist(5);
+        let stop = f.looking.as_ref().unwrap().stop.clone();
+        let second = {
+            let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+            frame.words.iter().rfind(|(_, t)| t.eq_ignore_ascii_case("queue")).unwrap().0.center()
+        };
+        tap(&window, &mut f, second);
+        assert_eq!(f.open.as_ref().map(|k| k.0.as_str()), Some("SQ:2"));
+        assert!(f.looking.is_none() && stop.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn adding_to_the_queue_closes_the_row_and_the_songs() {
+        let (_sp, mut f, window) = open_playlist(5);
+        tap_word(&window, &mut f, "add to the queue");
+        let until = Instant::now() + Duration::from_secs(5);
+        while f.open.is_some() && Instant::now() < until {
+            draw(&window, &mut f);
+            f.drain();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert!(f.open.is_none() && f.looking.is_none(), "{:?}", f.open);
+    }
+
+    #[test]
+    fn closing_the_songs_scrolls_the_row_back_into_view_once() {
+        // more rows under the open one, so the page is still long when the songs are gone (a short page would be pulled back by itself)
+        let (sp, mut f) = read_both(Some(Vec::new()), Some((1..=30).map(sonos_playlist).collect()));
+        sp.put_library("SQ:1", (1..=120).map(song).collect());
+        let window = narrow::Window::new();
+        tap_word(&window, &mut f, "queue");
+        tap_word(&window, &mut f, "look inside");
+        assert!(until_seen(&window, &mut f, &songs_are_in));
+        window.context().global_style_mut(|s| s.scroll_animation = egui::style::ScrollAnimation::none());
+        let page = |f: &mut Favourites, offset: Option<f32>, events: Vec<egui::Event>| {
+            window.frame_in(360.0, 640.0, events, &mut |ui| {
+                let mut area = egui::ScrollArea::vertical().id_salt("page");
+                if let Some(o) = offset {
+                    area = area.vertical_scroll_offset(o);
+                }
+                area.show(ui, |ui| f.phone_ui(ui, "Den"));
+            })
+        };
+        let top = page(&mut f, Some(0.0), vec![]);
+        let row = top.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("queue")).unwrap().0;
+        // scrolled so that the row's name is just out of sight and Close is still in view
+        let offset = row.bottom() + 6.0;
+        let seen = page(&mut f, Some(offset), vec![]);
+        let close = seen.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("close the list")).unwrap().0;
+        assert!(close.top() > 0.0 && close.bottom() < 640.0, "Close is in view: {close:?}");
+        assert!(seen.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("queue")).unwrap().0.bottom() < 0.0, "the row is out of sight");
+        let at = close.center();
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        page(&mut f, None, vec![egui::Event::PointerMoved(at)]);
+        page(&mut f, None, vec![button(true)]);
+        page(&mut f, None, vec![button(false)]);
+        assert!(f.looking.is_none() && f.bring.is_some(), "closed, and the row is to be brought into view");
+        let mut last = page(&mut f, None, vec![]);
+        for _ in 0..2 {
+            last = page(&mut f, None, vec![]);
+        }
+        let queue = last.words.iter().find(|(_, t)| t.eq_ignore_ascii_case("queue")).unwrap().0;
+        assert!(queue.top() >= 0.0 && queue.bottom() <= 640.0, "the row is in view again: {queue:?}");
+        assert!(f.bring.is_none(), "once");
+    }
+
+    #[test]
+    fn a_typed_filter_keeps_its_box_and_its_clear_action_when_the_list_gets_short() {
+        let (_sp, mut f) = read_both(Some(many(10)), Some(vec![sonos_playlist(1)]));
+        let window = narrow::Window::new();
+        f.query = "Station".into();
+        assert!(settled_words(&window, &mut f).iter().any(|t| t.eq_ignore_ascii_case("clear the filter")));
+        // a new reading brings fewer than ten in all: the box stays while something is typed in it
+        f.list = Some(many(3));
+        f.playlists = Some(vec![sonos_playlist(1)]);
+        let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let w = words(&frame);
+        assert!(w.iter().any(|t| t == "Station"), "the typed text is still in the box: {w:?}");
+        assert!(w.iter().any(|t| t.eq_ignore_ascii_case("clear the filter")), "{w:?}");
+        tap_word(&window, &mut f, "clear the filter");
+        // cleared, and short: the box goes
+        let w = settled_words(&window, &mut f);
+        assert!(!w.iter().any(|t| t.contains("filter by name") || t.eq_ignore_ascii_case("clear the filter")), "{w:?}");
+    }
+
+    #[test]
+    fn a_name_without_accents_finds_the_one_with_them_in_the_window() {
+        let (_sp, mut f) = read_both(Some(many(10)), Some(vec![sonos_playlist(1)]));
+        f.query = "CAFE".into();
+        let w = settled_words(&narrow::Window::new(), &mut f);
+        assert!(w.iter().any(|t| t == "Café Del Mar") && !w.iter().any(|t| t == "Station 1"), "{w:?}");
+    }
+
+    #[test]
+    fn a_later_part_that_could_not_be_read_shows_the_songs_read_with_a_note() {
+        let (sp, mut f) = read_both(Some(Vec::new()), Some(vec![sonos_playlist(1)]));
+        sp.put_library("SQ:1", (1..=250).map(song).collect());
+        sp.list_at_most(100);
+        sp.cut_list("SQ:1", 100, true);
+        let window = narrow::Window::new();
+        tap_word(&window, &mut f, "queue");
+        tap_word(&window, &mut f, "look inside");
+        assert!(until_seen(&window, &mut f, &songs_are_in));
+        let frame = narrow::settled(&window, narrow::WIDTH, &mut |ui| f.phone_ui(ui, "Den"));
+        let w = words(&frame);
+        assert_eq!(song_lines(&w), 50, "{w:?}");
+        assert!(w.iter().any(|t| t.contains("Showing 100 of 250 songs") && t.contains("couldn't be read") && t.contains("Try again")), "{w:?}");
+        assert_eq!(narrow::problem(&frame), None);
+        // a first part that fails is an error with a try again, no songs
+        let (sp, mut g) = read_both(Some(Vec::new()), Some(vec![sonos_playlist(1)]));
+        sp.put_library("SQ:1", (1..=250).map(song).collect());
+        sp.cut_list("SQ:1", 0, true);
+        tap_word(&window, &mut g, "queue");
+        tap_word(&window, &mut g, "look inside");
+        assert!(until_seen(&window, &mut g, &not_reading));
+        let w = settled_words(&window, &mut g);
+        assert!(w.iter().any(|t| t.eq_ignore_ascii_case("try again")) && song_lines(&w) == 0, "{w:?}");
+    }
+
+    /// What a frame costs with everything shown: not asserted, run with `--ignored --nocapture`.
+    #[test]
+    #[ignore]
+    fn what_a_frame_costs_with_five_hundred_songs() {
+        let (_sp, mut f, window) = open_playlist(500);
+        // a window tall enough for all of it, so every song is laid out and drawn
+        let tall = |f: &mut Favourites| window.frame_in(360.0, 60000.0, vec![], &mut |ui| f.phone_ui(ui, "Den"));
+        let time = |f: &mut Favourites| {
+            tall(f);
+            let t = Instant::now();
+            for _ in 0..20 {
+                tall(f);
+            }
+            t.elapsed() / 20
+        };
+        let first = time(&mut f);
+        f.looking.as_mut().unwrap().shown = 500;
+        assert_eq!(song_lines(&words(&tall(&mut f))), 500);
+        let all = time(&mut f);
+        eprintln!("FRAME 50 songs: {first:?}, 500 songs: {all:?}");
     }
 }

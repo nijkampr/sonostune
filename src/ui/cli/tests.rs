@@ -1122,13 +1122,13 @@ fn the_list_of_favourites_is_numbered_and_says_what_each_is() {
 
 #[test]
 fn a_playlist_can_be_named_to_see_its_songs_and_what_is_shown_is_numbered_with_a_note_for_a_part() {
-    use crate::app::inside::{Inside, Song};
+    use crate::app::inside::{Cut, Inside, Song};
     let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
     assert!(matches!(p(&["playlists", "Friday"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w) })) if w == "Friday"));
     assert!(matches!(p(&["playlists", "2"]).unwrap().command, Some(Cmd::More(MoreCmd::Playlists { which: Some(w) })) if w == "2"));
     assert!(p(&["playlists", "a", "b"]).is_err());
     let song = |n: usize, title: &str, artist: &str| Song { number: n, title: title.into(), artist: artist.into(), album: String::new() };
-    let mut inside = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: 2, left_out: 0, more: false };
+    let mut inside = Inside { id: "SQ:5".into(), title: "Friday".into(), songs: vec![song(1, "Blue Monday", "New Order"), song(2, "Heroes", "")], total: 2, left_out: 0, more: false, cut: Cut::Limit };
     let t = inside_table(&inside);
     let lines: Vec<&str> = t.lines().collect();
     assert_eq!(lines[0], "2 songs in \"Friday\":");
@@ -1141,6 +1141,10 @@ fn a_playlist_can_be_named_to_see_its_songs_and_what_is_shown_is_numbered_with_a
     assert!(t.contains("Showing the first 2 of 640 songs"), "{t}");
     // an empty playlist says so and what to do
     inside.songs.clear();
+    // (no songs but the speaker says there are 640 is not an empty playlist)
+    assert!(!inside_table(&inside).contains("has no songs in it") && inside_table(&inside).contains("640"), "{}", inside_table(&inside));
+    inside.more = false;
+    inside.total = 0;
     assert!(inside_table(&inside).contains("has no songs in it") && inside_table(&inside).contains("Sonos app"));
     crate::i18n::tests::in_language("xx", || {
         inside.songs = vec![song(1, "A", "B")];

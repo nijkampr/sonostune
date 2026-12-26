@@ -8,6 +8,7 @@
 
 use super::favourites::{playlists, PLAYLISTS};
 use super::ports::Speaker;
+use crate::domain::fold::fold;
 use crate::domain::library::Entry;
 use crate::domain::now::clean_text;
 use crate::i18n::msg;
@@ -18,6 +19,8 @@ use std::time::{Duration, Instant};
 const PAGE: usize = 100;
 /// The most songs we read from one playlist (the speaker's queue holds 1000).
 pub const MOST: usize = 500;
+/// How many songs the window puts on the page at first, and how many more each "Show more songs" adds.
+pub const SHOW: usize = 50;
 /// The longest we keep reading one playlist.
 pub const WITHIN: Duration = Duration::from_secs(20);
 
@@ -42,9 +45,42 @@ pub struct Inside {
     pub total: usize,
     /// Entries the speaker listed that can't be shown (no address to play).
     pub left_out: usize,
-    /// Only the first part is here: the playlist is longer than we read, or the speaker was slow.
+    /// Only part of it is here: fewer songs were read than the speaker says there are. `cut` says why.
     pub more: bool,
+    pub cut: Cut,
 }
+
+/// Why the read ended before the last song.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Cut {
+    /// The most songs, or the time, was reached.
+    Limit,
+    /// The speaker stopped giving songs, though it said there were more.
+    Short,
+    /// A later part could not be read.
+    Failed,
+}
+
+/// The playlist is not on the speaker any more. The words for what to do next depend on where it is said: the command line names the
+/// command to run again, the window names its own button, so the window turns this into its own text with `in_window`.
+#[derive(Debug)]
+pub struct Gone {
+    pub title: String,
+}
+
+impl Gone {
+    pub fn in_window(&self) -> String {
+        msg!("inside-gone", title = self.title.as_str(), next = msg!("inside-gone-next-window", button = msg!("window-phone-favourites-reload")))
+    }
+}
+
+impl std::fmt::Display for Gone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&msg!("inside-gone", title = self.title.as_str(), next = msg!("inside-gone-next-command", command = "sonostune playlists")))
+    }
+}
+
+impl std::error::Error for Gone {}
 
 /// The speaker's id of the Sonos playlist an entry is, when it is one: an entry of the playlists list (`SQ:5`), or a favourite that
 /// points at one. A favourite from a streaming service has none: its songs are not on the speaker.
@@ -67,6 +103,11 @@ impl Inside {
         msg!("inside-heading", title = self.title.as_str(), count = (self.songs.len() as i64))
     }
 
+    /// Nothing to show and nothing missing: an empty playlist. (No songs with more said to be there is not empty: the notes say so.)
+    pub fn is_empty(&self) -> bool {
+        self.songs.is_empty() && !self.more
+    }
+
     /// What to say when there are no songs to show: an empty playlist.
     pub fn empty_note(&self) -> String {
         msg!("inside-empty", title = self.title.as_str())
@@ -76,7 +117,12 @@ impl Inside {
     pub fn notes(&self) -> Vec<String> {
         let mut notes = Vec::new();
         if self.more {
-            notes.push(msg!("inside-first-part", shown = (self.songs.len() as i64), total = (self.total as i64)));
+            let (shown, total) = (self.songs.len() as i64, self.total as i64);
+            notes.push(match self.cut {
+                Cut::Limit => msg!("inside-first-part", shown = shown, total = total),
+                Cut::Short => msg!("inside-short", shown = shown, total = total),
+                Cut::Failed => msg!("inside-failed-later", shown = shown, total = total),
+            });
         }
         if self.left_out > 0 {
             notes.push(msg!("inside-left-out", count = (self.left_out as i64)));
@@ -92,7 +138,7 @@ pub fn look(sp: &dyn Speaker, entry: &Entry, within: Duration, stop: &dyn Fn() -
     let title = clean_text(&entry.title);
     let id = playlist_id(entry).ok_or_else(|| msg!("inside-not-sonos", title = title.as_str()))?;
     let until = Instant::now() + within;
-    let mut inside = Inside { id: id.clone(), title: title.clone(), songs: Vec::new(), total: 0, left_out: 0, more: false };
+    let mut inside = Inside { id: id.clone(), title: title.clone(), songs: Vec::new(), total: 0, left_out: 0, more: false, cut: Cut::Limit };
     let mut start = 0;
     loop {
         if stop() {
@@ -100,7 +146,12 @@ pub fn look(sp: &dyn Speaker, entry: &Entry, within: Duration, stop: &dyn Fn() -
         }
         let page = match sp.browse(&id, start, PAGE.min(MOST - start)) {
             Ok(p) => p,
-            Err(e) => return Err(failed(sp, &id, &title, &*e, until, stop)),
+            // the first part can't be read: that is an error. A later part: the songs read so far are shown, with a note that the rest is missing
+            Err(e) if start == 0 || stop() => return Err(failed(sp, &id, &title, &*e, until, stop)),
+            Err(_) => {
+                inside.cut = Cut::Failed;
+                break;
+            }
         };
         inside.total = page.total;
         inside.left_out += page.returned.saturating_sub(page.entries.len());
@@ -111,17 +162,23 @@ pub fn look(sp: &dyn Speaker, entry: &Entry, within: Duration, stop: &dyn Fn() -
             inside.songs.push(Song { number, title, artist: named(&e.artist), album: named(&e.album) });
         }
         start += page.returned;
-        if page.returned == 0 || start >= page.total {
+        if page.returned == 0 {
+            // the speaker says there are more and gives none: what is here is all it gave
+            inside.cut = Cut::Short;
+            break;
+        }
+        if start >= page.total {
             break;
         }
         if start >= MOST || Instant::now() >= until {
-            inside.more = true;
+            inside.cut = Cut::Limit;
             break;
         }
     }
+    inside.more = start < inside.total;
     // an id that is not there answers with nothing on some speakers: an empty answer is checked against the list before it is believed
     if inside.songs.is_empty() && inside.left_out == 0 && gone(sp, &id) {
-        return Err(msg!("inside-gone", title = title.as_str()).into());
+        return Err(Gone { title }.into());
     }
     Ok(inside)
 }
@@ -140,17 +197,17 @@ fn failed(sp: &dyn Speaker, id: &str, title: &str, why: &(dyn std::error::Error 
         return msg!("inside-slow", title = title).into();
     }
     if gone(sp, id) {
-        return msg!("inside-gone", title = title).into();
+        return Gone { title: title.into() }.into();
     }
     let why = clean_text(&why.to_string());
     msg!("inside-cant-read", title = title, why = why.trim_end_matches('.')).into()
 }
 
 /// The entries that have `query` in their name, with the number each has in the whole list (the one `play --favourite` takes), in
-/// order. Capital letters count the same as small ones. An empty query matches everything.
+/// order. Capital letters and accents don't matter (`cafe` finds `Café`). An empty query matches everything.
 pub fn narrowed<'a>(list: &'a [Entry], query: &str) -> Vec<(usize, &'a Entry)> {
-    let query = clean_text(query).to_lowercase();
-    list.iter().enumerate().filter(|(_, e)| query.is_empty() || clean_text(&e.title).to_lowercase().contains(&query)).map(|(i, e)| (i + 1, e)).collect()
+    let query = fold(clean_text(query).trim());
+    list.iter().enumerate().filter(|(_, e)| query.is_empty() || fold(&clean_text(&e.title)).contains(&query)).map(|(i, e)| (i + 1, e)).collect()
 }
 
 /// A list is long enough to want a filter from this many entries on (favourites and playlists together).
@@ -246,7 +303,7 @@ mod tests {
         // the list on screen was read before it was deleted: the speaker no longer lists it, and answers with nothing
         let gone = playlist(7, "Old mix");
         let e = look(&sp, &gone, LONG, &never).unwrap_err().to_string();
-        assert!(e.contains("Old mix") && e.contains("not on the speaker"), "{e}");
+        assert!(e.contains("Old mix") && e.contains("not on the speaker") && e.contains("sonostune playlists"), "{e}");
         // a speaker that says no to a playlist that is gone says the same
         sp.refuse_list("SQ:7");
         let e = look(&sp, &gone, LONG, &never).unwrap_err().to_string();
@@ -332,7 +389,7 @@ mod tests {
 
     #[test]
     fn entries_the_speaker_listed_without_details_are_said_not_numbered() {
-        let inside = Inside { id: "SQ:1".into(), title: "x".into(), songs: vec![], total: 3, left_out: 1, more: false };
+        let inside = Inside { id: "SQ:1".into(), title: "x".into(), songs: vec![], total: 3, left_out: 1, more: false, cut: Cut::Limit };
         let notes = inside.notes();
         assert_eq!(notes.len(), 1);
         assert!(notes[0].contains("One entry"), "{notes:?}");
@@ -347,9 +404,81 @@ mod tests {
         assert_eq!(narrowed(&list, "  NIGHT ").iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 3]);
         assert_eq!(narrowed(&list, "").len(), 4);
         assert!(narrowed(&list, "zzz").is_empty());
-        // capitals are folded, accents are not
-        let cafe = vec![playlist(1, "Café Del Mar")];
-        assert_eq!(narrowed(&cafe, "CAFÉ").len(), 1);
-        assert!(narrowed(&cafe, "cafe").is_empty());
+    }
+
+    #[test]
+    fn narrowing_ignores_accents_both_ways() {
+        let list = vec![playlist(1, "Café Del Mar"), playlist(2, "Straße of Dreams"), playlist(3, "Plain cafe")];
+        assert_eq!(narrowed(&list, "cafe").iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(narrowed(&list, "CAFÉ").iter().map(|(n, _)| *n).collect::<Vec<_>>(), [1, 3]);
+        assert_eq!(narrowed(&list, "strasse").len(), 1);
+        assert!(narrowed(&list, "cafes").is_empty());
+    }
+
+    #[test]
+    fn a_playlist_that_stops_giving_songs_early_is_a_part_and_says_so() {
+        let sp = speaker(250);
+        sp.list_at_most(100);
+        // the speaker says 250 and answers with nothing from the 101st on
+        sp.cut_list("SQ:1", 100, false);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!((inside.songs.len(), inside.total), (100, 250));
+        assert!(inside.more && inside.cut == Cut::Short, "{inside:?}");
+        let note = inside.notes().join(" ");
+        assert!(note.contains("100") && note.contains("250") && note.contains("stopped"), "{note}");
+        assert_eq!(sp.browses().iter().filter(|(id, _, _)| id == "SQ:1").count(), 2, "it stops asking after the empty answer");
+    }
+
+    #[test]
+    fn a_speaker_that_gives_nothing_at_all_for_a_playlist_it_says_has_songs_is_not_an_empty_playlist() {
+        let sp = speaker(5);
+        sp.cut_list("SQ:1", 0, false);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert!(inside.songs.is_empty() && inside.more && !inside.is_empty(), "{inside:?}");
+        assert!(inside.notes()[0].contains('5'), "{:?}", inside.notes());
+        assert!(look(&speaker(0), &playlist(2, "Empty one"), LONG, &never).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_later_part_that_fails_keeps_the_songs_read_and_says_the_rest_is_missing() {
+        let sp = speaker(250);
+        sp.list_at_most(100);
+        sp.cut_list("SQ:1", 100, true);
+        let inside = look(&sp, &playlist(1, "Friday night"), LONG, &never).unwrap();
+        assert_eq!(inside.songs.len(), 100);
+        assert!(inside.more && inside.cut == Cut::Failed, "{inside:?}");
+        let note = inside.notes().join(" ");
+        assert!(note.contains("100") && note.contains("250") && note.contains("couldn't be read") && note.contains("Try again"), "{note}");
+    }
+
+    #[test]
+    fn a_stop_while_a_later_part_fails_is_a_stop_and_the_first_part_failing_is_an_error() {
+        let sp = speaker(250);
+        sp.list_at_most(100);
+        sp.cut_list("SQ:1", 100, true);
+        let calls = std::cell::Cell::new(0);
+        // not asked to stop before the first page and the second page's check, then yes after the second page failed
+        let stop = || {
+            calls.set(calls.get() + 1);
+            calls.get() > 2
+        };
+        let e = look(&sp, &playlist(1, "Friday night"), LONG, &stop).unwrap_err().to_string();
+        assert!(e.contains("Stopped"), "{e}");
+        let first = speaker(250);
+        first.cut_list("SQ:1", 0, true);
+        let e = look(&first, &playlist(1, "Friday night"), LONG, &never).unwrap_err().to_string();
+        assert!(e.contains("Try again") && e.contains("Couldn't read"), "{e}");
+    }
+
+    #[test]
+    fn the_gone_text_names_the_command_on_the_command_line_and_the_button_in_the_window() {
+        let g = Gone { title: "Old mix".into() };
+        let line = g.to_string();
+        assert!(line.contains("Old mix") && line.contains("sonostune playlists"), "{line}");
+        let window = g.in_window();
+        assert!(window.contains("Old mix") && window.contains("'Read the list again'") && !window.contains("sonostune"), "{window}");
+        let sp = speaker(3);
+        let e = look(&sp, &playlist(7, "Old mix"), LONG, &never).unwrap_err();
+        assert!(e.downcast_ref::<Gone>().is_some());
     }
 }

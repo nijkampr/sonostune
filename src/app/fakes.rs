@@ -210,6 +210,8 @@ pub struct FakeSpeaker {
     browses: Mutex<Vec<(String, usize, usize)>>,
     refuse_library: AtomicBool,
     refuse_lists: Mutex<Vec<String>>,
+    /// A list that stops answering from this place on: (id, place, whether it says no, else it says nothing).
+    cut_list: Mutex<Option<(String, usize, bool)>>,
     /// The next listing of this id gets no answer until the sender is dropped.
     held_list: Mutex<Option<(String, std::sync::mpsc::Receiver<()>)>>,
     refuse_queue: AtomicBool,
@@ -458,6 +460,7 @@ impl FakeSpeaker {
             browses: Mutex::new(Vec::new()),
             refuse_library: AtomicBool::new(false),
             refuse_lists: Mutex::new(Vec::new()),
+            cut_list: Mutex::new(None),
             held_list: Mutex::new(None),
             refuse_queue: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
@@ -1046,6 +1049,10 @@ impl FakeSpeaker {
     pub fn refuse_list(&self, id: &str) {
         self.refuse_lists.lock().unwrap().push(id.into());
     }
+    /// This one list is read fine up to `from` and not after: with `says_no` the speaker answers no from there, else it answers with nothing.
+    pub fn cut_list(&self, id: &str, from: usize, says_no: bool) {
+        *self.cut_list.lock().unwrap() = Some((id.into(), from, says_no));
+    }
     /// The speaker takes its time over listing this one list (a browse id such as `SQ:`): it answers when the returned sender is dropped.
     pub fn hold_list(&self, id: &str) -> std::sync::mpsc::Sender<()> {
         let (go, wait) = std::sync::mpsc::channel();
@@ -1234,6 +1241,12 @@ impl Speaker for FakeSpeaker {
         }
         if refused {
             return Err(Box::new(super::ports::SaidNo("no".into())));
+        }
+        if let Some((_, _, says_no)) = self.cut_list.lock().unwrap().as_ref().filter(|(l, from, _)| l == id && start >= *from) {
+            if *says_no {
+                return Err(Box::new(super::ports::SaidNo("no".into())));
+            }
+            return Ok(crate::domain::library::Page { returned: 0, total: all.len(), entries: Vec::new() });
         }
         let n = count.min(*self.page_limit.lock().unwrap());
         let entries: Vec<_> = all.iter().skip(start).take(n).cloned().collect();
