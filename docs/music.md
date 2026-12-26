@@ -136,7 +136,7 @@ Give the playlist's number in `sonostune playlists` or its whole name (capitals 
 - **Only Sonos playlists.** A favourite, a playlist from a music service and anything else that is not a Sonos playlist is refused before the speaker is asked anything.
 - **Two playlists with the same name.** The name is refused and the answer lists their numbers. Use the number.
 - **The list may have changed.** Between your look and the delete, the Sonos app may have deleted or renamed a playlist. The list is read again right before the delete. When that playlist is no longer there under that name, nothing is deleted and it says so. Run `sonostune playlists` and try again.
-- **Done means done.** After the speaker says yes, the list is read back. Only a list without the playlist counts as deleted. If the playlist is still there, or the list can't be read, the answer says exactly that and what to run to check.
+- **Done means done.** After the speaker says yes, the list is read back. Only a list without the playlist counts as deleted. If the playlist is still there, or the list can't be read, the answer says exactly that and what to run to check. When the speaker's answer gets lost, the list decides too.
 - **No rename yet.** Renaming a playlist needs a request to the speaker that we have found no reliable description of for Sonos playlists, so it is not offered. Rename in the Sonos app.
 - The demo has no playlists, so `--delete` says it is not in the demo.
 - Not tried on a real speaker. The tests run against a fake speaker.

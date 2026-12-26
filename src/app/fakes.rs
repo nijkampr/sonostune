@@ -230,6 +230,8 @@ pub struct FakeSpeaker {
     keep_on_delete: AtomicBool,
     /// After a playlist is deleted the speaker stops listing its playlists.
     unreadable_after_delete: AtomicBool,
+    /// The answer to deleting a playlist never arrives, whatever the speaker did with it.
+    lose_delete_answer: AtomicBool,
     /// address -> the unit id of the device that answers there
     identities: Mutex<BTreeMap<String, String>>,
     silent: AtomicBool,
@@ -484,6 +486,7 @@ impl FakeSpeaker {
             refuse_delete: AtomicBool::new(false),
             keep_on_delete: AtomicBool::new(false),
             unreadable_after_delete: AtomicBool::new(false),
+            lose_delete_answer: AtomicBool::new(false),
             identities: Mutex::new(BTreeMap::new()),
             silent: AtomicBool::new(false),
             reached: Mutex::new(Vec::new()),
@@ -1107,6 +1110,10 @@ impl FakeSpeaker {
     pub fn keep_on_delete(&self, on: bool) {
         self.keep_on_delete.store(on, Ordering::SeqCst)
     }
+    /// The answer to deleting a playlist gets lost on the way: the caller sees a failed connection.
+    pub fn lose_delete_answer(&self, on: bool) {
+        self.lose_delete_answer.store(on, Ordering::SeqCst)
+    }
     /// After a playlist is deleted the speaker answers no to listing its playlists.
     pub fn unreadable_after_delete(&self, on: bool) {
         self.unreadable_after_delete.store(on, Ordering::SeqCst)
@@ -1317,6 +1324,9 @@ impl Speaker for FakeSpeaker {
         }
         if self.unreadable_after_delete.load(Ordering::SeqCst) {
             self.refuse_list(super::favourites::PLAYLISTS);
+        }
+        if self.lose_delete_answer.load(Ordering::SeqCst) {
+            return Err("timed out".into());
         }
         Ok(())
     }

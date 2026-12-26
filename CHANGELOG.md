@@ -8,7 +8,6 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **`sonostune playlists Friday --delete` deletes a Sonos playlist.** Give its number or its whole name. It asks first, names the playlist and says it can't be put back; `--yes` skips the question. With no terminal or with `--json` it never asks: it stops with `needs_yes` and changes nothing. `--json` answers in the same shape as `queue save`.
 - **It checks before it sends.** Only a Sonos playlist can be deleted, never a favourite or a playlist from a music service. A name that two playlists have is refused with their numbers. The list is read again right before the delete, and when that playlist is gone or has another name by then, nothing is deleted. After the speaker says yes the list is read back, and it only says deleted when the playlist is gone.
-- **Renaming is not there yet.** We found no reliable source for how a speaker renames a Sonos playlist, so it is left out. Rename in the Sonos app.
 
 ### Pause everywhere in the small remote
 

@@ -7446,6 +7446,8 @@ playlist-not-sonos = "{ $name }" is not a Sonos playlist, so sonostune won't del
 playlist-still-there = The speaker said yes, but "{ $name }" is still in its list. Run { $command } to see if it is gone, then try again if it is not.
 # { $name } is the name of a Sonos playlist. { $command } is a command to type. The speaker said yes, but the list could not be read afterwards.
 playlist-unconfirmed = The speaker said yes, but sonostune could not read the list afterwards, so it can't say that "{ $name }" is gone. Run { $command } to check.
+# { $name } is the name of a Sonos playlist. { $command } is a command to type. The answer to the delete never came, and the list could not be read either.
+playlist-no-answer = The speaker did not answer and its list could not be read, so sonostune can't say if "{ $name }" is gone. Run { $command } to check.
 # { $query } is what was typed. { $command } is a command to type.
 playlist-delete-whole-name = "{ $query }" is only part of a name. To delete a playlist, give its whole name or its number. Run { $command } to see them.
 speaker-cant-edit-playlists = this speaker can't change its playlists

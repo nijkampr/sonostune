@@ -98,27 +98,27 @@ fn refuse_other(doomed: &Doomed) -> R<()> {
     Err(msg!("playlist-not-sonos", name = doomed.title.as_str()).into())
 }
 
-/// A speaker that said no keeps its own words; one that could not be reached gets the usual advice.
-fn plain(e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
-    if e.downcast_ref::<SaidNo>().is_some() {
-        return e;
-    }
-    msg!("speaker-no-wifi").into()
-}
-
 /// Delete the playlist. The id must be a Sonos playlist's. The list is read again first and nothing is sent unless that id still
-/// has the name that was shown. Afterwards the list is read back: done is said only when the playlist is no longer in it.
+/// has the name that was shown. Afterwards the list is read back: done is said only when the playlist is no longer in it. The list
+/// also settles it when the speaker's answer got lost, because the delete may have gone through.
 pub fn delete(sp: &dyn Speaker, doomed: &Doomed) -> R<String> {
     refuse_other(doomed)?;
-    let fresh = favourites::playlists(sp).map_err(plain)?;
+    let fresh = favourites::playlists(sp)?;
     if !fresh.iter().any(|e| same(e, doomed)) {
         return Err(Box::new(PlaylistsChanged { title: doomed.title.clone() }));
     }
-    sp.delete_playlist(&doomed.id).map_err(plain)?;
-    match favourites::playlists(sp) {
-        Ok(after) if !after.iter().any(|e| e.id == doomed.id) => Ok(msg!("playlist-deleted", name = doomed.title.as_str())),
-        Ok(_) => Err(msg!("playlist-still-there", name = doomed.title.as_str(), command = SEE).into()),
-        Err(_) => Err(msg!("playlist-unconfirmed", name = doomed.title.as_str(), command = SEE).into()),
+    let lost = match sp.delete_playlist(&doomed.id) {
+        Ok(()) => false,
+        Err(e) if e.downcast_ref::<SaidNo>().is_some() => return Err(e),
+        Err(_) => true,
+    };
+    let name = doomed.title.as_str();
+    match (favourites::playlists(sp), lost) {
+        (Ok(after), _) if !after.iter().any(|e| e.id == doomed.id) => Ok(msg!("playlist-deleted", name = name)),
+        (Ok(_), false) => Err(msg!("playlist-still-there", name = name, command = SEE).into()),
+        (Ok(_), true) => Err(msg!("speaker-no-wifi").into()),
+        (Err(_), false) => Err(msg!("playlist-unconfirmed", name = name, command = SEE).into()),
+        (Err(_), true) => Err(msg!("playlist-no-answer", name = name, command = SEE).into()),
     }
 }
 
@@ -278,6 +278,25 @@ mod tests {
         assert!(e.contains("could not read the list afterwards") && e.contains("can't say that \"Cooking\" is gone") && e.contains("sonostune playlists"), "{e}");
         assert!(!e.contains("Deleted"), "{e}");
         assert_eq!(sp.destroyed(), ["SQ:5"]);
+    }
+
+    #[test]
+    fn a_lost_answer_is_settled_by_the_list() {
+        // the delete went through and its answer got lost: the list says it is gone
+        let sp = stocked();
+        sp.lose_delete_answer(true);
+        assert_eq!(delete(&sp, &find(&sp, "Cooking").unwrap()).unwrap(), "Deleted the Sonos playlist \"Cooking\".");
+        // it never got there: the playlist is still listed, and the connection is what went wrong
+        let sp = stocked();
+        sp.lose_delete_answer(true);
+        sp.keep_on_delete(true);
+        assert_eq!(delete(&sp, &find(&sp, "Cooking").unwrap()).unwrap_err().to_string(), msg!("speaker-no-wifi"));
+        // and with no list either, nobody knows
+        let sp = stocked();
+        sp.lose_delete_answer(true);
+        sp.unreadable_after_delete(true);
+        let e = delete(&sp, &find(&sp, "Cooking").unwrap()).unwrap_err().to_string();
+        assert!(e.contains("did not answer") && e.contains("can't say if \"Cooking\" is gone") && e.contains("sonostune playlists"), "{e}");
     }
 
     #[test]

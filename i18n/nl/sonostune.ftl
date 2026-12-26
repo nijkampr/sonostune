@@ -7520,6 +7520,8 @@ playlist-not-sonos = "{ $name }" is geen Sonos-afspeellijst, dus sonostune verwi
 playlist-still-there = De speaker zei ja, maar "{ $name }" staat nog in de lijst. Voer { $command } uit om te zien of hij weg is en probeer het anders nog eens.
 # { $name } is the name of a Sonos playlist. { $command } is a command to type. The speaker said yes, but the list could not be read afterwards.
 playlist-unconfirmed = De speaker zei ja, maar sonostune kon de lijst daarna niet lezen en kan dus niet zeggen dat "{ $name }" weg is. Voer { $command } uit om het te controleren.
+# { $name } is the name of a Sonos playlist. { $command } is a command to type. The answer to the delete never came, and the list could not be read either.
+playlist-no-answer = De speaker gaf geen antwoord en de lijst kon niet gelezen worden, dus sonostune kan niet zeggen of "{ $name }" weg is. Voer { $command } uit om het te controleren.
 # { $query } is what was typed. { $command } is a command to type.
 playlist-delete-whole-name = "{ $query }" is maar een deel van een naam. Om een afspeellijst te verwijderen geef je de hele naam of het nummer. Voer { $command } uit om ze te zien.
 speaker-cant-edit-playlists = deze speaker kan zijn afspeellijsten niet veranderen
