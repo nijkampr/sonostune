@@ -24,8 +24,9 @@ const PAGE: usize = 100;
 /// The most entries we read (a sanity limit: no speaker keeps this many favourites).
 const MOST: usize = 2000;
 
-/// Everything under `id`, asked a page at a time.
-fn all(sp: &dyn Speaker, id: &str) -> R<Vec<Entry>> {
+/// Everything under `id`, asked a page at a time, and whether that is all of it: false when the speaker stopped before the number
+/// it said it has (or we did, at `MOST`).
+fn read(sp: &dyn Speaker, id: &str) -> R<(Vec<Entry>, bool)> {
     let mut out = Vec::new();
     let mut start = 0;
     loop {
@@ -34,10 +35,13 @@ fn all(sp: &dyn Speaker, id: &str) -> R<Vec<Entry>> {
         // the speaker's own count says where the next page starts: some entries may have been left out
         start += page.returned;
         if page.returned == 0 || start >= page.total || start >= MOST {
-            break;
+            return Ok((out, start >= page.total));
         }
     }
-    Ok(out)
+}
+
+fn all(sp: &dyn Speaker, id: &str) -> R<Vec<Entry>> {
+    Ok(read(sp, id)?.0)
 }
 
 pub fn favourites(sp: &dyn Speaker) -> R<Vec<Entry>> {
@@ -46,6 +50,12 @@ pub fn favourites(sp: &dyn Speaker) -> R<Vec<Entry>> {
 
 pub fn playlists(sp: &dyn Speaker) -> R<Vec<Entry>> {
     all(sp, PLAYLISTS)
+}
+
+/// The Sonos playlists, or None when the speaker gave fewer than it says it has. For a caller to whom "not in the list" is proof.
+pub fn whole_playlists(sp: &dyn Speaker) -> R<Option<Vec<Entry>>> {
+    let (list, whole) = read(sp, PLAYLISTS)?;
+    Ok(whole.then_some(list))
 }
 
 /// What `start` did.

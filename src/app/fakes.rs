@@ -230,8 +230,8 @@ pub struct FakeSpeaker {
     keep_on_delete: AtomicBool,
     /// After a playlist is deleted the speaker stops listing its playlists.
     unreadable_after_delete: AtomicBool,
-    /// After a playlist is deleted the speaker lists only this many of its playlists.
-    short_list_after_delete: Mutex<Option<usize>>,
+    /// After a playlist is deleted the speaker lists only this many of its playlists, and whether its count is that low too.
+    short_list_after_delete: Mutex<Option<(usize, bool)>>,
     /// The answer to deleting a playlist never arrives, whatever the speaker did with it.
     lose_delete_answer: AtomicBool,
     /// address -> the unit id of the device that answers there
@@ -1113,9 +1113,10 @@ impl FakeSpeaker {
     pub fn keep_on_delete(&self, on: bool) {
         self.keep_on_delete.store(on, Ordering::SeqCst)
     }
-    /// After a playlist is deleted the speaker lists only the first `n` of its playlists.
-    pub fn short_list_after_delete(&self, n: usize) {
-        *self.short_list_after_delete.lock().unwrap() = Some(n)
+    /// After a playlist is deleted the speaker lists only the first `n` of its playlists. With `count_too` it also says it has no
+    /// more than that; without it, its count is still the real one.
+    pub fn short_list_after_delete(&self, n: usize, count_too: bool) {
+        *self.short_list_after_delete.lock().unwrap() = Some((n, count_too))
     }
     /// The answer to deleting a playlist gets lost on the way: the caller sees a failed connection.
     pub fn lose_delete_answer(&self, on: bool) {
@@ -1329,9 +1330,14 @@ impl Speaker for FakeSpeaker {
                 list.retain(|e| e.id != id);
             }
         }
-        if let Some(n) = *self.short_list_after_delete.lock().unwrap() {
-            if let Some(list) = self.library.lock().unwrap().get_mut(super::favourites::PLAYLISTS) {
-                list.truncate(n);
+        if let Some((n, count_too)) = *self.short_list_after_delete.lock().unwrap() {
+            if count_too {
+                if let Some(list) = self.library.lock().unwrap().get_mut(super::favourites::PLAYLISTS) {
+                    list.truncate(n);
+                }
+            } else {
+                *self.cut_list.lock().unwrap() = Some((super::favourites::PLAYLISTS.into(), n, false));
+                *self.page_limit.lock().unwrap() = n.max(1);
             }
         }
         if self.unreadable_after_delete.load(Ordering::SeqCst) {

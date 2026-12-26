@@ -119,8 +119,8 @@ pub fn delete(sp: &dyn Speaker, doomed: &Doomed) -> R<String> {
         Err(_) => true,
     };
     let name = doomed.title.as_str();
-    // a list that lost more than this one playlist was cut short, and says nothing about what is gone
-    let after = favourites::playlists(sp).ok().filter(|after| after.len() + 1 >= fresh.len());
+    // a list that is shorter than the speaker's own count, or that lost more than this one playlist, says nothing about what is gone
+    let after = favourites::whole_playlists(sp).ok().flatten().filter(|after| after.len() + 1 >= fresh.len());
     match (after, lost) {
         (Some(after), _) if !after.iter().any(|e| e.id == doomed.id) => Ok(msg!("playlist-deleted", name = name)),
         (Some(_), false) => Err(msg!("playlist-still-there", name = name, command = SEE).into()),
@@ -251,7 +251,13 @@ mod tests {
         let doomed = find(&sp, "Cooking").unwrap();
         sp.put_library("SQ:", vec![playlist("SQ:3", "Friday"), playlist("SQ:8", "Mix")]);
         assert!(is_changed(&*delete(&sp, &doomed).unwrap_err()));
-        // it was renamed in the Sonos app in the meantime, also only by its capitals or spaces it is the same name
+        // it was deleted and made again: the same name, but another playlist
+        let sp = stocked();
+        let doomed = find(&sp, "Cooking").unwrap();
+        sp.put_library("SQ:", vec![playlist("SQ:3", "Friday"), playlist("SQ:8", "Mix"), playlist("SQ:9", "Cooking")]);
+        assert!(is_changed(&*delete(&sp, &doomed).unwrap_err()));
+        assert!(sp.destroyed().is_empty(), "nothing was sent");
+        // it was renamed in the Sonos app in the meantime
         let sp = stocked();
         let doomed = find(&sp, "Cooking").unwrap();
         sp.put_library("SQ:", vec![playlist("SQ:3", "Friday"), playlist("SQ:5", "Cooking 2"), playlist("SQ:8", "Mix")]);
@@ -314,11 +320,38 @@ mod tests {
             let doomed = find(&sp, "Cooking").unwrap();
             sp.keep_on_delete(true);
             sp.lose_delete_answer(lost);
-            sp.short_list_after_delete(1);
+            sp.short_list_after_delete(1, true);
             let e = delete(&sp, &doomed).unwrap_err().to_string();
             assert!(e.contains("\"Cooking\" is gone") && e.contains("can't say") && e.contains("sonostune playlists"), "{e}");
             assert_eq!(titles(&sp), ["Friday"], "the list was cut before the playlist");
         }
+    }
+
+    #[test]
+    fn a_list_that_misses_only_this_playlist_is_no_proof_when_the_speaker_counts_more() {
+        // the last one of three, and the only one there is
+        for (list, name) in [(vec![playlist("SQ:3", "Friday"), playlist("SQ:5", "Cooking"), playlist("SQ:8", "Mix")], "Mix"), (vec![playlist("SQ:3", "Friday")], "Friday")] {
+            for lost in [false, true] {
+                let sp = FakeSpeaker::new();
+                let left = list.len() - 1;
+                sp.put_library("SQ:", list.clone());
+                let doomed = find(&sp, name).unwrap();
+                sp.keep_on_delete(true);
+                sp.lose_delete_answer(lost);
+                sp.short_list_after_delete(left, false);
+                let e = delete(&sp, &doomed).unwrap_err().to_string();
+                assert!(e.contains("can't say") && e.contains("sonostune playlists"), "{name}: {e}");
+                assert_eq!(titles(&sp).len(), left, "the list misses just the one");
+            }
+        }
+    }
+
+    #[test]
+    fn the_last_playlist_there_is_can_be_deleted() {
+        let sp = FakeSpeaker::new();
+        sp.put_library("SQ:", vec![playlist("SQ:3", "Friday")]);
+        assert_eq!(delete(&sp, &find(&sp, "Friday").unwrap()).unwrap(), "Deleted the Sonos playlist \"Friday\".");
+        assert!(titles(&sp).is_empty());
     }
 
     #[test]
