@@ -7079,3 +7079,139 @@ window-scene-remove = Remove
 
 # Window: while the favourites for the form are read.
 window-scene-reading-options = reading the favourites
+
+## Gathering rooms into one group, and taking a group apart (src/app/gather.rs)
+
+# { $room } is the room you control.
+gather-no-other = There is no other room to group { $room } with. Check that the other speakers are on and on the same Wi-Fi.
+
+# { $count } is how many rooms. { $rooms } is a list of room names. { $lead } is the room that leads the group.
+gather-joined = { $count ->
+    [one] { $rooms } joined { $lead }.
+   *[other] { $rooms } joined { $lead }.
+  }
+
+# { $count } is how many rooms. { $rooms } is a list of room names. { $lead } is the room that leads the group.
+gather-already = { $count ->
+    [one] { $rooms } already plays together with { $lead }, so it was not joined again.
+   *[other] { $rooms } already play together with { $lead }, so they were not joined again.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-busy = { $count ->
+    [one] { $rooms } is busy with something else, such as a measurement or a profile that is held, so it was left out.
+   *[other] { $rooms } are busy with something else, such as a measurement or a profile that is held, so they were left out.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-unreadable = { $count ->
+    [one] Couldn't see what { $rooms } is playing, so it was left out.
+   *[other] Couldn't see what { $rooms } are playing, so they were left out.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-tv = { $count ->
+    [one] { $rooms } is set to the TV. Joining would switch the TV sound off there, so it was left out.
+   *[other] { $rooms } are set to the TV. Joining would switch the TV sound off there, so they were left out.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-line-in = { $count ->
+    [one] { $rooms } plays from its line-in. Joining would stop that sound, so it was left out.
+   *[other] { $rooms } play from their line-in. Joining would stop that sound, so they were left out.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-playing = { $count ->
+    [one] { $rooms } is playing something, and joining would stop it, so it was left out.
+   *[other] { $rooms } are playing something, and joining would stop it, so they were left out.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-session = { $count ->
+    [one] { $rooms } holds a session from another app (the Spotify app or AirPlay). Joining would end it, and sonostune can't put it back, so it was left out.
+   *[other] { $rooms } hold a session from another app (the Spotify app or AirPlay). Joining would end it, and sonostune can't put it back, so they were left out.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names.
+gather-left-in-group = { $count ->
+    [one] { $rooms } plays together with other rooms already, and joining would take it out of that group, so it was left out.
+   *[other] { $rooms } play together with other rooms already, and joining would take them out of those groups, so they were left out.
+  }
+
+# { $count } is how many rooms were left out. { $rooms } is a list of room names. { $command } is a command to type: keep it exactly as it is.
+gather-left-leads = { $count ->
+    [one] { $rooms } leads other rooms, and joining would break up that group, so it was left out. To take a room out of its group first, run for example: { $command }
+   *[other] { $rooms } lead other rooms, and joining would break up those groups, so they were left out. To take a room out of its group first, run for example: { $command }
+  }
+
+# { $flag } is an option to type: keep it exactly as it is.
+gather-anyway-hint = To join them anyway, run the same command with { $flag }.
+
+# { $room } is the room that did not join. { $lead } is the room that leads the group. { $why } is the reason from the speaker.
+gather-failed = Couldn't join { $room } to { $lead } ({ $why }).
+
+# { $why } is the reason from the speaker or the computer.
+gather-unsure = Couldn't be sure that { $room } joined { $lead } ({ $why }). Check the Sonos app.
+
+# { $rooms } is a list of room names. Said when Ctrl-C came before every room was tried.
+gather-not-tried = Stopped before { $rooms } could join.
+
+# { $room } is a room name. { $ungroup } and { $tv } are commands to type: keep them exactly as they are.
+gather-tv-gone = { $room }'s TV sound is off while it is grouped. To get it back, run { $ungroup } and then { $tv }.
+
+gather-group-unknown = Couldn't read how the rooms are grouped now. Check the Sonos app.
+
+gather-some-failed = Not every room joined. Check the rooms named above.
+
+# { $room } is a room that something cut short and left changed. { $command } is a command to type: keep it exactly as it is.
+gather-note-pending = Something that was cut short has left { $room } changed, so no room was joined. Put the room back first. To put the room back, type: { $command }
+
+# { $count } is how many rooms left. { $rooms } is a list of room names. { $lead } is the room that keeps the music.
+gather-ungrouped = { $count ->
+    [one] { $rooms } now plays on its own. { $lead } keeps the music.
+   *[other] { $rooms } now play on their own. { $lead } keeps the music.
+  }
+
+# { $why } is the reason from the speaker.
+gather-leave-failed = Couldn't take { $room } out of the group ({ $why }).
+
+# { $why } is the reason from the speaker or the computer.
+gather-leave-unsure = Couldn't be sure that { $room } left the group ({ $why }). Check the Sonos app.
+
+# { $rooms } is a list of room names. Said when Ctrl-C came before every room was tried.
+gather-leave-not-tried = Stopped before { $rooms } could leave.
+
+# { $count } is how many rooms. { $rooms } is a list of room names.
+gather-stays-busy = { $count ->
+    [one] { $rooms } is busy with something else, such as a measurement or a profile that is held, so it stays in the group.
+   *[other] { $rooms } are busy with something else, such as a measurement or a profile that is held, so they stay in the group.
+  }
+
+# { $lead } is the room that leads the group. { $rooms } is a list of room names.
+gather-still-with = { $lead } still plays together with { $rooms }.
+
+gather-leave-some-failed = Not every room left the group. Check the rooms named above.
+
+# { $command } is a command to type: keep it exactly as it is.
+gather-here-no-rooms = { $here } needs the names of the rooms that should join, for example: { $command }
+
+# { $all } is an option to type: keep it exactly as it is.
+gather-all-with-rooms = { $all } means every room, so it can't be used with room names. Leave one of them out.
+
+gather-here-and-all = { $here } and { $all } can't be used together. Use { $here } with room names, or { $all } alone.
+
+# { $command } is a command to type: keep it exactly as it is.
+gather-needs-here = group takes one room. To bring more rooms to this room, run for example: { $command }
+
+gather-anyway-alone = { $anyway } only goes with { $here } or { $all }.
+
+# { $command } is a command to type: keep it exactly as it is.
+gather-group-which = Say which room this room should join, or use { $here } or { $all }. For example: { $command }
+
+cli-gather-stopping = Stopping after the room that is changing now. Rooms that already changed stay as they are. One moment.
+
+cli-gather-quitting = Quitting at once. A room may be half done, so check the group in the Sonos app.
+
+# Ctrl-C is a key combination: keep it. { $why } is the reason from the computer.
+cli-gather-no-ctrlc = Couldn't set up Ctrl-C ({ $why }), so nothing was changed. Try again.

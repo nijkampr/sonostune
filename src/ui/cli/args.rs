@@ -583,13 +583,27 @@ pub(super) enum PlaybackCmd {
         time: String,
     },
 
-    /// Play together with another room: the selected room joins it
+    /// Play together with another room: the selected room joins it. With --here, other rooms join this one. With --all, every room does
     Group {
-        /// The room to join, for example "Kitchen"
-        other_room: String,
+        /// The room to join, for example "Kitchen". With --here: the rooms that join this room, for example "Kitchen" "Bath"
+        #[arg(value_name = "ROOM")]
+        rooms: Vec<String>,
+        /// The named rooms join this room (or the room that leads its group), instead of this room joining one
+        #[arg(long)]
+        here: bool,
+        /// Every other room that can be joined joins this room (or the room that leads its group)
+        #[arg(long)]
+        all: bool,
+        /// Join a room although it plays something, shows the TV or is in another group, so that is lost
+        #[arg(long)]
+        anyway: bool,
     },
-    /// Leave the group and play on this room's own
-    Ungroup,
+    /// Leave the group and play on this room's own. With --all, every room of the group does, and the room that leads keeps the music
+    Ungroup {
+        /// Every room of the group plays on its own again; the room that leads keeps the music
+        #[arg(long)]
+        all: bool,
+    },
     /// Move what plays here to another room: it goes on there, and stops here
     Move {
         /// The room to move the music to, for example "Kitchen"

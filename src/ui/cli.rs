@@ -66,6 +66,7 @@ mod library_cmd;
 mod alarm_cmd;
 mod queue_cmd;
 mod transport;
+mod gather_cmd;
 mod house;
 mod settings_cmd;
 mod scene_cmd;

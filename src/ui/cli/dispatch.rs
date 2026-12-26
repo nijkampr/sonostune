@@ -194,13 +194,25 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             do_action(room, Action::Seek(seek_time(&time)?))?
         }
 
-        Cmd::Playback(PlaybackCmd::Group { other_room }) => {
-            let sp = speaker(room)?;
-            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
-                .map_err(|_| msg!("cli-cant-see-rooms"))?;
-            println!("{}", grouping::group(&sp, &rooms, &other_room)?);
+        Cmd::Playback(PlaybackCmd::Group { rooms: named, here, all, anyway }) => match gather_cmd::group_plan(named, here, all, anyway)? {
+            gather_cmd::GroupPlan::Join(other_room) => {
+                let sp = speaker(room)?;
+                let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                    .map_err(|_| msg!("cli-cant-see-rooms"))?;
+                println!("{}", grouping::group(&sp, &rooms, &other_room)?);
+            }
+            gather_cmd::GroupPlan::Gather(plan) => {
+                let report = gather_cmd::gather_rooms(room, &plan)?;
+                println!("{}", report.text());
+                gather_cmd::gathered_ok(&report)?
+            }
+        },
+        Cmd::Playback(PlaybackCmd::Ungroup { all: true }) => {
+            let report = gather_cmd::dissolve_group(room)?;
+            println!("{}", report.text());
+            gather_cmd::dissolved_ok(&report)?
         }
-        Cmd::Playback(PlaybackCmd::Ungroup) => println!("{}", grouping::ungroup(&speaker(room)?)?),
+        Cmd::Playback(PlaybackCmd::Ungroup { all: false }) => println!("{}", grouping::ungroup(&speaker(room)?)?),
         Cmd::Playback(PlaybackCmd::Move { to_room, anyway }) => println!("{}", move_music_to(room, &to_room, anyway, false)?),
         Cmd::Playback(PlaybackCmd::Recover { forget }) => recover_cmd(room, forget)?,
         Cmd::More(MoreCmd::Tuning { action }) => match action {

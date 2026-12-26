@@ -17,6 +17,13 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **In the window and on the phone, a playlist, an album or a song has a quiet word beside Play:** **queue**. A tap on it opens **play next** and **add to the queue** under that favourite, a second tap closes them, and only one favourite is open at a time. The list is as long as it was. A tap on **play** does what it did, and a radio station has no queue word. While one add is on its way the actions are dimmed, so a double tap adds once. The row closes when the speaker has answered; when the add failed it stays open for another try.
 - **Not tried on a real speaker yet.** The requests are tested against fake answers only. How a streaming service's list shows in the queue count is not known.
 
+### Several rooms together with one command
+
+- **`group --here Kitchen Bath` makes both rooms join the room you control,** or the room that leads its group. **`group --all`** makes every room that can be joined join. **`ungroup --all`** makes every room of the group play on its own again, and the room that leads keeps the music. `group Kitchen` and `ungroup` work as before.
+- **A room that plays something of its own is left out and named, with the reason.** That covers music, the TV, the line-in, a Spotify or AirPlay session, a room we can't read, a room that is busy, a room in another group and a room that leads a group. `--anyway` joins them anyway, except a busy room. A room that leads others is never taken apart.
+- **One room failing doesn't stop the others.** The answer says who joined, who was already there, who was left out and who failed, and how the group looks afterwards. The exit code is 1 when a room you named did not join.
+- **No volume changes.** A room that joins plays at its own volume, so a loud room can be loud for the group. `--json` lists the rooms with fixed reason words, see Scripts.
+
 ### Restoring a backup
 
 - **A restore that stops after it added an alarm the speaker gave no number for** no longer asks the speaker to remove "nothing". It looks in the alarm list for the one new alarm that is exactly what it wrote and removes that one. When it can't be sure which one it is, it leaves it and says so: which alarm, and that you remove it in the Sonos app or with `sonostune alarm remove <number>`.

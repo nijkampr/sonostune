@@ -237,13 +237,17 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Playback(PlaybackCmd::Crossfade { value }) => json::playmode(&playmode_cmd(room, Mode3::Crossfade, value.as_deref())?),
         Cmd::Playback(PlaybackCmd::Seek { time }) => json::ok(&act(room, Action::Seek(seek_time(&time)?))?),
 
-        Cmd::Playback(PlaybackCmd::Group { other_room }) => {
-            let sp = speaker(room)?;
-            let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
-                .map_err(|_| msg!("cli-cant-see-rooms"))?;
-            json::ok(&grouping::group(&sp, &rooms, &other_room)?)
-        }
-        Cmd::Playback(PlaybackCmd::Ungroup) => json::ok(&grouping::ungroup(&speaker(room)?)?),
+        Cmd::Playback(PlaybackCmd::Group { rooms: named, here, all, anyway }) => match gather_cmd::group_plan(named, here, all, anyway)? {
+            gather_cmd::GroupPlan::Join(other_room) => {
+                let sp = speaker(room)?;
+                let rooms = crate::adapters::upnp::discovery::rooms(&sp.player().address)
+                    .map_err(|_| msg!("cli-cant-see-rooms"))?;
+                json::ok(&grouping::group(&sp, &rooms, &other_room)?)
+            }
+            gather_cmd::GroupPlan::Gather(plan) => gather_cmd::json_gathered(room, &plan)?,
+        },
+        Cmd::Playback(PlaybackCmd::Ungroup { all: true }) => gather_cmd::json_dissolved(room)?,
+        Cmd::Playback(PlaybackCmd::Ungroup { all: false }) => json::ok(&grouping::ungroup(&speaker(room)?)?),
         Cmd::Playback(PlaybackCmd::Move { to_room, anyway }) => json::ok(&move_music_to(room, &to_room, anyway, true)?),
         Cmd::Playback(PlaybackCmd::Fade { way, time, to }) => json::ok(&fade_cmd(room, way, &time, to, &store, true)?),
         Cmd::Playback(PlaybackCmd::Ceiling { level }) => match level.as_deref().map(str::trim) {

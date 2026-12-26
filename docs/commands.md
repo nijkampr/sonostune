@@ -120,6 +120,9 @@ sonostune history             what played, newest first (off until you run histo
 ```text
 sonostune group Kitchen       this room plays together with Kitchen
 sonostune ungroup             this room plays on its own again
+sonostune group --here Kitchen Bath   Kitchen and Bath join this room (--anyway: also rooms that play something)
+sonostune group --all         every room that can be joined joins this room
+sonostune ungroup --all       every room of the group plays on its own, the lead keeps the music
 sonostune move Kitchen        what plays here goes on in Kitchen and stops here
 sonostune scene save Dinner   keep the group and the volumes as a scene (--profile, --sound, --favourite); scene run, show, remove (see Scenes)
 ```
