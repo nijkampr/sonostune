@@ -14,7 +14,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Smaller fixes
 
-- **A fade in on music that already plays no longer stays above a volume limit.** If the limit is lowered just as the fade is stopped or fails, the volume is brought down to the limit and the message says it is left at the volume limit. If the speaker does not answer for that, `sonostune recover` brings it down.
+- **A fade in on music that already plays no longer stays above a volume limit.** If the limit is lowered just as the fade is stopped or fails, the volume is brought down to the limit and the message says it is left at the volume limit. If the speaker does not answer for that, `sonostune recover` brings it down, and it waits when the limits can't be read instead of letting it go.
 - **A room name with a line break or another control character can no longer mess up the terminal.** This holds for the command that `fade` and `sleep` print when a stop goes wrong, for `move`, and for the "this scene needs --anyway" message.
 
 ### A favourite or a playlist in the queue, without stopping the music
