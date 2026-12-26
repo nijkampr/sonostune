@@ -88,6 +88,8 @@ pub struct FakeSpeaker {
     /// Kinds of call ('volume', 'write', 'join', 'leave') that make their change and then answer with an error, like a time-out.
     late_errors: Mutex<Vec<String>>,
     fail_leave_room: AtomicBool,
+    /// Rooms (by unit id) that can't be joined to a group or taken out of one; the others work.
+    refused_rooms: Mutex<Vec<String>>,
     /// Handing the lead over fails.
     fail_hand_over: AtomicBool,
     /// Handing the lead over answers yes and changes nothing.
@@ -379,6 +381,7 @@ impl FakeSpeaker {
             fail_join: AtomicBool::new(false),
             late_errors: Mutex::new(Vec::new()),
             fail_leave_room: AtomicBool::new(false),
+            refused_rooms: Mutex::new(Vec::new()),
             fail_hand_over: AtomicBool::new(false),
             ignore_hand_over: AtomicBool::new(false),
             error_after_hand_over: AtomicBool::new(false),
@@ -878,6 +881,10 @@ impl FakeSpeaker {
     /// Handing the lead over panics.
     pub fn panic_hand_over(&self, on: bool) {
         self.panic_hand_over.store(on, Ordering::SeqCst)
+    }
+    /// Joining and leaving fail for this room alone (its unit id).
+    pub fn refuse_room(&self, uuid: &str) {
+        self.refused_rooms.lock().unwrap().push(uuid.into());
     }
     pub fn fail_leave_room(&self, on: bool) {
         self.fail_leave_room.store(on, Ordering::SeqCst)
@@ -1743,6 +1750,9 @@ impl Speaker for FakeSpeaker {
             return r;
         }
         self.reached.lock().unwrap().push(format!("join_room {}", room.address));
+        if self.refused_rooms.lock().unwrap().contains(&room.uuid) {
+            return Err("SetAVTransportURI failed (HTTP 500)".into());
+        }
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_join.load(Ordering::SeqCst) {
             return Err("SetAVTransportURI failed (HTTP 500)".into());
         }
@@ -1769,6 +1779,9 @@ impl Speaker for FakeSpeaker {
             return r;
         }
         self.reached.lock().unwrap().push(format!("leave_room {}", room.address));
+        if self.refused_rooms.lock().unwrap().contains(&room.uuid) {
+            return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
+        }
         if self.fail_group_change.load(Ordering::SeqCst) || self.fail_leave_room.load(Ordering::SeqCst) {
             return Err("BecomeCoordinatorOfStandaloneGroup failed (HTTP 500)".into());
         }
