@@ -347,7 +347,7 @@ mod tests {
 
     #[test]
     fn a_picture_that_fails_halfway_leaves_no_file_behind() {
-        let dir = std::env::temp_dir().join(format!("sonostune-picture-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sonostune-picture-half-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let half = |out: &mut std::fs::File, bytes: &[u8]| -> std::io::Result<()> {
@@ -666,7 +666,7 @@ mod tests {
 
     #[test]
     fn saving_writes_a_png_and_says_what_to_do_when_it_cannot() {
-        let dir = std::env::temp_dir().join(format!("sonostune-picture-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("sonostune-picture-save-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let file = dir.join("room.png");

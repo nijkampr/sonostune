@@ -4568,7 +4568,7 @@ fn the_favourite_room_gives_a_json_error_that_says_what_to_do() {
     assert_eq!(writes(&fake), before, "nothing was sent to the other speaker");
     // a kept room that is gone
     let closed = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().to_string();
-    let gone = std::env::temp_dir().join(format!("sonostune-fav-gone-{}", std::process::id()));
+    let gone = std::env::temp_dir().join(format!("sonostune-fav-gone-second-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&gone);
     sonostune::app::ports::Store::remember(&FileStore::at(&gone), &Player::new(&closed, "RINCON_GONE", "Gone"));
     let v = json_of(&bridge::favourite(gone.to_str().unwrap(), "now"));
