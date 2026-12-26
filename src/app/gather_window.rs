@@ -391,7 +391,7 @@ mod tests {
         h.at("RINCON_K").set_now(NowPlaying { state: Play::Stopped, source: Source::Tv, ..NowPlaying::default() });
         let offer = h.go(&["RINCON_K"]).offer.unwrap();
         let w = h.yes(&offer);
-        assert!(w.text.contains("Kitchen's TV sound is off while it is grouped. To get it back, choose it on the Rooms page and tap Leave the group. Then choose TV in the Sonos app."), "{}", w.text);
+        assert!(w.text.contains("Kitchen's TV sound is off while it is grouped. To get it back, choose Kitchen on the Rooms page and tap Leave the group. Then choose TV in the Sonos app."), "{}", w.text);
         assert!(!names_a_command(&w.text));
     }
 
