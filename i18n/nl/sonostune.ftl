@@ -7583,38 +7583,52 @@ nerds-window = { $seconds ->
 # Said under the first line, so nobody takes the numbers for more than they are.
 nerds-note = Dit zijn de cijfers die de speakers zelf bijhouden. Ze laten fouten op de netwerkverbinding zien. Ze bewijzen niet dat het geluid nooit wegvalt.
 # Names one speaker. { $room } is a room name, { $role } is a job like Main speaker or Sub, { $model } is a model name.
-nerds-label = { $room }, { $role }, { $model }
+nerds-label = { $room }: { $role } ({ $model })
 # Names one speaker that does not say its model.
-nerds-label-no-model = { $room }, { $role }
+nerds-label-no-model = { $room }: { $role }
 # Under a speaker's name when it gave no numbers.
 nerds-no-numbers = Deze speaker geeft deze cijfers niet, of hij antwoordde niet.
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-station = Verbinding: op je wifi, kanaal { $channel } (het stukje radioband waarop hij praat).
+nerds-link-station = Verbinding: op je wifi, kanaal { $channel }
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-satellite = Verbinding: gekoppeld aan de hoofdspeaker van de thuisbioscoop, kanaal { $channel } (het stukje radioband waarop hij praat).
+nerds-link-satellite = Verbinding: gekoppeld aan de hoofdspeaker van de thuisbioscoop, kanaal { $channel }
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-other = Verbinding: wifikanaal { $channel } (het stukje radioband waarop hij praat).
+nerds-link-other = Verbinding: wifi, kanaal { $channel }
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-own = Eigen verbinding met de sub en de achterspeakers: kanaal { $channel } (een tweede radioverbinding, los van je wifi).
+nerds-link-own = Eigen verbinding met de sub en de achterspeakers: kanaal { $channel }
 # { $level } is a whole number in dBm, below zero.
-nerds-noise = Ruis: { $level } dBm (achtergrondruis op de radio; lager, zoals -95, is stiller en beter).
-# { $inbound } and { $outbound } are megabits per second with one decimal. { $pin } and { $pout } are whole numbers of packets per second.
-nerds-traffic = Verkeer: { $inbound } Mbit/s binnen en { $outbound } Mbit/s eruit, { $pin } pakketjes per seconde binnen en { $pout } eruit (hoeveel data hij krijgt en verstuurt).
+nerds-noise = Ruis: { $level } dBm
+# { $inbound } and { $outbound } are megabits per second with two decimals. { $pin } and { $pout } are whole numbers of packets per second.
+nerds-traffic = Verkeer: { $inbound } Mbit/s binnen en { $outbound } Mbit/s eruit, { $pin } pakketjes per seconde binnen en { $pout } eruit
 # Said when a speaker counted no errors and no dropped packets.
-nerds-losses-none = Fouten en verlies: geen (pakketjes die beschadigd aankwamen of weggegooid zijn).
+nerds-losses-none = Fouten en verlies: geen
 # { $errors } and { $dropped } are whole numbers that came between the two looks.
 nerds-losses = Fouten en verlies: { $errors ->
     [one] { $errors } fout
    *[other] { $errors } fouten
-  } en { $dropped } weggegooid (pakketjes die beschadigd aankwamen of weggegooid zijn).
-# { $count } is a whole number of radio errors the speaker counted.
-nerds-phy = Radiofouten: { $count } (verminkte signalen die de radio hoorde, geteld door de speaker).
+  } en { $dropped } weggegooid
+# { $count } is a whole number of signals the radio heard and could not make out.
+nerds-phy = Verminkte signalen: { $count }
+# The totals since the speaker started counting. { $inbound } and { $outbound } are gigabytes with one decimal, { $errors } and { $dropped } whole numbers.
+nerds-totals = Sinds het begin van de telling: { $inbound } GB binnen en { $outbound } GB eruit, fouten: { $errors }, weggegooid: { $dropped }
 # Said when a speaker's counters went down between the two looks.
 nerds-restarted = Deze speaker begon tijdens het meten opnieuw te tellen, dus een deel van de cijfers ontbreekt. Meet nog een keer.
 # { $heard } of { $asked } answers came. { $low }, { $mid } and { $high } are whole milliseconds.
-nerds-answers = Antwoorden: { $heard } van { $asked } kwamen binnen; snelste { $low } ms, middelste { $mid } ms, langzaamste { $high } ms (hoe lang hij over een kleine vraag doet).
+nerds-answers = Antwoorden: { $heard } van { $asked } kwamen binnen; snelste { $low } ms, middelste { $mid } ms, langzaamste { $high } ms
 # { $asked } is a whole number of questions.
-nerds-answers-none = Antwoorden: geen van { $asked } kwam binnen (de speaker antwoordde niet toen we het vroegen).
+nerds-answers-none = Antwoorden: geen van { $asked } kwam binnen
+# The heading above the short list at the end that explains the numbers.
+nerds-legend-title = Wat de cijfers betekenen
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-channel = Kanaal: het stukje radioband waarop de speaker praat. Een soundbar heeft een tweede kanaal voor de sub en de achterspeakers.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-noise = Ruis: de achtergrondruis op de radio. Lager is beter: -95 is stiller dan -80.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-losses = Fouten en verlies: pakketjes die beschadigd aankwamen of weggegooid zijn.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-phy = Verminkte signalen: wat de radio hoorde en niet kon verstaan. Dat kan andere wifi in de buurt zijn. Op zichzelf is het geen storing, dus het telt niet als fout.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-answers = Antwoorden: hoe lang de speaker over een kleine vraag vanaf hier doet. De wifi van dit apparaat zit in die tijd.
 # { $command } is a command to type. Keep it exactly as it is.
 nerds-no-room = We konden de speakers van deze kamer niet lezen. Zorg dat ze aanstaan en op hetzelfde netwerk zitten als deze computer en probeer het opnieuw. Voer { $command } uit om te zien wat we kunnen vinden.
 # { $seconds } is a whole number of seconds. Said on stderr before the two looks.

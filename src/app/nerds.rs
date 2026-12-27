@@ -104,7 +104,7 @@ fn stats(m: &Member, a: &Look, b: &Look, gap: f64, asked: &[Option<Duration>]) -
     let phy_errors = phy_between(a.radio.as_ref().and_then(|r| r.phy_errors), b.radio.as_ref().and_then(|r| r.phy_errors));
     // the radio as it is at the end; the first look when the second gave nothing
     let radio = b.radio.clone().or_else(|| a.radio.clone());
-    Stats { room: m.room.clone(), role: m.role, model: m.model.clone(), radio, traffic, losses, phy_errors, answers: Answers::of(ASKS, asked) }
+    Stats { room: m.room.clone(), role: m.role, model: m.model.clone(), radio, traffic, losses, totals: b.counters.or(a.counters), phy_errors, answers: Answers::of(ASKS, asked) }
 }
 
 #[cfg(test)]
@@ -175,8 +175,8 @@ mod tests {
         let a = &r.speakers[0].answers;
         assert_eq!((a.asked, a.missed, a.lowest_ms, a.middle_ms, a.highest_ms), (5, 0, Some(4), Some(6), Some(12)));
         let text = r.text();
-        assert!(text.contains("No errors seen") && text.contains("Living Room, Main speaker, Sonos Arc Ultra:") && text.contains("Living Room, Sub, Sonos Sub 4:"), "{text}");
-        assert!(text.contains("7.9 Mbit/s out") && text.contains("channel 36") && text.contains("channel 136") && text.contains("-98 dBm"), "{text}");
+        assert!(text.contains("No errors seen") && text.contains("\nLiving Room: Main speaker (Sonos Arc Ultra)\n") && text.contains("\nLiving Room: Sub (Sonos Sub 4)\n"), "{text}");
+        assert!(text.contains("7.90 Mbit/s out") && text.contains("channel 36") && text.contains("channel 136") && text.contains("-98 dBm"), "{text}");
     }
 
     #[test]
@@ -187,14 +187,16 @@ mod tests {
         assert_eq!(list.len(), 1);
         assert!(list[0].contains("Sub"), "{list:?}");
         let text = r.text();
-        assert!(text.contains("Errors seen on Living Room, Sub, Sonos Sub 4."), "{text}");
+        assert!(text.contains("Errors seen on Living Room: Sub (Sonos Sub 4)."), "{text}");
         assert!(text.contains("3 errors and 2 dropped"), "{text}");
     }
 
     #[test]
-    fn radio_errors_and_answers_that_did_not_come_count_too() {
+    fn answers_that_did_not_come_count_as_errors_and_garbled_signals_do_not() {
         let wire = quiet().looks_at(REAR, vec![look(counters(0, 0, 0, 0, 0), 1), look(counters(5000, 5000, 100, 0, 0), 9)]);
-        assert!(matches!(run(&wire, &FakePace::new()).verdict(), Verdict::Errors(l) if l.len() == 1));
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.verdict(), Verdict::Clean, "other Wi-Fi nearby is not a fault of the speaker");
+        assert!(r.text().contains("Garbled signals: 8"), "{}", r.text());
         let wire = quiet().answers_at(ARC, vec![ms(5), None, ms(5), None, ms(7)]);
         let r = run(&wire, &FakePace::new());
         assert_eq!(r.speakers[0].answers.missed, 2);
@@ -202,7 +204,7 @@ mod tests {
         assert!(r.text().contains("3 of 5"), "{}", r.text());
         let wire = quiet().answers_at(ARC, vec![None]);
         let text = run(&wire, &FakePace::new()).text();
-        assert!(text.contains("did not answer"), "{text}");
+        assert!(text.contains("none of 5 came"), "{text}");
     }
 
     #[test]
@@ -214,11 +216,34 @@ mod tests {
         assert_eq!(r.verdict(), Verdict::Clean, "a restart is not an error seen");
         let text = r.text();
         assert!(text.contains("started counting again"), "{text}");
-        let main: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("Living Room, Main speaker")).take_while(|l| !l.is_empty()).collect();
+        let main: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("Living Room: Main speaker")).take_while(|l| !l.is_empty()).collect();
         assert!(!main.iter().any(|l| l.contains("Mbit/s") || l.contains("errors and")), "no rate and no count for the speaker that restarted:\n{text}");
         let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
         let j = &json["speakers"][0];
         assert!(j["in_mbit_s"].is_null() && j["errors"].is_null() && j["phy_errors"].is_null() && j["counting_restarted"] == true, "{j}");
+    }
+
+    #[test]
+    fn the_totals_are_those_of_the_last_look_that_gave_them_and_the_words_are_explained_once() {
+        let gb = 1_000_000_000;
+        let wire = quiet().looks_at(ARC, vec![look(counters(gb, 283 * gb, 100, 0, 700), 0), look(counters(2 * gb, 284 * gb, 200, 0, 700), 0)]);
+        let r = run(&wire, &FakePace::new());
+        let text = r.text();
+        assert!(text.contains("Since it started counting: 2.0 GB in and 284.0 GB out, errors: 0, dropped: 700"), "{text}");
+        assert_eq!(r.verdict(), Verdict::Clean, "old drops are not errors seen now");
+        assert_eq!(text.matches("packets that arrived damaged").count(), 1, "{text}");
+        let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
+        let j = &json["speakers"][0];
+        assert_eq!((j["total_in_bytes"].as_u64(), j["total_out_bytes"].as_u64(), j["total_errors"].as_u64(), j["total_dropped"].as_u64()), (Some(2 * gb), Some(284 * gb), Some(0), Some(700)));
+        // the second look failed: the totals of the first are still true
+        let wire = quiet().looks_at(ARC, vec![look(counters(gb, 283 * gb, 100, 0, 700), 0), Look::default()]);
+        assert!(run(&wire, &FakePace::new()).text().contains("1.0 GB in and 283.0 GB out"));
+        // nobody gave a number: nothing to explain
+        let mut none = FakeWire::new().room(ARC, home_theatre());
+        for a in [ARC, SUB, REAR] {
+            none = none.looks_at(a, vec![Look::default()]).answers_at(a, vec![ms(5)]);
+        }
+        assert!(!run(&none, &FakePace::new()).text().contains("What the numbers mean"));
     }
 
     #[test]
@@ -282,6 +307,6 @@ mod tests {
         for hidden in ["192.168.1.49", "192.168.1.50", "192.168.1.77", "00:00:5E", "RINCON", ":1400"] {
             assert!(!all.contains(hidden), "{hidden} in:\n{all}");
         }
-        assert!(r.text().contains("Living Room, Sub:"), "a speaker with no model is named without one:\n{}", r.text());
+        assert!(r.text().contains("\nLiving Room: Sub\n"), "a speaker with no model is named without one:\n{}", r.text());
     }
 }

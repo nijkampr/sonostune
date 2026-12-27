@@ -234,6 +234,8 @@ pub struct Stats {
     pub radio: Option<Radio>,
     pub traffic: Counted<Traffic>,
     pub losses: Counted<Losses>,
+    /// The counters as they stood at the last look that gave them: everything since the speaker started counting.
+    pub totals: Option<Counters>,
     pub phy_errors: Counted<u64>,
     pub answers: Answers,
 }
@@ -244,9 +246,10 @@ impl Stats {
         self.radio.is_some() || self.traffic != Counted::Unknown || self.losses != Counted::Unknown
     }
 
-    /// Errors, drops, radio errors or answers that did not come.
+    /// Errors, drops or answers that did not come. Not the signals the radio could not make out (`phy_errors`): a healthy
+    /// speaker counts hundreds of those in ten seconds with other Wi-Fi nearby, while it loses nothing.
     pub fn trouble(&self) -> bool {
-        self.losses.value().is_some_and(|l| l.errors > 0 || l.dropped > 0) || self.phy_errors.value().is_some_and(|p| *p > 0) || self.answers.missed > 0
+        self.losses.value().is_some_and(|l| l.errors > 0 || l.dropped > 0) || self.answers.missed > 0
     }
 
     pub fn label(&self) -> String {
@@ -346,8 +349,15 @@ impl Report {
         out.push(msg!("nerds-note"));
         for s in &self.speakers {
             out.push(String::new());
-            out.push(format!("{}:", s.label()));
+            out.push(s.label());
             for line in s.lines() {
+                out.push(format!("  {line}"));
+            }
+        }
+        if self.speakers.iter().any(Stats::read) {
+            out.push(String::new());
+            out.push(msg!("nerds-legend-title"));
+            for line in [msg!("nerds-legend-channel"), msg!("nerds-legend-noise"), msg!("nerds-legend-losses"), msg!("nerds-legend-phy"), msg!("nerds-legend-answers")] {
                 out.push(format!("  {line}"));
             }
         }
@@ -359,8 +369,9 @@ fn n(v: u64) -> i64 {
     v.min(i64::MAX as u64) as i64
 }
 
-fn one(v: f64) -> String {
-    format!("{v:.1}")
+/// Two decimals: a sub sends 0.03 Mbit/s, and "0.0" would read as nothing at all.
+fn two(v: f64) -> String {
+    format!("{v:.2}")
 }
 
 impl Stats {
@@ -385,7 +396,7 @@ impl Stats {
             }
         }
         if let Counted::Value(t) = &self.traffic {
-            out.push(msg!("nerds-traffic", inbound = one(t.in_mbit), outbound = one(t.out_mbit), pin = format!("{:.0}", t.in_packets), pout = format!("{:.0}", t.out_packets)));
+            out.push(msg!("nerds-traffic", inbound = two(t.in_mbit), outbound = two(t.out_mbit), pin = format!("{:.0}", t.in_packets), pout = format!("{:.0}", t.out_packets)));
         }
         match &self.losses {
             Counted::Value(l) if l.errors == 0 && l.dropped == 0 => out.push(msg!("nerds-losses-none")),
@@ -394,6 +405,10 @@ impl Stats {
         }
         if let Counted::Value(p) = &self.phy_errors {
             out.push(msg!("nerds-phy", count = n(*p)));
+        }
+        if let Some(t) = &self.totals {
+            let gb = |bytes: u64| format!("{:.1}", bytes as f64 / 1e9);
+            out.push(msg!("nerds-totals", inbound = gb(t.rx_bytes), outbound = gb(t.tx_bytes), errors = n(t.errors), dropped = n(t.dropped)));
         }
         if self.traffic == Counted::Restarted || self.losses == Counted::Restarted || self.phy_errors == Counted::Restarted {
             out.push(msg!("nerds-restarted"));

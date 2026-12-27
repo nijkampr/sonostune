@@ -70,8 +70,10 @@ Want the numbers behind the report? Run `sonostune check --nerds` (or press **St
 - **the link:** the Wi-Fi channel, and whether it is on your Wi-Fi or linked to the main speaker of a home theatre (a soundbar has a link of its own to its Sub and rears, on a second channel)
 - **the noise:** the background radio noise in dBm. Lower, like -95, is quieter and better
 - **the traffic:** Mbit/s and packets a second, in and out. A film in Atmos sends several Mbit/s from the bar
-- **errors and drops** on the radio and the cable in that time, and **radio errors**
-- **the answers:** the speaker is asked 5 times in the 10 seconds. You see the fastest, the middle and the slowest, and how many did not come
+- **errors and drops** on the radio and the cable in that time
+- **garbled signals:** what the radio heard and could not make out. It can be other Wi-Fi nearby. A healthy speaker can count a thousand in 10 seconds and lose nothing, so they do not count as errors
+- **the totals** since the speaker started counting: gigabytes in and out, errors and drops
+- **the answers:** the speaker is asked 5 times in the 10 seconds. You see the fastest, the middle and the slowest, and how many did not come. The Wi-Fi of your computer or phone is part of that time
 
 The first line says "No errors seen", or on which speaker they were seen. **These are the numbers the speakers count themselves.** They are not proof that the sound never drops. The bridge counts (`br0`) are left out on purpose: every speaker ignores broadcast frames and counts them as dropped, which is not loss on the radio. A speaker that counts again from zero during the look is named, and no rate is made from it. Older speakers and other models may not give these numbers, and then it says so. It only reads, makes no sound and never shows a network address, hardware address or network name. Ctrl-C stops it.
 

@@ -7509,38 +7509,52 @@ nerds-window = { $seconds ->
 # Said under the first line, so nobody takes the numbers for more than they are.
 nerds-note = These are the numbers the speakers count themselves. They show errors on the network link. They are not proof that the sound never drops.
 # Names one speaker. { $room } is a room name, { $role } is a job like Main speaker or Sub, { $model } is a model name.
-nerds-label = { $room }, { $role }, { $model }
+nerds-label = { $room }: { $role } ({ $model })
 # Names one speaker that does not say its model.
-nerds-label-no-model = { $room }, { $role }
+nerds-label-no-model = { $room }: { $role }
 # Under a speaker's name when it gave no numbers.
 nerds-no-numbers = This speaker does not give these numbers, or it did not answer.
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-station = Link: on your Wi-Fi, channel { $channel } (the stretch of radio it talks on).
+nerds-link-station = Link: on your Wi-Fi, channel { $channel }
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-satellite = Link: joined to the main speaker of the home theatre, channel { $channel } (the stretch of radio it talks on).
+nerds-link-satellite = Link: joined to the main speaker of the home theatre, channel { $channel }
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-other = Link: Wi-Fi channel { $channel } (the stretch of radio it talks on).
+nerds-link-other = Link: Wi-Fi, channel { $channel }
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-own = Own link to its sub and rear speakers: channel { $channel } (a second radio link, apart from your Wi-Fi).
+nerds-link-own = Own link to its sub and rear speakers: channel { $channel }
 # { $level } is a whole number in dBm, below zero.
-nerds-noise = Noise: { $level } dBm (background radio noise; lower, like -95, is quieter and better).
-# { $inbound } and { $outbound } are megabits per second with one decimal. { $pin } and { $pout } are whole numbers of packets per second.
-nerds-traffic = Traffic: { $inbound } Mbit/s in and { $outbound } Mbit/s out, { $pin } packets a second in and { $pout } out (how much data it gets and sends).
+nerds-noise = Noise: { $level } dBm
+# { $inbound } and { $outbound } are megabits per second with two decimals. { $pin } and { $pout } are whole numbers of packets per second.
+nerds-traffic = Traffic: { $inbound } Mbit/s in and { $outbound } Mbit/s out, { $pin } packets a second in and { $pout } out
 # Said when a speaker counted no errors and no dropped packets.
-nerds-losses-none = Errors and drops: none (packets that arrived damaged or were thrown away).
+nerds-losses-none = Errors and drops: none
 # { $errors } and { $dropped } are whole numbers that came between the two looks.
 nerds-losses = Errors and drops: { $errors ->
     [one] { $errors } error
    *[other] { $errors } errors
-  } and { $dropped } dropped (packets that arrived damaged or were thrown away).
-# { $count } is a whole number of radio errors the speaker counted.
-nerds-phy = Radio errors: { $count } (garbled signals the radio heard, counted by the speaker).
+  } and { $dropped } dropped
+# { $count } is a whole number of signals the radio heard and could not make out.
+nerds-phy = Garbled signals: { $count }
+# The totals since the speaker started counting. { $inbound } and { $outbound } are gigabytes with one decimal, { $errors } and { $dropped } whole numbers.
+nerds-totals = Since it started counting: { $inbound } GB in and { $outbound } GB out, errors: { $errors }, dropped: { $dropped }
 # Said when a speaker's counters went down between the two looks.
 nerds-restarted = This speaker started counting again during the look, so some numbers are left out. Run it again.
 # { $heard } of { $asked } answers came. { $low }, { $mid } and { $high } are whole milliseconds.
-nerds-answers = Answers: { $heard } of { $asked } came; fastest { $low } ms, middle { $mid } ms, slowest { $high } ms (how long it takes to answer a small question).
+nerds-answers = Answers: { $heard } of { $asked } came; fastest { $low } ms, middle { $mid } ms, slowest { $high } ms
 # { $asked } is a whole number of questions.
-nerds-answers-none = Answers: none of { $asked } came (the speaker did not answer when asked).
+nerds-answers-none = Answers: none of { $asked } came
+# The heading above the short list at the end that explains the numbers.
+nerds-legend-title = What the numbers mean
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-channel = Channel: the stretch of radio the speaker talks on. A soundbar has a second one for its sub and rear speakers.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-noise = Noise: the background noise on the radio. Lower is better: -95 is quieter than -80.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-losses = Errors and drops: packets that arrived damaged or were thrown away.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-phy = Garbled signals: what the radio heard and could not make out. It can be other Wi-Fi nearby. On its own it is not a fault, so it does not count as an error.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-answers = Answers: how long the speaker takes to answer a small question from here. The Wi-Fi of this device is part of that time.
 # { $command } is a command to type. Keep it exactly as it is.
 nerds-no-room = We could not read the speakers of this room. Make sure they are on and on the same network as this computer, then try again. To see what we can find, run { $command }.
 # { $seconds } is a whole number of seconds. Said on stderr before the two looks.

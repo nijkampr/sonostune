@@ -282,8 +282,13 @@ struct NerdsSpeaker {
     /// Errors and dropped packets on the radio and the cable that came between the two looks. Null when there is no number.
     errors: Option<u64>,
     dropped: Option<u64>,
-    /// Radio errors that came between the two looks. Null when there is no number.
+    /// Signals the radio heard and could not make out between the two looks. Not a fault on its own, so not in the verdict.
     phy_errors: Option<u64>,
+    /// Everything since the speaker started counting, over the radio and the cable. Null when there is no number.
+    total_in_bytes: Option<u64>,
+    total_out_bytes: Option<u64>,
+    total_errors: Option<u64>,
+    total_dropped: Option<u64>,
     /// The speaker started counting again during the look, so its numbers are left out.
     counting_restarted: bool,
     /// How many times it was asked to answer, and how many answers did not come.
@@ -300,7 +305,7 @@ struct Nerds {
     sonostune: String,
     /// "clean", "errors", "no_numbers" or "stopped".
     verdict: &'static str,
-    /// The speakers with errors, drops, radio errors or answers that did not come: room, job and model, as in the text.
+    /// The speakers with errors, drops or answers that did not come: room, job and model, as in the text.
     errors_on: Vec<String>,
     /// How many seconds apart the two looks were.
     seconds: u64,
@@ -342,6 +347,10 @@ pub fn nerds(r: &crate::domain::nerds::Report) -> String {
                 errors: l.map(|l| l.errors),
                 dropped: l.map(|l| l.dropped),
                 phy_errors: s.phy_errors.value().copied(),
+                total_in_bytes: s.totals.map(|t| t.rx_bytes),
+                total_out_bytes: s.totals.map(|t| t.tx_bytes),
+                total_errors: s.totals.map(|t| t.errors),
+                total_dropped: s.totals.map(|t| t.dropped),
                 counting_restarted: s.traffic == Counted::Restarted || s.losses == Counted::Restarted || s.phy_errors == Counted::Restarted,
                 answers_asked: s.answers.asked,
                 answers_missed: s.answers.missed,
