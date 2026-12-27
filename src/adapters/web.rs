@@ -246,7 +246,7 @@ fn icy_probe(link: &Link, end: Instant, allow_local: bool) -> R<Probe> {
     let mut stream = stream.ok_or_else(|| last.map(open).unwrap_or_else(old_server))?;
     let host = if link.host.contains(':') { format!("[{}]:{}", link.host, link.port) } else { format!("{}:{}", link.host, link.port) };
     let stopped = |e: std::io::Error| if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) { slow() } else { stopped_text() };
-    stream.set_write_timeout(Some(left()?))?;
+    stream.set_write_timeout(Some(left()?)).map_err(stopped)?;
     stream.write_all(format!("GET {} HTTP/1.0\r\nHost: {host}\r\nUser-Agent: sonostune\r\nIcy-MetaData: 0\r\nConnection: close\r\n\r\n", link.path).as_bytes()).map_err(stopped)?;
     let mut got = Vec::new();
     let mut buf = [0u8; 1024];
@@ -255,7 +255,8 @@ fn icy_probe(link: &Link, end: Instant, allow_local: bool) -> R<Probe> {
             return Err(old_server().into());
         }
         // each wait is cut to what is left, so a server that drips can't hold us past the deadline
-        stream.set_read_timeout(Some(left()?))?;
+        // (a connection that was already reset can refuse a new time limit on macOS: same as a failed read)
+        stream.set_read_timeout(Some(left()?)).map_err(stopped)?;
         match stream.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => got.extend_from_slice(&buf[..n]),
@@ -512,6 +513,15 @@ mod tests {
         let e = WebLinks.probe(&at(port, "/"), Duration::from_millis(700)).unwrap_err().to_string();
         assert!(e.starts_with("That link didn't answer in time.") && e.contains("try again"), "{e}");
         assert!(t.elapsed() < Duration::from_secs(4), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn an_old_radio_server_that_breaks_the_connection_is_said_to_have_stopped() {
+        for first in [&b""[..], b"ICY 200 OK\r\nicy-na"] {
+            let port = crate::adapters::upnp::http::tests::serve_then_reset(first);
+            let e = icy_probe(&at(port, "/"), Instant::now() + LONG, true).err().unwrap().to_string();
+            assert_eq!(e, stopped_text(), "{first:?}");
+        }
     }
 
     #[test]

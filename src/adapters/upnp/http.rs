@@ -229,7 +229,7 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
     // the system's lookup has no time limit of its own: it gets what is left of the total
     let sa = first_address(host, resolve_within(host, port, total))?;
     let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: crate::i18n::io_reason(&e) })?;
-    s.set_write_timeout(Some(Duration::from_secs(6).min(total)))?;
+    s.set_write_timeout(Some(Duration::from_secs(6).min(total))).map_err(stopped)?;
     s.write_all(raw).map_err(stopped)?;
     let mut buf = Vec::new();
     let mut piece = [0u8; 16 * 1024];
@@ -443,7 +443,7 @@ pub fn get_within(address: &str, path: &str, connect: Duration, total: Duration)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -502,7 +502,7 @@ mod tests {
     /// A server that waits for the request to arrive, sends `first` and then closes the connection without ever reading
     /// the request. A socket closed with received data nobody read is reset, not closed gently (this holds on Linux,
     /// macOS and Windows alike), so the other side's next read is a real error and not the end of the file.
-    fn serve_then_reset(first: &'static [u8]) -> u16 {
+    pub(crate) fn serve_then_reset(first: &'static [u8]) -> u16 {
         let l = TcpListener::bind("127.0.0.1:0").unwrap();
         let port = l.local_addr().unwrap().port();
         std::thread::spawn(move || {

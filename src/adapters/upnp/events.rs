@@ -236,7 +236,7 @@ fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, 
     let left = || until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| msg!("events-slow"));
     let stopped = |e: std::io::Error| super::http::stopped(host, &e, || msg!("events-slow"));
     let mut s = TcpStream::connect_timeout(&at, left()?).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: crate::i18n::io_reason(&e) })?;
-    s.set_write_timeout(Some(left()?))?;
+    s.set_write_timeout(Some(left()?)).map_err(stopped)?;
     let mut req = format!("{method} {path} HTTP/1.1\r\nHOST: {host}\r\n");
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
@@ -247,7 +247,8 @@ fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, 
     let mut chunk = [0u8; 2048];
     // the head is all we need: no waiting for the speaker to close
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < MAX_HEAD {
-        s.set_read_timeout(Some(left()?))?;
+        // a connection that was already reset can refuse a new time limit (macOS): same as a failed read
+        s.set_read_timeout(Some(left()?)).map_err(stopped)?;
         match s.read(&mut chunk).map_err(stopped)? {
             0 => break,
             n => buf.extend_from_slice(&chunk[..n]),
@@ -1000,6 +1001,11 @@ mod tests {
         // the system takes the connection and nobody reads or answers: no answer comes, or the request does not fit
         assert_eq!(said(at, "/x").to_string(), msg!("events-slow"));
         assert_eq!(said(at, &"x".repeat(64 * 1024 * 1024)).to_string(), msg!("events-slow"));
+        // reset before the answer, and half way through its head
+        for first in [&b""[..], b"HTTP/1.1 200 OK\r\nSID: uu"] {
+            let at = SocketAddr::new(LOCAL.parse().unwrap(), crate::adapters::upnp::http::tests::serve_then_reset(first));
+            assert_eq!(said(at, "/x").to_string(), msg!("http-cut-off", host = "127.0.0.1"), "{first:?}");
+        }
         drop(l);
         let e = said(at, "/x");
         assert!(e.downcast_ref::<crate::app::ports::Unreachable>().is_some() && !e.to_string().contains("os error"), "{e}");
