@@ -2332,6 +2332,12 @@ impl Session {
         self.status = (!text.is_empty()).then(|| Status::action(Ok(text.to_string())));
     }
 
+    /// The same for something that went wrong (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_problem(&mut self, text: &str) {
+        self.status = Some(Status::action(Err(text.to_string())));
+    }
+
     /// The room's name as the page shows it (tests).
     #[cfg(test)]
     pub(super) fn room_name(&self) -> String {
@@ -4018,6 +4024,10 @@ impl Session {
         use super::desktop::Tab;
         let ctx = ui.ctx().clone();
         let mut leave = None;
+        // the report of Check my system is made again each time that page is opened, as on the phone (`phone_parts`)
+        if tab != Tab::More || self.nav.screen() != phone::Screen::Check {
+            self.check_page = None;
+        }
         if self.state.is_none() {
             ui.horizontal(|ui| {
                 ui.spinner();

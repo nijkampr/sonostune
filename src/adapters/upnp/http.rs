@@ -49,11 +49,11 @@ impl SoapError {
 
 impl fmt::Display for SoapError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{} failed (HTTP {}", self.action, self.http)?;
-        if let Some(c) = self.upnp {
-            write!(f, ", UPnP {c}")?;
-        }
-        write!(f, ")")
+        let (action, http) = (self.action.as_str(), self.http.to_string());
+        f.write_str(&match self.upnp {
+            Some(code) => msg!("http-action-failed-code", action = action, http = http, code = code.to_string()),
+            None => msg!("http-action-failed", action = action, http = http),
+        })
     }
 }
 
@@ -102,6 +102,15 @@ pub fn resolve_within(host: &str, port: u16, within: Duration) -> std::io::Resul
     }
     let host = host.to_string();
     resolve_by(within, move || Ok((host.as_str(), port).to_socket_addrs()?.collect()))
+}
+
+/// The first address a lookup of `host` gave, or that it was too slow or found nothing.
+pub fn first_address(host: &str, found: std::io::Result<Vec<SocketAddr>>) -> R<SocketAddr> {
+    match found {
+        Ok(found) => found.into_iter().next().ok_or_else(|| msg!("net-cant-find", host = host).into()),
+        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => Err(msg!("http-slow", host = host).into()),
+        Err(_) => Err(msg!("net-cant-find", host = host).into()),
+    }
 }
 
 /// `host:port` for a Host header: an IPv6 number is put in brackets.
@@ -221,21 +230,19 @@ fn exchange_capped(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
     crate::adapters::demo::refuse_off_computer(host)?;
     let started = Instant::now();
     let slow = || msg!("http-slow", host = host);
+    let stopped = |e: std::io::Error| stopped(host, &e, slow);
     // the system's lookup has no time limit of its own: it gets what is left of the total
-    let sa = match resolve_within(host, port, total) {
-        Ok(found) => found.into_iter().next().ok_or_else(|| msg!("net-cant-find", host = host))?,
-        Err(e) if e.kind() == std::io::ErrorKind::TimedOut => return Err(slow().into()),
-        Err(e) => return Err(e.into()),
-    };
-    let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
-    s.set_write_timeout(Some(Duration::from_secs(6).min(total)))?;
-    s.write_all(raw)?;
+    let sa = first_address(host, resolve_within(host, port, total))?;
+    let mut s = TcpStream::connect_timeout(&sa, connect.min(total)).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: crate::i18n::io_reason(&e) })?;
+    s.set_write_timeout(Some(Duration::from_secs(6).min(total))).map_err(stopped)?;
+    s.write_all(raw).map_err(stopped)?;
     let mut buf = Vec::new();
     let mut piece = [0u8; 16 * 1024];
     loop {
         // every read gets what is left of the total, not a fresh timeout
         let left = total.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or_else(slow)?;
-        s.set_read_timeout(Some(left))?;
+        // a connection the other side has already reset can refuse a new time limit (macOS says "Invalid argument"): same as a failed read
+        s.set_read_timeout(Some(left)).map_err(stopped)?;
         match s.read(&mut piece) {
             Ok(0) => break,
             Ok(n) => {
@@ -246,8 +253,7 @@ fn exchange_capped(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
                 }
             }
             Err(e) if e.kind() == std::io::ErrorKind::Interrupted => {}
-            Err(e) if matches!(e.kind(), std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut) => return Err(slow().into()),
-            Err(e) => return Err(e.into()),
+            Err(e) => return Err(stopped(e).into()),
         }
     }
     if buf.len() as u64 >= max && !complete(&buf) {
@@ -257,6 +263,14 @@ fn exchange_capped(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
         return Err(msg!("http-cut-off", host = host).into());
     }
     Ok(buf)
+}
+
+/// A connection that broke off after it was made: too slow is said with `slow`, anything else is an answer that was cut off.
+pub(super) fn stopped(host: &str, e: &std::io::Error, slow: impl FnOnce() -> String) -> String {
+    match e.kind() {
+        std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => slow(),
+        _ => msg!("http-cut-off", host = host),
+    }
 }
 
 /// The answer's headers promise more body than arrived: the other side hung up part way.
@@ -446,7 +460,7 @@ pub fn get_small(address: &str, path: &str, connect: Duration, total: Duration, 
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
 
     #[test]
@@ -491,7 +505,94 @@ mod tests {
         port
     }
 
+    /// A server that takes the connection and never reads from it.
+    fn serve_silent() -> u16 {
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let _held = l.accept();
+            std::thread::sleep(Duration::from_secs(10));
+        });
+        port
+    }
+
+    /// A server that waits for the request to arrive, sends `first` and then closes the connection without ever reading
+    /// the request. A socket closed with received data nobody read is reset, not closed gently (this holds on Linux,
+    /// macOS and Windows alike), so the other side's next read is a real error and not the end of the file.
+    pub(crate) fn serve_then_reset(first: &'static [u8]) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let Ok((mut c, _)) = l.accept() else { return };
+            let mut one = [0u8; 1];
+            // peek leaves the request unread; the request is tiny and the client sends it at once
+            while c.peek(&mut one).is_ok_and(|n| n == 0) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = c.write_all(first);
+            drop(c);
+        });
+        port
+    }
+
     const ASK: &[u8] = b"GET / HTTP/1.1\r\n\r\n";
+
+    #[test]
+    fn a_connection_that_breaks_off_is_told_without_the_computers_own_words() {
+        use std::io::{Error, ErrorKind};
+        for late in [ErrorKind::WouldBlock, ErrorKind::TimedOut] {
+            assert_eq!(stopped("192.0.2.5", &Error::from(late), || "slow".into()), "slow");
+        }
+        for broken in [ErrorKind::ConnectionReset, ErrorKind::BrokenPipe] {
+            assert_eq!(stopped("192.0.2.5", &Error::from(broken), || "slow".into()), msg!("http-cut-off", host = "192.0.2.5"));
+        }
+    }
+
+    #[test]
+    fn a_name_that_cannot_be_looked_up_is_not_found_and_a_slow_lookup_is_slow() {
+        use std::io::{Error, ErrorKind};
+        let said = |found| first_address("speaker.home", found).unwrap_err().to_string();
+        assert_eq!(said(Err(Error::other("failed to lookup address information"))), msg!("net-cant-find", host = "speaker.home"));
+        assert_eq!(said(Ok(vec![])), msg!("net-cant-find", host = "speaker.home"));
+        assert_eq!(said(Err(Error::from(ErrorKind::TimedOut))), msg!("http-slow", host = "speaker.home"));
+        let (a, b): (SocketAddr, SocketAddr) = ("127.0.0.1:1".parse().unwrap(), "127.0.0.1:2".parse().unwrap());
+        assert_eq!(first_address("speaker.home", Ok(vec![a, b])).unwrap(), a);
+    }
+
+    #[test]
+    fn a_request_the_other_side_does_not_take_in_says_it_was_too_slow() {
+        // more than the system keeps for a server that reads nothing, so the write itself runs out of time
+        let port = serve_silent();
+        let e = exchange_within("127.0.0.1", port, &vec![b'x'; 64 * 1024 * 1024], Duration::from_secs(1), Duration::from_millis(500)).unwrap_err().to_string();
+        assert_eq!(e, msg!("http-slow", host = "127.0.0.1"));
+    }
+
+    #[test]
+    fn a_server_that_takes_the_request_and_goes_quiet_is_too_slow() {
+        let port = serve_silent();
+        let t = Instant::now();
+        let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_millis(500)).unwrap_err().to_string();
+        assert_eq!(e, msg!("http-slow", host = "127.0.0.1"));
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_connection_that_is_reset_is_said_to_have_stopped_answering_with_none_or_part_of_an_answer() {
+        for (first, what) in [(&b""[..], "no answer"), (&b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nhello"[..], "part of an answer")] {
+            let port = serve_then_reset(first);
+            let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap_err().to_string();
+            assert_eq!(e, msg!("http-cut-off", host = "127.0.0.1"), "{what}");
+        }
+    }
+
+    #[test]
+    fn a_closed_port_is_unreachable_and_says_so_without_the_computers_own_words() {
+        // bound and let go: nothing listens there
+        let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+        let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(5), Duration::from_secs(8)).unwrap_err();
+        assert!(e.downcast_ref::<crate::app::ports::Unreachable>().is_some());
+        assert!(!e.to_string().contains("os error"), "{e}");
+    }
 
     #[test]
     fn a_server_that_drips_a_byte_at_a_time_is_cut_off_at_the_total() {
@@ -661,6 +762,10 @@ mod tests {
         let e = SoapError { action: "SetEQ".into(), http: 500, upnp: Some(402) };
         assert!(e.is_absent());
         assert_eq!(e.to_string(), "SetEQ failed (HTTP 500, UPnP 402)");
+        assert_eq!(crate::i18n::tests::in_language("nl", || e.to_string()), "SetEQ is mislukt (HTTP 500, UPnP 402)");
+        let bare = SoapError { action: "Play".into(), http: 500, upnp: None };
+        assert_eq!(bare.to_string(), "Play failed (HTTP 500)");
+        assert_eq!(crate::i18n::tests::in_language("nl", || bare.to_string()), "Play is mislukt (HTTP 500)");
         let boxed: Box<dyn std::error::Error + Send + Sync> = Box::new(e);
         assert_eq!(soap_error(boxed.as_ref()).and_then(|e| e.upnp), Some(402));
         let other: Box<dyn std::error::Error + Send + Sync> = "timed out".into();

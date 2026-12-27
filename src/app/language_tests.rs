@@ -1441,8 +1441,8 @@ mod dutch {
         in_language("nl", || {
             let (one, many) = one_and_many(|n| msg!("history-cleared", count = n));
             assert!(one.contains("Eén onderdeel is verwijderd") && many.contains("2 onderdelen zijn verwijderd"), "{one} / {many}");
-            let (one, many) = one_and_many(|n| msg!("check-count", count = n));
-            assert_eq!((one.as_str(), many.as_str()), ("We zien één speaker.", "We zien 2 speakers."));
+            let (one, many) = one_and_many(|n| msg!("check-count-rooms", count = n));
+            assert_eq!((one.as_str(), many.as_str()), ("We zien één kamer.", "We zien 2 kamers."));
             let (one, many) = one_and_many(|n| msg!("suggest-age", days = n));
             assert!(one.starts_with("Deze meting is 1 dag oud") && many.starts_with("Deze meting is 2 dagen oud"), "{one} / {many}");
         });

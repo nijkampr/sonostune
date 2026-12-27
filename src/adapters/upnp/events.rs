@@ -22,7 +22,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use super::http::{endpoint, status_code};
-use crate::adapters::fileserver::{base_url, lan_ip_toward_ip, secret, speaker_ip};
+use crate::adapters::fileserver::{base_url, lan_ip_toward_ip, no_route, secret, speaker_ip};
 use crate::app::ports::{EventService, Events, Refused, Subscription, MAX_NOTICE, MAX_WATCH_NOTICE};
 use crate::app::upnp_off::UpnpOff;
 use crate::i18n::msg;
@@ -101,7 +101,7 @@ impl Events for UpnpEvents {
         // the name is resolved once: every later step uses this address
         let (host, port) = endpoint(&self.speaker);
         let from = speaker_ip(&self.speaker)?;
-        let ip = (self.route)(from, port).map_err(|e| msg!("net-no-route", host = host, why = e.to_string()))?;
+        let ip = (self.route)(from, port).map_err(|e| no_route(host, e))?;
         let listener = Listener::start_with(ip, from, self.burst)?;
         let mut sub = UpnpSubscription {
             at: SocketAddr::new(from, port),
@@ -234,20 +234,22 @@ fn call(at: SocketAddr, host: &str, method: &str, path: &str, headers: &[(&str, 
     crate::adapters::demo::refuse_off_computer(&at.ip().to_string())?;
     let until = Instant::now() + CALL_FOR;
     let left = || until.checked_duration_since(Instant::now()).filter(|d| !d.is_zero()).ok_or_else(|| msg!("events-slow"));
-    let mut s = TcpStream::connect_timeout(&at, left()?).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: e.to_string() })?;
-    s.set_write_timeout(Some(left()?))?;
+    let stopped = |e: std::io::Error| super::http::stopped(host, &e, || msg!("events-slow"));
+    let mut s = TcpStream::connect_timeout(&at, left()?).map_err(|e| crate::app::ports::Unreachable { host: host.to_string(), why: crate::i18n::io_reason(&e) })?;
+    s.set_write_timeout(Some(left()?)).map_err(stopped)?;
     let mut req = format!("{method} {path} HTTP/1.1\r\nHOST: {host}\r\n");
     for (k, v) in headers {
         req.push_str(&format!("{k}: {v}\r\n"));
     }
     req.push_str("Content-Length: 0\r\nConnection: close\r\n\r\n");
-    s.write_all(req.as_bytes())?;
+    s.write_all(req.as_bytes()).map_err(stopped)?;
     let mut buf = Vec::new();
     let mut chunk = [0u8; 2048];
     // the head is all we need: no waiting for the speaker to close
     while !buf.windows(4).any(|w| w == b"\r\n\r\n") && buf.len() < MAX_HEAD {
-        s.set_read_timeout(Some(left()?))?;
-        match s.read(&mut chunk)? {
+        // a connection that was already reset can refuse a new time limit (macOS): same as a failed read
+        s.set_read_timeout(Some(left()?)).map_err(stopped)?;
+        match s.read(&mut chunk).map_err(stopped)? {
             0 => break,
             n => buf.extend_from_slice(&chunk[..n]),
         }
@@ -423,7 +425,7 @@ impl Listener {
 
     fn start_limited(bind: IpAddr, from: IpAddr, burst: Option<usize>, max_connections: usize) -> R<Listener> {
         crate::adapters::demo::refuse()?;
-        let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| msg!("events-cant-open-port", why = e.to_string()))?;
+        let socket = TcpListener::bind(SocketAddr::new(bind, 0)).map_err(|e| msg!("events-cant-open-port", why = crate::i18n::io_reason(&e)))?;
         socket.set_nonblocking(true)?;
         let port = socket.local_addr()?.port();
         let path = format!("/notify/{}", secret()?);
@@ -978,6 +980,35 @@ mod tests {
         drop(idle);
         thread::sleep(Duration::from_millis(2500));
         assert_eq!(send(at, &notify(&l, "uuid:one", "x")), "HTTP/1.1 200 OK", "room again once they are gone");
+    }
+
+    #[test]
+    fn a_missing_route_and_a_port_that_cannot_be_opened_say_why_in_the_language_of_the_run() {
+        let nl = |f: &dyn Fn() -> String| crate::i18n::tests::in_language("nl", f);
+        let route: Route = |_, _| Err(std::io::Error::from(std::io::ErrorKind::NetworkDown).into());
+        let said = nl(&|| UpnpEvents::new("127.0.0.1").with_route(route).subscribe(&[], &AtomicBool::new(false)).err().unwrap().to_string());
+        assert_eq!(said, "deze computer kan 127.0.0.1 niet bereiken: deze computer zit niet op dat netwerk");
+        // an address from the range for examples: this computer never has it
+        let said = nl(&|| Listener::start("192.0.2.1".parse().unwrap(), ip()).err().unwrap().to_string());
+        assert_eq!(said, nl(&|| msg!("events-cant-open-port", why = msg!("io-reason-no-network"))));
+    }
+
+    #[test]
+    fn a_request_to_listen_that_breaks_off_is_told_without_the_computers_own_words() {
+        let said = |at: SocketAddr, path: &str| call(at, "127.0.0.1", "SUBSCRIBE", path, &[]).unwrap_err();
+        let l = TcpListener::bind((LOCAL, 0)).unwrap();
+        let at = l.local_addr().unwrap();
+        // the system takes the connection and nobody reads or answers: no answer comes, or the request does not fit
+        assert_eq!(said(at, "/x").to_string(), msg!("events-slow"));
+        assert_eq!(said(at, &"x".repeat(64 * 1024 * 1024)).to_string(), msg!("events-slow"));
+        // reset before the answer, and half way through its head
+        for first in [&b""[..], b"HTTP/1.1 200 OK\r\nSID: uu"] {
+            let at = SocketAddr::new(LOCAL.parse().unwrap(), crate::adapters::upnp::http::tests::serve_then_reset(first));
+            assert_eq!(said(at, "/x").to_string(), msg!("http-cut-off", host = "127.0.0.1"), "{first:?}");
+        }
+        drop(l);
+        let e = said(at, "/x");
+        assert!(e.downcast_ref::<crate::app::ports::Unreachable>().is_some() && !e.to_string().contains("os error"), "{e}");
     }
 
     #[test]

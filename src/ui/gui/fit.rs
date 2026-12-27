@@ -5339,8 +5339,25 @@ mod desk {
             // on the list itself it does nothing
             key(&window, &mut app, points, egui::Key::Escape);
             assert_eq!(session_of(&mut app).screen(), Screen::More);
+            session_of(&mut app).pretend_status("Height went up.");
+            session_of(&mut app).open_screen(Screen::Check);
+            let frame = draw(&window, &mut app, points, vec![]);
+            let frame = if says(&frame, "Height went up.") { draw(&window, &mut app, points, vec![]) } else { frame };
+            assert!(!says(&frame, "Height went up."), "what was done on another page is not said under the check: {}", frame.text);
+            // what happens while the page is open is said
+            session_of(&mut app).pretend_status("Something new.");
+            let frame = draw(&window, &mut app, points, vec![]);
+            assert!(says(&frame, "Something new."), "{}", frame.text);
+            key(&window, &mut app, points, egui::Key::Escape);
+            // the list is drawn, so the page is really left and opens anew after this
+            draw(&window, &mut app, points, vec![]);
+            // a problem from another page is still there when the check opens: that is when a person comes here
+            session_of(&mut app).pretend_problem("The speaker stopped answering.");
             session_of(&mut app).open_screen(Screen::Check);
             draw(&window, &mut app, points, vec![]);
+            // (the line itself is asked for: the window also shows a problem in a second place)
+            assert_eq!(session_of(&mut app).status_for_test(), Some(("The speaker stopped answering.".to_string(), true)));
+            session_of(&mut app).pretend_status("");
             key(&window, &mut app, points, egui::Key::Escape);
             assert_eq!(session_of(&mut app).screen(), Screen::More, "Escape goes back to the list");
             // on another tab it does nothing
