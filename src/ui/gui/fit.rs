@@ -5360,6 +5360,13 @@ mod desk {
             session_of(&mut app).pretend_status("");
             key(&window, &mut app, points, egui::Key::Escape);
             assert_eq!(session_of(&mut app).screen(), Screen::More, "Escape goes back to the list");
+            draw(&window, &mut app, points, vec![]);
+            // the page opens anew the next time too: a report that was kept would leave this line under it
+            session_of(&mut app).pretend_status("Bass went up.");
+            session_of(&mut app).open_screen(Screen::Check);
+            draw(&window, &mut app, points, vec![]);
+            assert_eq!(session_of(&mut app).status_for_test(), None, "the report is made again when the page is opened again");
+            key(&window, &mut app, points, egui::Key::Escape);
             // on another tab it does nothing
             session_of(&mut app).open_tab(Tab::Sleep);
             draw(&window, &mut app, points, vec![]);

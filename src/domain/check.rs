@@ -807,6 +807,10 @@ mod tests {
             unsaid.layout = layout;
             has(vec![unsaid.clone(), theatre("Loft", 0)], "\nWe see 2 rooms.\n\n");
         }
+        // the same for a stereo pair: one of its two is what we talk to
+        let pair = || SpeakerLine::new("Study", "Sonos One", "1", "192.168.1.6", Control::Answers, Reach::Yes, &Pairing { stereo_pair: true, ..Pairing::default() });
+        has(vec![pair()], "\nWe see one room.\n\n");
+        has(vec![pair(), theatre("Den", 0)], "\nWe see 2 rooms.\n\n");
         let nameless = SpeakerLine::new("", "", "", "192.168.1.7", Control::NoAnswer, Reach::NotChecked, &Pairing::default());
         has(vec![theatre("Den", 0), nameless], "\nWe see one room.\nIt has 4 speakers.\nWe could not read one speaker.\n");
     }
