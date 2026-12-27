@@ -7589,6 +7589,27 @@ nerds-legend-losses = xx: Errors and drops: packets that arrived damaged or were
 nerds-legend-phy = xx: Garbled signals: what the radio heard and could not make out. It can be other Wi-Fi nearby. On its own it is not a fault, so it does not count as an error.
 # A line of that list. The words before the colon are the ones used in the report.
 nerds-legend-answers = xx: Answers: how long the speaker takes to answer a small question from here. The Wi-Fi of this device is part of that time.
+# The heading above the numbers of the phone's own microphones, at the end of the stats on a phone.
+nerds-mics-title = xx: The microphones of this phone
+nerds-mics-note = xx: These numbers come from the maker of the phone. They may be typical ones, not measured on yours. Nothing is recorded to read them.
+nerds-mics-none = xx: This phone does not tell apps how its microphones hear.
+# { $number } counts the microphones from 1. { $place } is where it sits: phone, outside (a headset or a loose microphone) or other (the phone doesn't say).
+nerds-mic-title = { $place ->
+    [phone] xx: Microphone { $number }, in the phone
+    [outside] xx: Microphone { $number }, plugged in or wireless
+   *[other] xx: Microphone { $number }
+}
+# { $level } is a number like -37.0. dBFS counts down from the loudest a recording can hold.
+nerds-mic-sensitivity = xx: Sensitivity: a 1000 Hz tone at 94 dB gives { $level } dBFS
+# { $level } is a number like 28.5.
+nerds-mic-quietest = xx: Quietest it can hear: { $level } dB
+# { $level } is a number like 120.0.
+nerds-mic-loudest = xx: Loudest it can take: { $level } dB
+# { $points } is a list of tones, each made with nerds-mic-point.
+nerds-mic-curve = xx: Curve: { $points }
+# { $tone } is a whole number like 1000. { $level } is a number like -1.5.
+nerds-mic-point = xx: { $tone } Hz { $level } dB
+nerds-mic-nothing = xx: The phone has no numbers for this microphone.
 # { $command } is a command to type. Keep it exactly as it is.
 nerds-no-room = xx: We could not read the speakers of this room. Make sure they are on and on the same network as this computer, then try again. To see what we can find, run { $command }.
 # { $seconds } is a whole number of seconds. Said on stderr before the two looks.

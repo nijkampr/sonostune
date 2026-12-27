@@ -105,7 +105,7 @@ impl Page {
             };
             let report = crate::app::nerds::nerds(&crate::adapters::upnp::UpnpWire, &crate::app::nerds::StopFlag::new(stop.clone()), &addresses).ok()?;
             // the page was left: nobody is waiting for it
-            (!report.stopped).then(|| report.text())
+            (!report.stopped).then(|| crate::app::phone_mic::with_facts(report.text(), crate::app::phone_mic::phone().map(|p| p.as_ref() as &dyn crate::app::phone_mic::PhoneMic)))
         });
     }
 

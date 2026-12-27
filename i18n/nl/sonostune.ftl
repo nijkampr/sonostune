@@ -7668,6 +7668,27 @@ nerds-legend-losses = Fouten en verlies: pakketjes die beschadigd aankwamen of w
 nerds-legend-phy = Verminkte signalen: wat de radio hoorde en niet kon verstaan. Dat kan andere wifi in de buurt zijn. Op zichzelf is het geen storing, dus het telt niet als fout.
 # A line of that list. The words before the colon are the ones used in the report.
 nerds-legend-answers = Antwoorden: hoe lang de speaker over een kleine vraag vanaf hier doet. De wifi van dit apparaat zit in die tijd.
+# The heading above the numbers of the phone's own microphones, at the end of the stats on a phone.
+nerds-mics-title = De microfoons van deze telefoon
+nerds-mics-note = Deze getallen komen van de maker van de telefoon. Het kunnen gemiddelden zijn, niet gemeten aan die van jou. Er wordt niets opgenomen om ze te lezen.
+nerds-mics-none = Deze telefoon vertelt apps niet hoe zijn microfoons horen.
+# { $number } counts the microphones from 1. { $place } is where it sits: phone, outside (a headset or a loose microphone) or other (the phone doesn't say).
+nerds-mic-title = { $place ->
+    [phone] Microfoon { $number }, in de telefoon
+    [outside] Microfoon { $number }, aangesloten of draadloos
+   *[other] Microfoon { $number }
+}
+# { $level } is a number like -37.0. dBFS counts down from the loudest a recording can hold.
+nerds-mic-sensitivity = Gevoeligheid: een toon van 1000 Hz op 94 dB geeft { $level } dBFS
+# { $level } is a number like 28.5.
+nerds-mic-quietest = Zachtste dat hij hoort: { $level } dB
+# { $level } is a number like 120.0.
+nerds-mic-loudest = Hardste dat hij aankan: { $level } dB
+# { $points } is a list of tones, each made with nerds-mic-point.
+nerds-mic-curve = Curve: { $points }
+# { $tone } is a whole number like 1000. { $level } is a number like -1.5.
+nerds-mic-point = { $tone } Hz { $level } dB
+nerds-mic-nothing = De telefoon heeft geen getallen voor deze microfoon.
 # { $command } is a command to type. Keep it exactly as it is.
 nerds-no-room = We konden de speakers van deze kamer niet lezen. Zorg dat ze aanstaan en op hetzelfde netwerk zitten als deze computer en probeer het opnieuw. Voer { $command } uit om te zien wat we kunnen vinden.
 # { $seconds } is a whole number of seconds. Said on stderr before the two looks.

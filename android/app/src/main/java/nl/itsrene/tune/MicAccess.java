@@ -7,9 +7,15 @@ import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.MicrophoneInfo;
 import android.net.Uri;
+import android.os.Build;
 import android.provider.Settings;
 import android.util.Log;
+import android.util.Pair;
+
+import java.io.IOException;
+import java.util.List;
 
 /**
  * The phone's side of the microphone (#38): the permission question, the settings page, and the name of the input.
@@ -24,7 +30,8 @@ final class MicAccess {
     private static final String PREFS = "microphone";
     private static final String NOS = "nos";
 
-    private static MainActivity activity;
+    /** Volatile: {@link #facts} runs on a worker thread. */
+    private static volatile MainActivity activity;
     /** In memory only: a question the system dropped (the process ended) must not leave this stuck. */
     private static volatile boolean asking;
 
@@ -121,5 +128,37 @@ final class MicAccess {
             products[i] = name == null ? "" : name.toString();
         }
         return MicInput.pick(types, products);
+    }
+
+    /**
+     * What the phone's maker says about each microphone, a {@link MicFacts} line for each. It listens to nothing and needs no permission.
+     * Null when the phone can't say (before Android 9, or an error).
+     */
+    static String facts() {
+        MainActivity a = activity;
+        if (a == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            return null;
+        }
+        AudioManager audio = (AudioManager) a.getSystemService(Context.AUDIO_SERVICE);
+        if (audio == null) {
+            return null;
+        }
+        StringBuilder out = new StringBuilder();
+        try {
+            for (MicrophoneInfo mic : audio.getMicrophones()) {
+                List<Pair<Float, Float>> curve = mic.getFrequencyResponse();
+                float[] hz = new float[curve.size()];
+                float[] db = new float[curve.size()];
+                for (int i = 0; i < hz.length; i++) {
+                    hz[i] = curve.get(i).first;
+                    db[i] = curve.get(i).second;
+                }
+                out.append(MicFacts.line(mic.getLocation(), mic.getSensitivity(), mic.getMinSpl(), mic.getMaxSpl(), hz, db)).append('\n');
+            }
+        } catch (IOException | RuntimeException e) {
+            Log.w(TAG, "microphone: the phone could not describe its microphones", e);
+            return null;
+        }
+        return out.toString();
     }
 }

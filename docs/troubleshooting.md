@@ -75,6 +75,8 @@ Want the numbers behind the report? Run `sonostune check --nerds` (or press **St
 - **the totals** since the speaker started counting: gigabytes in and out, errors and drops
 - **the answers:** the speaker is asked 5 times in the 10 seconds. You see the fastest, the middle and the slowest, and how many did not come. The Wi-Fi of your computer or phone is part of that time
 
+On an Android phone the numbers of its own microphones come last: how sensitive each one is, the quietest and loudest sound it can take, and how it hears low and high tones. They come from the maker of the phone and may be typical ones. Many phones leave some or all of them out, and then the page says so. Reading them records nothing.
+
 The first line says "No errors seen", or on which speaker they were seen. **These are the numbers the speakers count themselves.** They are not proof that the sound never drops. The bridge counts (`br0`) are left out on purpose: every speaker ignores broadcast frames and counts them as dropped, which is not loss on the radio. A speaker that counts again from zero during the look is named, and no rate is made from it. Older speakers and other models may not give these numbers, and then it says so. It only reads, makes no sound and never shows a network address, hardware address or network name. Ctrl-C stops it.
 
 ## Does a speaker keep dropping off?
