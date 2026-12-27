@@ -3640,16 +3640,26 @@ mic-error = microfoonfout: { $why }
 
 # The report from "Check my system". It is shown to the person first and copied only when they choose. { $version } is the version of sonostune and { $system } is the kind of computer, for example macos, windows or linux.
 check-intro = Dit verslag is gemaakt door sonostune { $version } op { $system }. Het laat accountgegevens, serienummers, hardware-id's en het laatste deel van elk netwerkadres weg.
-# { $count } is how many speakers were found. Keep the keys one and other.
-check-count = { $count ->
-    [one] We zien één speaker.
-   *[other] We zien { $count } speakers.
+# { $count } is how many rooms were found. A home theatre or a stereo pair is one room. Keep the keys one and other.
+check-count-rooms = { $count ->
+    [one] We zien één kamer.
+   *[other] We zien { $count } kamers.
+  }
+# Said after check-count-rooms when the rooms have more speakers than there are rooms. { $units } is how many speakers they have, always 2 or more, and { $rooms } how many rooms. Keep the keys one and other.
+check-count-units = { $rooms ->
+    [one] Er staan { $units } speakers.
+   *[other] Samen hebben ze { $units } speakers.
+  }
+# { $count } is how many speakers answered the search but would not describe themselves. Keep the keys one and other.
+check-count-unread = { $count ->
+    [one] We konden één speaker niet lezen.
+   *[other] We konden { $count } speakers niet lezen.
   }
 check-none-seen = We zien geen speakers.
-# The line over each speaker. { $number } is its place in the list, { $count } how many there are and { $room } its room name.
-check-speaker-named = Speaker { $number } van { $count }: { $room }
+# The line over each room. { $number } is its place in the list and { $room } its name.
+check-speaker-named = Kamer { $number }: { $room }
 # The same for a speaker that answered the search but would not describe itself, so it has no room name.
-check-speaker-unnamed = Speaker { $number } van { $count }, die we niet konden lezen
+check-speaker-unnamed = Speaker { $number }, die we niet konden lezen
 # { $model } is the speaker's model, for example Sonos Arc.
 check-model = Model: { $model }
 # { $software } is the speaker's software version.
@@ -3684,7 +3694,7 @@ check-setup-first = We hebben een notitie bewaard van je kamers, paren, subs en 
 # { $when } is a date and time, for example 2026-12-09 19:30:00. It is the last time the setup was as it was before.
 check-setup-changed = Je opstelling is veranderd. Op { $when } was hij voor het laatst zoals eerder. Dit is er anders:
 # { $room } is a room name. Each of the next messages is one list item.
-check-setup-room-gone = { $room } is er niet meer. Controleer of hij aanstaat en op hetzelfde netwerk zit als deze computer.
+check-setup-room-gone = { $room } is er niet meer. Controleer of hij aanstaat en verbonden is met je netwerk.
 check-setup-room-new = { $room } is nieuw.
 # Names a room when two rooms have the same name and sit on one network. { $room } is the room's name, { $last } the last number of its address.
 check-setup-room-ending = { $room } (adres eindigt op { $last })
@@ -6044,6 +6054,11 @@ auto-rules-busy = Er is niets veranderd, omdat een andere kopie van sonostune op
 
 # The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
 check-file-server-phone = Een bestand van deze telefoon afspelen is niet geprobeerd, want dat maakt geluid op de speaker.
+check-control-no-phone = Neemt commando's aan: nee. Hij antwoordde niet. Controleer of hij aanstaat en op hetzelfde wifi-netwerk zit als deze telefoon en voer de controle opnieuw uit.
+check-reach-yes-phone = Kan naar deze telefoon sturen: ja. Live-updates en meldingen komen door.
+check-reach-no-phone = Kan naar deze telefoon sturen: nee. Een VPN, of een gastnetwerk dat apparaten van elkaar scheidt, blokkeert het misschien. Zet de VPN uit of ga naar je thuisnetwerk en voer de controle opnieuw uit.
+check-reach-failed-phone = Kan naar deze telefoon sturen: we konden het niet controleren. Voer de controle opnieuw uit.
+check-reach-not-checked-phone = Kan naar deze telefoon sturen: niet gecontroleerd, omdat hij geen commando's aanneemt.
 # { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
 check-tried-sources-phone = { $count ->
     [one] We vroegen vanaf { $count } netwerkverbinding van deze telefoon: { $sources }.

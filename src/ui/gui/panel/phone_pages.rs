@@ -250,6 +250,10 @@ impl Session {
 
     /// Check my system: the report is made when the page opens (it only reads the network and the speakers), shown before anything is copied.
     pub(super) fn phone_check(&mut self, ui: &mut egui::Ui) {
+        // the page has just opened: what was last done on another page ("Height +5") says nothing here. A problem stays.
+        if self.check_page.is_none() && self.status.as_ref().is_some_and(|s| s.result.is_ok()) {
+            self.status = None;
+        }
         let page = self.check_page.get_or_insert_with(|| super::super::check::Page::start(ui.ctx(), self.looks.iter().any(|l| l == "phone").then_some(crate::domain::check::Device::Phone)));
         page.phone_ui(ui);
     }

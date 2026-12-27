@@ -111,6 +111,9 @@ pub enum MiniReply {
 const SIDE: f32 = 16.0;
 /// The room above and below the button, and (twice) above and below the cover.
 const PAD: f32 = 4.0;
+/// The size of the title and of the artist under it.
+const MINI_TITLE: f32 = 14.0;
+const MINI_BY: f32 = 12.0;
 
 /// The small player's button: a square as tall as the small player less its room above and below (48 in 56), at the right end of `inner`.
 pub fn mini_button(inner: Rect) -> Rect {
@@ -146,12 +149,16 @@ pub fn mini_player(ui: &mut egui::Ui, ground: Rect, inner: Rect, mini: &Mini, en
             ui.painter().rect_filled(cover, 2, DIM);
         }
     }
-    let text = Rect::from_min_max(egui::pos2(cover.right() + 12.0, rect.top() + PAD), egui::pos2((button.left() - 8.0).max(cover.right() + 12.0), rect.bottom() - PAD));
+    // one line (the TV has no artist) or two: the block of them stands at the height of the middle of the cover, or from the top when it does not fit
+    let tall = |words: &str, size: f32| ui.painter().layout_no_wrap(words.to_string(), egui::FontId::proportional(size), PAPER).size().y;
+    let lines = tall(&mini.title, MINI_TITLE) + if mini.by.is_empty() { 0.0 } else { tall(&mini.by, MINI_BY) };
+    let top = (rect.center().y - lines / 2.0).max(rect.top() + PAD);
+    let text = Rect::from_min_max(egui::pos2(cover.right() + 12.0, top), egui::pos2((button.left() - 8.0).max(cover.right() + 12.0), rect.bottom() - PAD));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(text).layout(egui::Layout::top_down(egui::Align::Min)));
     child.spacing_mut().item_spacing.y = 0.0;
-    child.add(egui::Label::new(egui::RichText::new(&mini.title).size(14.0).color(PAPER)).truncate().selectable(false));
+    child.add(egui::Label::new(egui::RichText::new(&mini.title).size(MINI_TITLE).color(PAPER)).truncate().selectable(false));
     if !mini.by.is_empty() {
-        child.add(egui::Label::new(egui::RichText::new(&mini.by).size(12.0).color(MUTED)).truncate().selectable(false));
+        child.add(egui::Label::new(egui::RichText::new(&mini.by).size(MINI_BY).color(MUTED)).truncate().selectable(false));
     }
 
     let sense = if enabled && mini.can_toggle { Sense::click() } else { Sense::hover() };
@@ -493,6 +500,21 @@ mod tests {
             assert!(r.right() <= button_left, "{text:?} reaches {r:?} into the button");
         }
         assert!(!frame.cut.is_empty(), "it was cut short");
+    }
+
+    #[test]
+    fn the_words_stand_in_the_middle_of_the_small_player_with_one_line_or_two() {
+        let window = narrow::Window::new();
+        let rect = Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(360.0, 56.0));
+        for (by, lines) in [("", 1), ("An artist", 2)] {
+            let mini = Mini { title: "TV".into(), by: by.into(), cover: None, playing: true, can_toggle: true };
+            let frame = narrow::settled(&window, 360.0, &mut |ui| {
+                mini_player(ui, rect, rect, &mini, true);
+            });
+            assert_eq!(frame.words.len(), lines, "{:?}", frame.words);
+            let all = frame.words.iter().map(|(r, _)| *r).reduce(|a, b| a.union(b)).unwrap();
+            assert!((all.center().y - rect.center().y).abs() <= 1.5, "{lines} lines stand at {all:?}, the middle is {}", rect.center().y);
+        }
     }
 
     #[test]

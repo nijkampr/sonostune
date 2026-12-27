@@ -783,9 +783,9 @@ fn a_speaker_that_does_not_take_commands_is_never_compared_and_a_backup_with_no_
     assert_eq!(r.speakers.len(), 2, "{}", r.text());
     assert!(r.not_compared.is_none() && r.speakers.iter().filter(|s| s.compared.is_some()).count() == 1, "{}", r.text());
     // the room that was left out says so for itself, under its own lines, and in the JSON
-    let den = r.text().split("Speaker 2 of 2").nth(1).unwrap().to_string();
+    let den = r.text().split("Room 2: ").nth(1).unwrap().to_string();
     assert!(den.contains("This speaker was not compared with your backup sonostune-backup.txt from 2025-12-08 09:43:20, because it takes no commands. Follow the advice above, then run the check again."), "{den}");
-    assert!(!r.text().split("Speaker 2 of 2").next().unwrap().contains("was not compared"), "{}", r.text());
+    assert!(!r.text().split("Room 2: ").next().unwrap().contains("was not compared"), "{}", r.text());
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
     assert_eq!(v["speakers"][1]["backup_not_compared"]["why"], "no_commands");
     assert!(v["speakers"][0]["backup_not_compared"].is_null() && v["backup_not_compared"].is_null());
@@ -880,7 +880,11 @@ fn two_rooms_with(den: FakePairing, den_in_backup: bool, den_layout: bool, knows
 #[test]
 fn a_room_left_out_says_so_only_when_the_backup_has_the_room_or_we_cannot_tell_which_room_it_is() {
     let left_out = "This speaker was not compared with your backup sonostune-backup.txt from 2025-12-08 09:43:20, because it takes no commands.";
-    let den = |r: &crate::domain::check::Report| r.text().split("Speaker 2 of 2").nth(1).unwrap_or_default().to_string();
+    // (a speaker that could not be read has no room name in its heading)
+    let den = |r: &crate::domain::check::Report| {
+        let text = r.text();
+        text.split_once("Room 2: ").or_else(|| text.split_once("Speaker 2, which we could not read")).expect("the second one has a heading").1.to_string()
+    };
     // its room is in the backup: left out, and said
     assert!(den(&two_rooms(FakePairing::UpnpOff, true, true, true)).contains(left_out));
     // its room is not in the backup: it was never going to be compared, so nothing is said
@@ -899,7 +903,7 @@ fn a_room_left_out_says_so_only_when_the_backup_has_the_room_or_we_cannot_tell_w
 #[test]
 fn a_room_that_is_not_in_the_backup_at_all_says_so_when_other_rooms_were_compared() {
     let r = two_rooms(FakePairing::Answers(Pairing::default()), false, true, true);
-    let den = r.text().split("Speaker 2 of 2").nth(1).unwrap().to_string();
+    let den = r.text().split("Room 2: ").nth(1).unwrap().to_string();
     assert!(den.contains("The room of this speaker is not in your backup sonostune-backup.txt from 2025-12-08 09:43:20, so there was nothing to compare it with. To include this room next time, make a new backup with sonostune backup."), "{den}");
     assert!(r.not_compared.is_none() && r.speakers[0].compared.is_some() && r.speakers[0].not_compared.is_none());
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();
@@ -916,7 +920,7 @@ fn a_room_that_is_not_in_the_backup_at_all_says_so_when_other_rooms_were_compare
 #[test]
 fn a_room_whose_speaker_answers_but_whose_layout_is_not_in_the_backup_says_so_when_others_were_compared() {
     let r = two_rooms(FakePairing::Answers(Pairing::default()), true, false, true);
-    let den = r.text().split("Speaker 2 of 2").nth(1).unwrap().to_string();
+    let den = r.text().split("Room 2: ").nth(1).unwrap().to_string();
     assert!(den.contains("This speaker was not compared with your backup sonostune-backup.txt from 2025-12-08 09:43:20, because the backup does not say which speaker does which job in this room. Make a new backup with sonostune backup, and the next check can compare."), "{den}");
     assert!(r.not_compared.is_none() && r.speakers[0].compared.is_some() && !r.speakers[0].not_compared.is_some());
     let v: serde_json::Value = serde_json::from_str(&crate::ui::json::check(&r)).unwrap();

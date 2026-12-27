@@ -444,10 +444,10 @@ impl Report {
         if self.speakers.is_empty() {
             out.push(msg!("check-none-seen"));
         } else {
-            out.push(msg!("check-count", count = (self.speakers.len() as i64)));
+            out.extend(seen_lines(&self.speakers));
             for (i, s) in self.speakers.iter().enumerate() {
                 out.push(String::new());
-                out.extend(speaker_lines(s, i + 1, self.speakers.len()));
+                out.extend(speaker_lines(s, i + 1, self.device));
             }
         }
         if let Some(n) = &self.not_compared {
@@ -476,11 +476,37 @@ impl Report {
     }
 }
 
+/// How many rooms we see, how many speakers they have when every room says so, and how many speakers we could not read.
+fn seen_lines(speakers: &[SpeakerLine]) -> Vec<String> {
+    let rooms: Vec<&SpeakerLine> = speakers.iter().filter(|s| !s.room.is_empty()).collect();
+    let unread = (speakers.len() - rooms.len()) as i64;
+    let mut out = Vec::new();
+    if !rooms.is_empty() {
+        out.push(msg!("check-count-rooms", count = (rooms.len() as i64)));
+        // (a room of one speaker has no map; only what answers now is counted)
+        let units: Option<Vec<usize>> = rooms
+            .iter()
+            .map(|s| match &s.layout {
+                Layout::Places(places) => Some(places.iter().filter(|p| p.presence == channels::Presence::Answers).count().max(1)),
+                Layout::Nothing if !(s.pairing.sub || s.pairing.surrounds || s.pairing.stereo_pair) => Some(1),
+                _ => None,
+            })
+            .collect();
+        if let Some(units) = units.map(|u| u.iter().sum::<usize>()).filter(|n| *n > rooms.len()) {
+            out.push(msg!("check-count-units", rooms = (rooms.len() as i64), units = (units as i64)));
+        }
+    }
+    if unread > 0 {
+        out.push(msg!("check-count-unread", count = unread));
+    }
+    out
+}
+
 /// The speaker's place in the list is its label: the last part of its address is hidden, so two rooms with one name
 /// (or two speakers we could not read) would otherwise look the same.
-fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
-    let (number, count) = (number as i64, count as i64);
-    let heading = if s.room.is_empty() { msg!("check-speaker-unnamed", number = number, count = count) } else { msg!("check-speaker-named", number = number, count = count, room = s.room.as_str()) };
+fn speaker_lines(s: &SpeakerLine, number: usize, device: Device) -> Vec<String> {
+    let (number, phone) = (number as i64, device == Device::Phone);
+    let heading = if s.room.is_empty() { msg!("check-speaker-unnamed", number = number) } else { msg!("check-speaker-named", number = number, room = s.room.as_str()) };
     let mut out = vec![format!("  {heading}")];
     let mut add = |line: String| out.push(format!("    {line}"));
     if !s.model.is_empty() {
@@ -493,9 +519,14 @@ fn speaker_lines(s: &SpeakerLine, number: usize, count: usize) -> Vec<String> {
     add(match s.control {
         Control::Answers => msg!("check-control-yes"),
         Control::UpnpOff => msg!("check-control-upnp-off"),
+        Control::NoAnswer if phone => msg!("check-control-no-phone"),
         Control::NoAnswer => msg!("check-control-no"),
     });
     add(match s.reach {
+        Reach::Yes if phone => msg!("check-reach-yes-phone"),
+        Reach::No if phone => msg!("check-reach-no-phone"),
+        Reach::Failed if phone => msg!("check-reach-failed-phone"),
+        Reach::NotChecked if phone => msg!("check-reach-not-checked-phone"),
         Reach::Yes => msg!("check-reach-yes"),
         Reach::No => msg!("check-reach-no"),
         Reach::Failed => msg!("check-reach-failed"),
@@ -742,6 +773,60 @@ mod tests {
         }
         let text = nothing_found(Device::Phone, true, false);
         assert!(text.contains("VPN") && text.contains("Wi-Fi"));
+    }
+
+    /// A home theatre as the phone sees it: the bar, a sub and two rears, of which `silent` do not answer.
+    fn theatre(room: &str, silent: usize) -> SpeakerLine {
+        let mut line = SpeakerLine::new(room, "Sonos Arc", "1", "192.168.1.9", Control::Answers, Reach::Yes, &Pairing { sub: true, surrounds: true, ..Pairing::default() });
+        let jobs = [channels::Job::Front(channels::Side::Both), channels::Job::Sub, channels::Job::LeftRear, channels::Job::RightRear];
+        let place = |(i, job)| channels::Place { job, model: String::new(), presence: if i >= 4 - silent { channels::Presence::Silent } else { channels::Presence::Answers } };
+        line.layout = Layout::Places(jobs.into_iter().enumerate().map(place).collect());
+        line
+    }
+
+    fn seen(device: Device, speakers: Vec<SpeakerLine>) -> String {
+        Report { version: "1".into(), system: "x".into(), device, speakers, tried: None, setup: None, not_compared: None }.text()
+    }
+
+    #[test]
+    fn a_home_theatre_is_one_room_with_the_speakers_that_answer_counted() {
+        let alone = || SpeakerLine::new("Kitchen", "Sonos One", "1", "192.168.1.8", Control::Answers, Reach::Yes, &Pairing::default());
+        let has = |speakers: Vec<SpeakerLine>, want: &str| {
+            let text = seen(Device::Computer, speakers);
+            assert!(text.contains(want), "{want:?} missing:\n{text}");
+            text
+        };
+        has(vec![theatre("Den", 0)], "\nWe see one room.\nIt has 4 speakers.\n\n  Room 1: Den\n");
+        has(vec![theatre("Den", 1)], "\nWe see one room.\nIt has 3 speakers.\n");
+        has(vec![theatre("Den", 0), alone()], "\nWe see 2 rooms.\nTogether they have 5 speakers.\n");
+        // nothing to add when each room is one speaker
+        has(vec![alone()], "\nWe see one room.\n\n");
+        // a room that has a sub and does not say what is in it: no count that could be wrong
+        let mut unsaid = theatre("Den", 0);
+        for layout in [Layout::Nothing, Layout::Unreadable, Layout::NotRead] {
+            unsaid.layout = layout;
+            has(vec![unsaid.clone(), theatre("Loft", 0)], "\nWe see 2 rooms.\n\n");
+        }
+        // the same for a stereo pair: one of its two is what we talk to
+        let pair = || SpeakerLine::new("Study", "Sonos One", "1", "192.168.1.6", Control::Answers, Reach::Yes, &Pairing { stereo_pair: true, ..Pairing::default() });
+        has(vec![pair()], "\nWe see one room.\n\n");
+        has(vec![pair(), theatre("Den", 0)], "\nWe see 2 rooms.\n\n");
+        let nameless = SpeakerLine::new("", "", "", "192.168.1.7", Control::NoAnswer, Reach::NotChecked, &Pairing::default());
+        has(vec![theatre("Den", 0), nameless], "\nWe see one room.\nIt has 4 speakers.\nWe could not read one speaker.\n");
+    }
+
+    #[test]
+    fn a_phone_report_with_speakers_in_it_never_speaks_of_a_computer() {
+        for (language, wrong) in [("en", "computer"), ("nl", "computer")] {
+            crate::i18n::tests::in_language(language, || {
+                for (control, reach) in [(Control::Answers, Reach::Yes), (Control::Answers, Reach::No), (Control::Answers, Reach::Failed), (Control::NoAnswer, Reach::NotChecked)] {
+                    let line = SpeakerLine::new("Den", "", "", "192.168.1.9", control, reach, &Pairing::default());
+                    let on_phone = seen(Device::Phone, vec![line.clone()]);
+                    assert!(!on_phone.contains(wrong), "{on_phone}");
+                    assert!(seen(Device::Computer, vec![line]).contains(wrong));
+                }
+            });
+        }
     }
 
     #[test]

@@ -3645,16 +3645,26 @@ mic-error = microphone error: { $why }
 
 # The report from "Check my system". It is shown to the person first and copied only when they choose. { $version } is the version of sonostune and { $system } is the kind of computer, for example macos, windows or linux.
 check-intro = This report was made by sonostune { $version } on { $system }. It leaves out account details, serial numbers, hardware ids and the last part of every network address.
-# { $count } is how many speakers were found. Keep the keys one and other.
-check-count = { $count ->
-    [one] We see one speaker.
-   *[other] We see { $count } speakers.
+# { $count } is how many rooms were found. A home theatre or a stereo pair is one room. Keep the keys one and other.
+check-count-rooms = { $count ->
+    [one] We see one room.
+   *[other] We see { $count } rooms.
+  }
+# Said after check-count-rooms when the rooms have more speakers than there are rooms. { $units } is how many speakers they have, always 2 or more, and { $rooms } how many rooms. Keep the keys one and other.
+check-count-units = { $rooms ->
+    [one] It has { $units } speakers.
+   *[other] Together they have { $units } speakers.
+  }
+# { $count } is how many speakers answered the search but would not describe themselves. Keep the keys one and other.
+check-count-unread = { $count ->
+    [one] We could not read one speaker.
+   *[other] We could not read { $count } speakers.
   }
 check-none-seen = We see no speakers.
-# The line over each speaker. { $number } is its place in the list, { $count } how many there are and { $room } its room name.
-check-speaker-named = Speaker { $number } of { $count }: { $room }
+# The line over each room. { $number } is its place in the list and { $room } its name.
+check-speaker-named = Room { $number }: { $room }
 # The same for a speaker that answered the search but would not describe itself, so it has no room name.
-check-speaker-unnamed = Speaker { $number } of { $count }, which we could not read
+check-speaker-unnamed = Speaker { $number }, which we could not read
 # { $model } is the speaker's model, for example Sonos Arc.
 check-model = Model: { $model }
 # { $software } is the speaker's software version.
@@ -3689,7 +3699,7 @@ check-setup-first = We have kept a note of your rooms, pairs, subs and surround 
 # { $when } is a date and time, for example 2026-12-09 19:30:00. It is the last time the setup was as it was before.
 check-setup-changed = Your setup has changed. It was last as before on { $when }. This is what is different:
 # { $room } is a room name. Each of the next messages is one list item.
-check-setup-room-gone = { $room } is not there any more. Check that it is on and on the same network as this computer.
+check-setup-room-gone = { $room } is not there any more. Check that it is on and connected to your network.
 check-setup-room-new = { $room } is new.
 # Names a room when two rooms have the same name and sit on one network. { $room } is the room's name, { $last } the last number of its address.
 check-setup-room-ending = { $room } (address ending in { $last })
@@ -5969,6 +5979,11 @@ auto-rules-busy = Nothing was changed, because another copy of sonostune was cha
 
 # The check report on a phone. The same lines as the computer's report, said for a phone: no terminal, no Mac privacy setting, no firewall.
 check-file-server-phone = Playing a file from this phone was not tried, because that makes a sound on the speaker.
+check-control-no-phone = Takes commands: no. It did not answer. Check that it is on and on the same Wi-Fi network as this phone, then run the check again.
+check-reach-yes-phone = Can send to this phone: yes. Live updates and notices can get through.
+check-reach-no-phone = Can send to this phone: no. A VPN, or a guest network that keeps devices apart, may be blocking it. Switch the VPN off or join your home network, then run the check again.
+check-reach-failed-phone = Can send to this phone: we could not check. Run the check again.
+check-reach-not-checked-phone = Can send to this phone: not checked, because it does not take commands.
 # { $count } is how many network connections of this phone we asked from. { $sources } is their addresses with the last part hidden. Keep the keys one and other.
 check-tried-sources-phone = { $count ->
     [one] We asked from { $count } network connection on this phone: { $sources }.
