@@ -282,9 +282,9 @@ mod tests {
         let want = format!(
             "This report was made by sonostune {} on {}. It leaves out account details, serial numbers, hardware ids and the last part of every network address.
 
-We see 2 speakers.
+We see 2 rooms.
 
-  Speaker 1 of 2: Living Room
+  Room 1: Living Room
     Model: Sonos Arc Ultra
     Software version: 98.1-83231 (16.2)
     Address: 192.168.1.x
@@ -294,7 +294,7 @@ We see 2 speakers.
     Has surround speakers.
     Plays together with Kitchen and Den.
 
-  Speaker 2 of 2: Kitchen
+  Room 2: Kitchen
     Model: Sonos Era 100
     Software version: 98.1-83231 (16.2)
     Address: 192.168.1.x
@@ -338,7 +338,7 @@ Playing a file from this computer was not tried, because that makes a sound on t
                 assert!(!shown.contains(secret), "{secret} in the {what}:\n{shown}");
             }
         }
-        assert!(text.contains("Speaker 1 of 3: Den-192.168.1.x") && text.contains("Speaker 2 of 3, which we could not read") && text.contains("Speaker 3 of 3: Attic"), "{text}");
+        assert!(text.contains("Room 1: Den-192.168.1.x") && text.contains("Speaker 2, which we could not read") && text.contains("Room 3: Attic"), "{text}");
         assert!(text.contains("Plays together with Loft-192.168.1.x,192.168.1.x and Attic x_(hidden)"), "{text}");
     }
 
@@ -349,7 +349,7 @@ Playing a file from this computer was not tried, because that makes a sound on t
         twin.described.as_mut().unwrap().unit = "OTHER".into();
         let survey = FakeSurvey::with(vec![unit("192.168.1.60", "Kitchen", "Sonos One", answers()), twin, silent("192.168.1.70"), silent("192.168.1.71")]);
         let text = run(&survey, &leaky_events(), Duration::from_secs(5)).text();
-        for want in ["Speaker 1 of 4: Kitchen", "Speaker 2 of 4: Kitchen", "Speaker 3 of 4, which we could not read", "Speaker 4 of 4, which we could not read"] {
+        for want in ["We see 2 rooms.", "We could not read 2 speakers.", "Room 1: Kitchen", "Room 2: Kitchen", "Speaker 3, which we could not read", "Speaker 4, which we could not read"] {
             assert!(text.contains(want), "{want}:\n{text}");
         }
     }
@@ -743,7 +743,7 @@ Playing a file from this computer was not tried, because that makes a sound on t
         // a speaker that answered the search but not a question
         let survey = FakeSurvey::with(vec![FakeUnit { address: "192.168.1.99".into(), described: None, pairing: FakePairing::Silent }]);
         let text = run(&survey, &FakeEvents::new(Duration::from_secs(1)), Duration::from_millis(50)).text();
-        assert!(text.contains("We see one speaker.") && text.contains("Speaker 1 of 1, which we could not read") && text.contains("Takes commands: no."), "it is listed, with no name: {text}");
+        assert!(!text.contains("We see") && text.contains("We could not read one speaker.") && text.contains("Speaker 1, which we could not read") && text.contains("Takes commands: no."), "it is listed, with no name: {text}");
         assert!(!text.contains("What we tried"), "a speaker that answered the search is something we see: {text}");
     }
 

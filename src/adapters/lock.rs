@@ -144,6 +144,19 @@ mod tests {
         SERIAL.lock().unwrap_or_else(|e| e.into_inner())
     }
 
+    /// Is it so within ten seconds? For what must be true after a lock is let go of: a program that any other test starts
+    /// at that moment shares our open files until it is up, and the system keeps the lock until the last one is closed.
+    fn soon(mut so: impl FnMut() -> bool) -> bool {
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !so() {
+            if std::time::Instant::now() > end {
+                return false;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        true
+    }
+
     fn dir(tag: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("sonostune-lock-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
@@ -171,8 +184,8 @@ mod tests {
         assert!(ask(&d, "RINCON_A").unwrap().is_none(), "a second asker is told to try again");
         assert!(!asked(&d, "RINCON_B"), "another room is not asked for");
         drop(ask1);
-        assert!(!asked(&d, "RINCON_A"), "withdrawn when the marker goes, as it does when the job crashes");
-        assert!(ask(&d, "RINCON_A").unwrap().is_some());
+        assert!(soon(|| !asked(&d, "RINCON_A")), "withdrawn when the marker goes, as it does when the job crashes");
+        assert!(soon(|| ask(&d, "RINCON_A").unwrap().is_some()));
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -186,7 +199,7 @@ mod tests {
         assert!(!lent(&d, "RINCON_B"));
         assert!(!asked(&d, "RINCON_A"), "a different thing from an ask");
         drop(marker);
-        assert!(!lent(&d, "RINCON_A"));
+        assert!(soon(|| !lent(&d, "RINCON_A")));
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -195,7 +208,7 @@ mod tests {
         let _serial = serial();
         let d = dir("release");
         drop(take(&d, "RINCON_A").unwrap().got().unwrap());
-        assert!(take(&d, "RINCON_A").unwrap().got().is_some());
+        assert!(soon(|| take(&d, "RINCON_A").unwrap().got().is_some()));
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -209,7 +222,7 @@ mod tests {
         })
         .join()
         .unwrap();
-        assert!(take(&d, "RINCON_A").unwrap().got().is_some());
+        assert!(soon(|| take(&d, "RINCON_A").unwrap().got().is_some()));
         let _ = fs::remove_dir_all(&d);
     }
 
@@ -274,7 +287,7 @@ mod tests {
         assert!(matches!(take(&d, "RINCON_A").unwrap(), LockOutcome::HeldElsewhere), "another process holds it");
         child.kill().unwrap(); // not a clean exit: no chance to tidy up
         child.wait().unwrap();
-        assert!(take(&d, "RINCON_A").unwrap().got().is_some(), "the system let go of it");
+        assert!(soon(|| take(&d, "RINCON_A").unwrap().got().is_some()), "the system let go of it");
         let _ = fs::remove_dir_all(&d);
     }
 }

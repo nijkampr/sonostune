@@ -38,6 +38,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ### Smaller fixes
 
+- **Check my system counts rooms, and says how many speakers are in them.** A home theatre with a sub and two rears was "one speaker". On a phone the report now speaks of the phone, not of a computer. A line about something you did on another page no longer shows under it.
+- **The small player on the phone has its words in the middle of the bar, next to the cover.** They stood at the top, which looked odd when there is only one line, as with the TV.
 - **A fade in on music that already plays no longer stays above a volume limit.** If the limit is lowered just as the fade is stopped or fails, the volume is brought down to the limit and the message says it is left at the volume limit. If the speaker does not answer for that, `sonostune recover` brings it down. When the limits can't be read at that moment, it keeps its note and the next start looks again.
 - **A room name with a line break or another control character can no longer mess up the terminal.** This holds for the command that `fade` and `sleep` print when a stop goes wrong, for `move`, and for the "this scene needs --anyway" message.
 

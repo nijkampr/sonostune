@@ -2332,6 +2332,12 @@ impl Session {
         self.status = (!text.is_empty()).then(|| Status::action(Ok(text.to_string())));
     }
 
+    /// The same for something that went wrong (tests).
+    #[cfg(test)]
+    pub(super) fn pretend_problem(&mut self, text: &str) {
+        self.status = Some(Status::action(Err(text.to_string())));
+    }
+
     /// The room's name as the page shows it (tests).
     #[cfg(test)]
     pub(super) fn room_name(&self) -> String {
