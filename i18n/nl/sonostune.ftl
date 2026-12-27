@@ -7622,7 +7622,7 @@ nerds-legend-title = Wat de cijfers betekenen
 # A line of that list. The words before the colon are the ones used in the report.
 nerds-legend-channel = Kanaal: het stukje radioband waarop de speaker praat. Een soundbar heeft een tweede kanaal voor de sub en de achterspeakers.
 # A line of that list. The words before the colon are the ones used in the report.
-nerds-legend-noise = Ruis: de achtergrondruis op de radio. Lager is beter: -95 is stiller dan -80.
+nerds-legend-noise = Ruis: de achtergrondruis op de radio. Lager is beter: -95 is stiller dan -80. Sommige speakers geven steeds hetzelfde getal, dus hecht er niet te veel waarde aan.
 # A line of that list. The words before the colon are the ones used in the report.
 nerds-legend-losses = Fouten en verlies: pakketjes die beschadigd aankwamen of weggegooid zijn.
 # A line of that list. The words before the colon are the ones used in the report.

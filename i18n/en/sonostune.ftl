@@ -7548,7 +7548,7 @@ nerds-legend-title = What the numbers mean
 # A line of that list. The words before the colon are the ones used in the report.
 nerds-legend-channel = Channel: the stretch of radio the speaker talks on. A soundbar has a second one for its sub and rear speakers.
 # A line of that list. The words before the colon are the ones used in the report.
-nerds-legend-noise = Noise: the background noise on the radio. Lower is better: -95 is quieter than -80.
+nerds-legend-noise = Noise: the background noise on the radio. Lower is better: -95 is quieter than -80. Some speakers give the same number all the time, so don't read too much into it.
 # A line of that list. The words before the colon are the ones used in the report.
 nerds-legend-losses = Errors and drops: packets that arrived damaged or were thrown away.
 # A line of that list. The words before the colon are the ones used in the report.

@@ -68,7 +68,7 @@ More in [The small remote](tray.md).
 Want the numbers behind the report? Run `sonostune check --nerds` (or press **Stats for nerds** on Check my system in the window or on the phone). It looks at every speaker of the room, a Sub and rear speakers too, twice, 10 seconds apart, and says per speaker:
 
 - **the link:** the Wi-Fi channel, and whether it is on your Wi-Fi or linked to the main speaker of a home theatre (a soundbar has a link of its own to its Sub and rears, on a second channel)
-- **the noise:** the background radio noise in dBm. Lower, like -95, is quieter and better
+- **the noise:** the background radio noise in dBm. Lower, like -95, is quieter and better. Some speakers give the same number all the time: four of them said -98 for half an hour, on two channels. Don't read too much into it
 - **the traffic:** Mbit/s and packets a second, in and out. A film in Atmos sends several Mbit/s from the bar
 - **errors and drops** on the radio and the cable in that time
 - **garbled signals:** what the radio heard and could not make out. It can be other Wi-Fi nearby. A healthy speaker can count a thousand in 10 seconds and lose nothing, so they do not count as errors
