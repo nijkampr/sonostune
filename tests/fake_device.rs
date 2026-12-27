@@ -474,6 +474,10 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
         } else {
             (200, s.get("Battery").cloned().unwrap_or_else(|| "<?xml version=\"1.0\" ?>\n<ZPSupportInfo></ZPSupportInfo>".into()))
         }
+    } else if line.starts_with("GET /status/ifconfig") || line.starts_with("GET /status/proc/ath_rincon/status") {
+        // the network pages: what a test put in "Ifconfig" and "Radio", and the short empty page a speaker without them answers with 200
+        let key = if line.starts_with("GET /status/ifconfig") { "Ifconfig" } else { "Radio" };
+        (200, store.lock().unwrap().get(key).cloned().unwrap_or_else(|| "<?xml version=\"1.0\" ?>\n<ZPSupportInfo></ZPSupportInfo>".into()))
     } else if line.starts_with("GET /xml/RenderingControl1.xml") {
         // the service description: the names of its actions (a test can change them), arguments and all
         let names = store.lock().unwrap().get("Actions").cloned().unwrap_or_else(|| "GetVolume,GetRoomCalibrationStatus,SetRoomCalibrationStatus".into());
@@ -500,7 +504,8 @@ fn serve(conn: TcpStream, store: &Store, events: &EventLog, chunked: bool) {
     };
     let mut w = conn;
     let status = if code == 200 { "200 OK" } else { "500 Internal Server Error" };
-    if chunked {
+    // (the status pages are always sent whole, so a test can put a page at the exact size of the cap)
+    if chunked && !line.starts_with("GET /status/") {
         // split into small uneven chunks to exercise the de-chunker
         let mut out = format!("HTTP/1.1 {status}\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n").into_bytes();
         for piece in xml.as_bytes().chunks(23) {
@@ -6494,4 +6499,51 @@ mod speaker_library {
         assert_eq!(children.nodes.len(), 1);
         assert!(fake.get("bodies:Browse").contains("<ObjectID>A:ALBUM:abbey%20road</ObjectID>"));
     }
+}
+
+#[test]
+fn the_network_numbers_are_read_from_the_pages_and_a_page_that_is_not_there_gives_nothing() {
+    use sonostune::app::ports::Wire;
+    use sonostune::adapters::upnp::UpnpWire;
+    let f = Fake::start();
+    let at = f.addr.to_string();
+    // a speaker without the pages answers 200 with a short page: nothing is made up from it
+    let look = UpnpWire.look(&at);
+    assert!(look.counters.is_none() && look.radio.is_none(), "{look:?}");
+    f.set("Ifconfig", "<ZPSupportInfo><Command>ath1  Link encap:Ethernet  HWaddr 00:00:5E:00:53:03\n          RX packets:5 errors:1 dropped:2 overruns:0 frame:0\n          TX packets:6 errors:0 dropped:0 overruns:0 carrier:0\n          RX bytes:500 (500.0 B)  TX bytes:600 (600.0 B)\n</Command></ZPSupportInfo>");
+    f.set("Radio", "Mode: INFRA (station)\nIEEE channel: 36\nNoise Floor:  -98 dBm (chain 0 ctl)\nPHY errors since last reading/reset: 3\n");
+    let look = UpnpWire.look(&at);
+    let c = look.counters.expect("counters");
+    assert_eq!((c.rx_bytes, c.tx_bytes, c.rx_packets, c.errors, c.dropped), (500, 600, 5, 1, 2));
+    let r = look.radio.expect("radio");
+    assert_eq!((r.channel, r.noise_dbm, r.phy_errors), (Some(36), Some(-98), Some(3)));
+    // a page far too big is not read, and the speaker that sends it is not asked about its answer time more than once
+    // (a page that would parse: the counters stand at the end, after the padding, so the page only fails when it is cut at the cap)
+    // (the head is measured on a page of the same number of digits in its length)
+    f.set("Ifconfig", &"y".repeat(200 * 1024));
+    let head_len = {
+        use std::io::{Read, Write};
+        let mut s = std::net::TcpStream::connect(&at).unwrap();
+        s.write_all(b"GET /status/ifconfig HTTP/1.1\r\nHOST: x\r\nConnection: close\r\n\r\n").unwrap();
+        let mut got = Vec::new();
+        s.read_to_end(&mut got).unwrap();
+        got.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4
+    };
+    // the most of one page we read (`MOST` in `adapters/upnp/wire.rs`), the answer's head included
+    const MOST: usize = 256 * 1024;
+    let counters = "ath1  Link encap:Ethernet  HWaddr 00:00:5E:00:53:03\n          RX packets:5 errors:1 dropped:2 overruns:0 frame:0\n          TX packets:6 errors:0 dropped:0 overruns:0 carrier:0\n          RX bytes:500 (500.0 B)  TX bytes:600 (600.0 B)\n";
+    let page_of = |answer_len: usize| {
+        let (open, close) = ("<ZPSupportInfo><Command>", "</Command></ZPSupportInfo>");
+        let pad = answer_len - head_len - open.len() - counters.len() - close.len() - 1;
+        format!("{open}{}\n{counters}{close}", "x".repeat(pad))
+    };
+    f.set("Ifconfig", &page_of(MOST));
+    assert_eq!(UpnpWire.look(&at).counters.expect("an answer of exactly the most we read is read").rx_bytes, 500);
+    f.set("Ifconfig", &page_of(MOST + 1));
+    assert!(UpnpWire.look(&at).counters.is_none(), "an answer one byte over the size limit gives nothing");
+    f.set("Ifconfig", &page_of(400 * 1024));
+    assert!(UpnpWire.look(&at).counters.is_none(), "a page far over the size limit gives nothing");
+    assert!(UpnpWire.ask(&at).is_some());
+    // nobody there: no answer, not an error that holds an address
+    assert!(UpnpWire.ask("127.0.0.1:9").is_none());
 }

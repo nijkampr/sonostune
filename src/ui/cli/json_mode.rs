@@ -143,6 +143,7 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
             let batteries = rooms::batteries(&listed, &|p| Box::new(UpnpSpeaker::new(p)));
             json::rooms(&listed, store.remembered().map(|p| p.uuid).as_deref(), &batteries)
         }
+        Cmd::Room(RoomCmd::Check { nerds: true, .. }) => json::nerds(&run_nerds(room)?),
         Cmd::Room(RoomCmd::Check { backup, .. }) => json::check(&run_check(&open_backup(backup.as_deref())?)?),
         Cmd::Room(RoomCmd::Pin { room }) => json::ok(&rooms::pin(&store, &found_rooms()?, &room)?),
         Cmd::Room(RoomCmd::Unpin { room }) => json::ok(&rooms::unpin(&store, &room)?),

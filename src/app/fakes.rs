@@ -3909,3 +3909,95 @@ impl Survey for FakeSurvey {
         }
     }
 }
+
+/// The network counters of the speakers, kept in memory, for "stats for nerds". Each address gives its looks one after the
+/// other (the last one stays); a speaker with no looks gives nothing.
+pub struct FakeWire {
+    /// The speakers of the room whose main unit is at each address. A room not in the list can't be read.
+    pub rooms: BTreeMap<String, Vec<super::ports::Member>>,
+    pub looks: std::sync::Mutex<BTreeMap<String, std::collections::VecDeque<crate::domain::nerds::Look>>>,
+    /// The time each address takes to answer, one after the other; None is no answer. The last one stays.
+    pub answers: std::sync::Mutex<BTreeMap<String, std::collections::VecDeque<Option<std::time::Duration>>>>,
+    /// Every address that was looked at or asked, in order.
+    pub touched: std::sync::Mutex<Vec<String>>,
+}
+
+impl FakeWire {
+    pub fn new() -> Self {
+        FakeWire { rooms: BTreeMap::new(), looks: Default::default(), answers: Default::default(), touched: Default::default() }
+    }
+
+    pub fn room(mut self, main: &str, members: Vec<super::ports::Member>) -> Self {
+        self.rooms.insert(main.to_string(), members);
+        self
+    }
+
+    pub fn looks_at(self, address: &str, looks: Vec<crate::domain::nerds::Look>) -> Self {
+        self.looks.lock().unwrap().insert(address.to_string(), looks.into());
+        self
+    }
+
+    pub fn answers_at(self, address: &str, answers: Vec<Option<std::time::Duration>>) -> Self {
+        self.answers.lock().unwrap().insert(address.to_string(), answers.into());
+        self
+    }
+}
+
+impl super::ports::Wire for FakeWire {
+    fn members(&self, address: &str) -> R<Vec<super::ports::Member>> {
+        self.rooms.get(address).cloned().ok_or_else(|| format!("no answer from {address}").into())
+    }
+    fn look(&self, address: &str) -> crate::domain::nerds::Look {
+        self.touched.lock().unwrap().push(address.to_string());
+        let mut all = self.looks.lock().unwrap();
+        match all.get_mut(address) {
+            Some(q) if q.len() > 1 => q.pop_front().unwrap_or_default(),
+            Some(q) => q.front().cloned().unwrap_or_default(),
+            None => Default::default(),
+        }
+    }
+    fn ask(&self, address: &str) -> Option<std::time::Duration> {
+        self.touched.lock().unwrap().push(address.to_string());
+        let mut all = self.answers.lock().unwrap();
+        match all.get_mut(address) {
+            Some(q) if q.len() > 1 => q.pop_front().flatten(),
+            Some(q) => q.front().copied().flatten(),
+            None => None,
+        }
+    }
+}
+
+/// Time for "stats for nerds" that only moves when the use case waits, and can be told to stop after some waits.
+pub struct FakePace {
+    now: std::sync::Mutex<std::time::Duration>,
+    waits: std::sync::atomic::AtomicU32,
+    /// The wait after which the person has had enough (counted from 1). None: never.
+    pub stop_at: Option<u32>,
+    /// Extra time that passes with every look and every question (a slow network).
+    pub step: std::time::Duration,
+}
+
+impl FakePace {
+    pub fn new() -> Self {
+        FakePace { now: Default::default(), waits: Default::default(), stop_at: None, step: std::time::Duration::ZERO }
+    }
+    pub fn waits(&self) -> u32 {
+        self.waits.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl super::nerds::Pace for FakePace {
+    fn now(&self) -> std::time::Duration {
+        let mut n = self.now.lock().unwrap();
+        *n += self.step;
+        *n
+    }
+    fn wait(&self, by: std::time::Duration) -> bool {
+        let k = self.waits.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        if self.stop_at.is_some_and(|s| k >= s) {
+            return false;
+        }
+        *self.now.lock().unwrap() += by;
+        true
+    }
+}

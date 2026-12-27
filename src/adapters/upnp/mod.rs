@@ -15,6 +15,7 @@ pub mod roaming;
 pub mod speaker;
 pub mod speakerlib;
 pub mod survey;
+pub mod wire;
 pub mod xml;
 
 pub use discovery::UpnpNetwork;
@@ -23,3 +24,4 @@ pub use mediaserver::UpnpServers;
 pub use roaming::Roaming;
 pub use speaker::{leading, UpnpSpeaker};
 pub use survey::UpnpSurvey;
+pub use wire::UpnpWire;

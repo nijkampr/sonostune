@@ -221,6 +221,11 @@ const TOTAL: Duration = Duration::from_secs(10);
 /// Content-Length (or its last chunk) has arrived: a device that keeps the connection open after a complete
 /// answer is not waited on. Without either, the end of the answer is the device closing the connection.
 fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration) -> R<Vec<u8>> {
+    exchange_capped(host, port, raw, connect, total, MAX_REPLY)
+}
+
+/// The same, reading no more than `max` bytes: an answer that is longer is an error.
+fn exchange_capped(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration, max: u64) -> R<Vec<u8>> {
     crate::adapters::demo::refuse()?;
     crate::adapters::demo::refuse_off_computer(host)?;
     let started = Instant::now();
@@ -238,12 +243,14 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
         let left = total.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or_else(slow)?;
         // a connection the other side has already reset can refuse a new time limit (macOS says "Invalid argument"): same as a failed read
         s.set_read_timeout(Some(left)).map_err(stopped)?;
-        match s.read(&mut piece) {
+        // never past `max`: else an answer a little over it would pass when its end came in the same piece
+        let room = usize::try_from(max).unwrap_or(usize::MAX).saturating_sub(buf.len()).min(piece.len());
+        match s.read(&mut piece[..room]) {
             Ok(0) => break,
             Ok(n) => {
                 buf.extend_from_slice(&piece[..n]);
                 // Sonos replies are a few hundred KB at most; refuse to buffer more.
-                if buf.len() as u64 >= MAX_REPLY || complete(&buf) {
+                if buf.len() as u64 >= max || complete(&buf) {
                     break;
                 }
             }
@@ -251,7 +258,7 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
             Err(e) => return Err(stopped(e).into()),
         }
     }
-    if buf.len() as u64 >= MAX_REPLY && !complete(&buf) {
+    if buf.len() as u64 >= max && !complete(&buf) {
         return Err(msg!("http-too-much", host = host).into());
     }
     if cut_off(&buf) {
@@ -442,6 +449,18 @@ pub fn get_within(address: &str, path: &str, connect: Duration, total: Duration)
     }
 }
 
+/// Like `get_within`, for a small status page: an answer longer than `max` bytes is an error, not something to buffer.
+pub fn get_small(address: &str, path: &str, connect: Duration, total: Duration, max: u64) -> R<String> {
+    let (host, port) = endpoint(address);
+    let hostport = host_port(host, port);
+    let req = format!("GET {path} HTTP/1.1\r\nHOST: {hostport}\r\nConnection: close\r\n\r\n");
+    let resp = exchange_capped(host, port, req.as_bytes(), connect, total, max)?;
+    match status_code(&resp) {
+        200 => Ok(split_body(&resp)),
+        code => Err(msg!("http-answered", method = "GET", path = path, code = code.to_string()).into()),
+    }
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
@@ -624,6 +643,17 @@ pub(crate) mod tests {
         assert_eq!(split_body(&exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap()), "hello");
         let port = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", Duration::ZERO, false);
         assert_eq!(split_body(&exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap()), "hello");
+    }
+
+    #[test]
+    fn an_answer_over_the_cap_is_refused_also_when_its_end_arrives_in_one_piece_with_the_rest() {
+        const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+        let ask = |max: usize| exchange_capped("127.0.0.1", serve_once(ANSWER, Duration::from_secs(1), false), ASK, Duration::from_secs(1), Duration::from_secs(3), max as u64);
+        assert_eq!(split_body(&ask(ANSWER.len()).unwrap()), "hello", "exactly the most is read");
+        for less in 1..=5 {
+            let e = ask(ANSWER.len() - less).unwrap_err().to_string();
+            assert_eq!(e, msg!("http-too-much", host = "127.0.0.1"), "{less} over");
+        }
     }
 
     #[test]

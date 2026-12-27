@@ -43,6 +43,12 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             Connected::Pick(list) => return Err(Coded::boxed(Code::SeveralRooms, pick_message(&list))),
         },
         Cmd::Room(RoomCmd::Check { watch: true, interval, .. }) => check_watch(interval)?,
+        Cmd::Room(RoomCmd::Check { nerds: true, .. }) => {
+            // a refusal comes before the line that says the look has started
+            crate::adapters::demo::refuse()?;
+            eprintln!("{}", msg!("cli-nerds-working", seconds = (crate::domain::nerds::WINDOW.as_secs() as i64)));
+            println!("{}", run_nerds(room)?.text());
+        }
         Cmd::Room(RoomCmd::Check { backup, .. }) => {
             // a backup that cannot be used stops the check before it starts
             let opened = open_backup(backup.as_deref())?;

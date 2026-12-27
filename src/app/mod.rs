@@ -19,6 +19,7 @@ pub mod complete;
 pub mod demo;
 pub mod connect;
 pub mod dropoff;
+pub mod nerds;
 pub mod control;
 pub mod fast_volume;
 pub mod events;

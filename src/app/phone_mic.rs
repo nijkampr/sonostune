@@ -43,6 +43,15 @@ pub trait PhoneMic: Send + Sync {
     fn open_settings(&self);
     /// The microphone the phone listens with now: a key (builtin, headset, usb, other), a bar, and the phone's own name for it.
     fn input(&self) -> Option<String>;
+    /// What the phone's maker says about each microphone, one line each (see `domain::phone_mics`). It records nothing. None: the phone can't say.
+    fn facts(&self) -> Option<String>;
+}
+
+/// The stats for nerds as they are shown here: on a phone the numbers of its own microphones come after those of the speakers.
+pub fn with_facts(stats: String, phone: Option<&dyn PhoneMic>) -> String {
+    let Some(phone) = phone else { return stats };
+    let mics = crate::domain::phone_mics::read(&phone.facts().unwrap_or_default());
+    format!("{stats}\n\n{}", crate::domain::phone_mics::text(&mics))
 }
 
 /// What the window shows in the place of the "play the noise" button.
@@ -108,11 +117,12 @@ pub mod fake {
         pub asked: Mutex<usize>,
         pub settings_opened: Mutex<usize>,
         pub input: Mutex<Option<String>>,
+        pub facts: Mutex<Option<String>>,
     }
 
     impl FakePhoneMic {
         pub fn new(state: Access) -> FakePhoneMic {
-            FakePhoneMic { state: Mutex::new(state), answer: Mutex::new(Access::Granted), asked: Mutex::new(0), settings_opened: Mutex::new(0), input: Mutex::new(Some("builtin|Pixel 8".into())) }
+            FakePhoneMic { state: Mutex::new(state), answer: Mutex::new(Access::Granted), asked: Mutex::new(0), settings_opened: Mutex::new(0), input: Mutex::new(Some("builtin|Pixel 8".into())), facts: Mutex::new(None) }
         }
     }
 
@@ -130,6 +140,9 @@ pub mod fake {
         fn input(&self) -> Option<String> {
             self.input.lock().unwrap().clone()
         }
+        fn facts(&self) -> Option<String> {
+            self.facts.lock().unwrap().clone()
+        }
     }
 }
 
@@ -137,6 +150,18 @@ pub mod fake {
 mod tests {
     use super::fake::FakePhoneMic;
     use super::*;
+
+    #[test]
+    fn the_phones_own_microphones_come_after_the_stats_and_only_on_a_phone() {
+        assert_eq!(with_facts("the stats".into(), None), "the stats", "a computer adds nothing");
+        let phone = FakePhoneMic::new(Access::NotAsked);
+        let t = with_facts("the stats".into(), Some(&phone));
+        assert!(t.starts_with("the stats\n\n") && t.contains("does not tell apps"), "{t}");
+        *phone.facts.lock().unwrap() = Some("1|-37.0|-|-|\n".into());
+        let t = with_facts("the stats".into(), Some(&phone));
+        assert!(t.starts_with("the stats\n\n") && t.contains("-37.0 dBFS"), "{t}");
+        assert_eq!(*phone.asked.lock().unwrap(), 0, "reading the numbers asks for nothing");
+    }
 
     #[test]
     fn the_phones_numbers_mean_what_the_java_side_says() {

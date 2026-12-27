@@ -234,6 +234,9 @@ pub(super) enum RoomCmd {
         /// Compare which speaker does which job in each room with this backup file. Without it, the file sonostune-backup.txt in this folder is used when it is there. Only reads
         #[arg(long, value_name = "FILE", conflicts_with = "watch")]
         backup: Option<std::path::PathBuf>,
+        /// Show what each speaker of the room counts about its own network link: errors and drops, traffic, noise, and how fast it answers. Looks twice, 10 seconds apart. Ctrl-C stops it. Only reads and makes no sound
+        #[arg(long, conflicts_with_all = ["watch", "backup"])]
+        nerds: bool,
     },
     /// Print each change of the TV audio format (Atmos, Dolby, PCM). Ctrl-C stops it.
     Watch {

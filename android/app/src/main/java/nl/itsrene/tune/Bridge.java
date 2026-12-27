@@ -145,6 +145,11 @@ final class Bridge {
         return MicAccess.input();
     }
 
+    /** What the phone says about each of its microphones, or null. Called from a worker thread. */
+    static String micFacts() {
+        return MicAccess.facts();
+    }
+
     // Say something (#307): the phone's text to speech, called by the Rust side from the thread of the announcement (src/app/phone_voice.rs).
 
     /** Is a text to speech engine installed? */

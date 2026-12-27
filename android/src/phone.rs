@@ -170,6 +170,18 @@ impl PhoneMic for AndroidPhone {
         })
         .flatten()
     }
+
+    fn facts(&self) -> Option<String> {
+        self.call("microphone numbers", |env, bridge| {
+            let out = env.call_static_method(bridge, jni_str!("micFacts"), jni_sig!("()Ljava/lang/String;"), &[])?.l()?;
+            if out.is_null() {
+                return Ok(None);
+            }
+            let text = env.cast_local::<JString>(out)?;
+            Ok(Some(text.to_string()))
+        })
+        .flatten()
+    }
 }
 
 impl sonostune::app::incoming::Files for AndroidPhone {

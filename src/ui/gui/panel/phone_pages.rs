@@ -254,7 +254,7 @@ impl Session {
         if self.check_page.is_none() && self.status.as_ref().is_some_and(|s| s.result.is_ok()) {
             self.status = None;
         }
-        let page = self.check_page.get_or_insert_with(|| super::super::check::Page::start(ui.ctx(), self.looks.iter().any(|l| l == "phone").then_some(crate::domain::check::Device::Phone)));
+        let page = self.check_page.get_or_insert_with(|| super::super::check::Page::start(ui.ctx(), self.looks.iter().any(|l| l == "phone").then_some(crate::domain::check::Device::Phone), Some(self.sp.player().clone())));
         page.phone_ui(ui);
     }
 

@@ -7603,3 +7603,124 @@ window-playlist-delete-cant-tell-no-answer = De speaker gaf geen antwoord en zij
 window-playlist-delete-failed = Kon "{ $title }" niet verwijderen ({ $why }). Er is niets veranderd. Probeer het zo meteen opnieuw.
 # The demo has no real playlists. Nothing was sent.
 window-playlist-delete-demo = De demo heeft geen echte afspeellijsten, dus er wordt niets verwijderd. Start sonostune zonder --demo om er een op je speaker te verwijderen.
+
+# The heading of the stats for nerds report.
+nerds-title = Statistieken voor nerds
+# The first line of the report when the speakers counted no errors.
+nerds-verdict-clean = Geen fouten gezien.
+# { $list } is a list of speakers, each named by room, job and model, that had errors or dropped packets between the two looks.
+nerds-verdict-errors = Fouten gezien bij { $list }.
+# { $list } is a list of speakers, each named by room, job and model, whose answers did not all come. They had no errors or drops.
+nerds-verdict-missed = Een deel van de antwoorden bleef uit bij { $list }.
+# { $errors } and { $missed } are lists of speakers, each named by room, job and model: those with errors or drops, and those whose answers did not all come.
+nerds-verdict-errors-and-missed = Fouten gezien bij { $errors }. Ook bleven er antwoorden uit bij { $missed }.
+# The first line when no errors were seen on the speakers we could read, and some rooms could not be read at all (the next line says how many).
+nerds-verdict-partly-rooms = Op de speakers die we konden lezen zagen we geen fouten.
+# { $rooms } is a whole number: how many rooms could not be read, so their speakers are not in the report.
+nerds-rooms-unread = { $rooms ->
+    [one] Eén kamer kon niet gelezen worden, dus die staat niet in dit overzicht. Kijk of de speakers aan staan en probeer het daarna opnieuw.
+   *[other] { $rooms } kamers konden niet gelezen worden, dus die staan niet in dit overzicht. Kijk of de speakers aan staan en probeer het daarna opnieuw.
+  }
+# Said under the first line when errors or missed answers are named there and some speakers gave no count of errors. { $list } is a list of speakers, each named by room, job and model.
+nerds-also-not-checked = We konden { $list } niet op fouten controleren.
+# { $list } is a list of speakers, each named by room, job and model, that gave no count of errors. { $others } is some (there are speakers that did) or none.
+nerds-verdict-partly = { $others ->
+    [none] We konden geen enkele speaker op fouten controleren. Probeer het zo nog eens.
+   *[some] We konden { $list } niet op fouten controleren. Bij de andere speakers zagen we geen fouten.
+  }
+# The first line when no speaker gave any number.
+nerds-verdict-none = We konden de cijfers van geen enkele speaker lezen. Misschien geeft hun software ze niet.
+# The first line when the person stopped it before the second look.
+nerds-verdict-stopped = Gestopt voor de tweede meting, dus er zijn geen cijfers.
+# { $seconds } is a whole number: how many seconds were between the two looks.
+nerds-window = { $seconds ->
+    [one] We hebben twee keer gemeten, met één seconde ertussen.
+   *[other] We hebben twee keer gemeten, met { $seconds } seconden ertussen.
+  }
+# Said under the first line, so nobody takes the numbers for more than they are.
+nerds-note = Dit zijn de cijfers die de speakers zelf bijhouden. Ze laten fouten op de netwerkverbinding zien. Ze bewijzen niet dat het geluid nooit wegvalt.
+# Names one speaker. { $room } is a room name, { $role } is a job like Main speaker or Sub, { $model } is a model name.
+nerds-label = { $room }: { $role } ({ $model })
+# Names one speaker that does not say its model.
+nerds-label-no-model = { $room }: { $role }
+# Under a speaker's name when it gave no numbers.
+nerds-no-numbers = Deze speaker geeft deze cijfers niet, of hij antwoordde niet.
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-station = Verbinding: op je wifi, kanaal { $channel }
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-satellite = Verbinding: gekoppeld aan de hoofdspeaker van de thuisbioscoop, kanaal { $channel }
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-other = Verbinding: wifi, kanaal { $channel }
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-own = Tweede verbinding: kanaal { $channel }
+# { $level } is a whole number in dBm, below zero.
+nerds-noise = Ruis: { $level } dBm
+# { $inbound } and { $outbound } are megabits per second with two decimals. { $pin } and { $pout } are whole numbers of packets per second.
+nerds-traffic = Verkeer: { $inbound } Mbit/s binnen en { $outbound } Mbit/s eruit, { $pin } pakketjes per seconde binnen en { $pout } eruit
+# Said when a speaker counted no errors and no dropped packets.
+nerds-losses-none = Fouten en verlies: geen
+# { $errors } and { $dropped } are whole numbers that came between the two looks.
+nerds-losses = Fouten en verlies: { $errors ->
+    [one] { $errors } fout
+   *[other] { $errors } fouten
+  } en { $dropped } weggegooid
+# { $count } is a whole number of signals the radio heard and could not make out.
+nerds-phy = Verminkte signalen: { $count }
+# The totals since the speaker started counting. { $inbound } and { $outbound } are gigabytes with one decimal, { $errors } and { $dropped } whole numbers.
+nerds-totals = Sinds het begin van de telling: { $inbound } GB binnen en { $outbound } GB eruit, fouten: { $errors }, weggegooid: { $dropped }
+# Said when a speaker's counters went down between the two looks.
+nerds-restarted = Deze speaker begon tijdens het meten opnieuw te tellen, dus een deel van de cijfers ontbreekt. Meet nog een keer.
+# { $heard } of { $asked } answers came. { $low }, { $mid } and { $high } are whole milliseconds.
+nerds-answers = Antwoorden: { $heard } van { $asked } kwamen binnen; snelste { $low } ms, middelste { $mid } ms, langzaamste { $high } ms
+# { $asked } is a whole number of questions.
+nerds-answers-none = Antwoorden: geen van { $asked } kwam binnen
+# The heading above the short list at the end that explains the numbers.
+nerds-legend-title = Wat de cijfers betekenen
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-channel = Kanaal: het stukje radioband waarop de speaker praat. Sommige speakers noemen een tweede kanaal, voor een verbinding van henzelf.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-noise = Ruis: de achtergrondruis op de radio. Lager is beter: -95 is stiller dan -80. Sommige speakers geven steeds hetzelfde getal, dus hecht er niet te veel waarde aan.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-losses = Fouten en verlies: pakketjes die beschadigd aankwamen of weggegooid zijn.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-phy = Verminkte signalen: wat de radio hoorde en niet kon verstaan. Dat kan andere wifi in de buurt zijn. Op zichzelf is het geen storing, dus het telt niet als fout.
+# A line of that list. The words before the colon are the ones used in the report.
+nerds-legend-answers = Antwoorden: hoe lang de speaker over een kleine vraag vanaf hier doet. De wifi van dit apparaat zit in die tijd.
+# The heading above the numbers of the phone's own microphones, at the end of the stats on a phone.
+nerds-mics-title = De microfoons van deze telefoon
+# Said under the heading of the microphones: where the numbers come from.
+nerds-mics-note = Deze getallen komen van de maker van de telefoon. Het kunnen gemiddelden zijn, niet gemeten aan die van jou. Er wordt niets opgenomen om ze te lezen.
+# Said when the phone gives no microphone numbers at all.
+nerds-mics-none = Deze telefoon vertelt apps niet hoe zijn microfoons horen.
+# { $number } counts the microphones from 1. { $place } is where it sits: phone, outside (a headset or a loose microphone) or other (the phone doesn't say).
+nerds-mic-title = { $place ->
+    [phone] Microfoon { $number }, in de telefoon
+    [outside] Microfoon { $number }, aangesloten of draadloos
+   *[other] Microfoon { $number }
+}
+# { $level } is a number like -37.0. dBFS counts down from the loudest a recording can hold.
+nerds-mic-sensitivity = Gevoeligheid: een toon van 1000 Hz op 94 dB geeft { $level } dBFS
+# { $level } is a number like 28.5.
+nerds-mic-quietest = Zachtste geluid dat hij hoort: { $level } dB
+# { $level } is a number like 120.0.
+nerds-mic-loudest = Hardste geluid dat hij aankan: { $level } dB
+# { $points } is a list of tones, each made with nerds-mic-point.
+nerds-mic-curve = Curve: { $points }
+# { $tone } is a whole number like 1000. { $level } is a number like -1.5.
+nerds-mic-point = { $tone } Hz { $level } dB
+# Said under one microphone for which the phone gave no number.
+nerds-mic-nothing = De telefoon heeft geen getallen voor deze microfoon.
+# Said once under the microphones, when one of them has a sensitivity.
+nerds-mics-legend-level = dBFS: hoe hard het in een opname komt. 0 is het hardste wat in een opname past, dus -26 is gevoeliger dan -37.
+# Said once under the microphones, when one of them has a curve.
+nerds-mics-legend-curve = Curve: hoe hij lage en hoge tonen hoort. Een hoger getal betekent dat hij die toon harder hoort.
+# { $command } is a command to type. Keep it exactly as it is.
+nerds-no-room = We konden de speakers van deze kamer niet lezen. Zorg dat ze aanstaan en op hetzelfde netwerk zitten als deze computer en probeer het opnieuw. Voer { $command } uit om te zien wat we kunnen vinden.
+# { $seconds } is a whole number of seconds. Said on stderr before the two looks.
+cli-nerds-working = De speakers worden { $seconds } seconden bekeken. Ctrl-C stopt het. Er wordt alleen gelezen en er komt geen geluid.
+# The button on Check my system that shows the network numbers of the speakers.
+window-check-nerds = Statistieken voor nerds
+# Shown while the two looks are taken.
+window-check-nerds-working = De speakers worden bekeken. Dit duurt ongeveer tien seconden.
+# Shown when the stats could not be made.
+window-check-nerds-failed = We konden de statistieken niet ophalen. Zorg dat de speakers aanstaan en op hetzelfde netwerk zitten en probeer het opnieuw.
