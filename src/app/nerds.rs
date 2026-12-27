@@ -190,6 +190,15 @@ mod tests {
     }
 
     #[test]
+    fn a_second_channel_is_said_without_saying_what_it_is_for_and_the_legend_does_not_either() {
+        // a single speaker that names a second channel: nobody knows it has a sub or rear speakers
+        let one = FakeWire::new().room(ARC, vec![member(ARC, Role::Main, "Sonos Era 100")]).looks_at(ARC, vec![look(counters(0, 0, 100, 0, 0), 0), look(counters(10, 10, 200, 0, 0), 0)]).answers_at(ARC, vec![ms(5)]);
+        let text = run(&one, &FakePace::new()).text().to_lowercase();
+        assert!(text.contains("second link: channel 136"), "{text}");
+        assert!(!text.contains("sub and rear") && !text.contains("rear speakers") && !text.contains("its sub"), "{text}");
+    }
+
+    #[test]
     fn errors_on_the_sub_alone_are_said_for_the_sub_alone() {
         let wire = quiet().looks_at(SUB, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 3, 2), 0)]);
         let r = run(&wire, &FakePace::new());

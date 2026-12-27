@@ -7573,7 +7573,7 @@ nerds-link-satellite = xx: Link: joined to the main speaker of the home theatre,
 # { $channel } is a whole number, a Wi-Fi channel.
 nerds-link-other = xx: Link: Wi-Fi, channel { $channel }
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-own = xx: Own link to its sub and rear speakers: channel { $channel }
+nerds-link-own = xx: Second link: channel { $channel }
 # { $level } is a whole number in dBm, below zero.
 nerds-noise = xx: Noise: { $level } dBm
 # { $inbound } and { $outbound } are megabits per second with two decimals. { $pin } and { $pout } are whole numbers of packets per second.
@@ -7598,7 +7598,7 @@ nerds-answers-none = xx: Answers: none of { $asked } came
 # The heading above the short list at the end that explains the numbers.
 nerds-legend-title = xx: What the numbers mean
 # A line of that list. The words before the colon are the ones used in the report.
-nerds-legend-channel = xx: Channel: the stretch of radio the speaker talks on. A soundbar has a second one for its sub and rear speakers.
+nerds-legend-channel = xx: Channel: the stretch of radio the speaker talks on. Some speakers name a second channel, for a link of their own.
 # A line of that list. The words before the colon are the ones used in the report.
 nerds-legend-noise = xx: Noise: the background noise on the radio. Lower is better: -95 is quieter than -80. Some speakers give the same number all the time, so don't read too much into it.
 # A line of that list. The words before the colon are the ones used in the report.

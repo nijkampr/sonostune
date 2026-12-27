@@ -7652,7 +7652,7 @@ nerds-link-satellite = Verbinding: gekoppeld aan de hoofdspeaker van de thuisbio
 # { $channel } is a whole number, a Wi-Fi channel.
 nerds-link-other = Verbinding: wifi, kanaal { $channel }
 # { $channel } is a whole number, a Wi-Fi channel.
-nerds-link-own = Eigen verbinding met de sub en de achterspeakers: kanaal { $channel }
+nerds-link-own = Tweede verbinding: kanaal { $channel }
 # { $level } is a whole number in dBm, below zero.
 nerds-noise = Ruis: { $level } dBm
 # { $inbound } and { $outbound } are megabits per second with two decimals. { $pin } and { $pout } are whole numbers of packets per second.
@@ -7677,7 +7677,7 @@ nerds-answers-none = Antwoorden: geen van { $asked } kwam binnen
 # The heading above the short list at the end that explains the numbers.
 nerds-legend-title = Wat de cijfers betekenen
 # A line of that list. The words before the colon are the ones used in the report.
-nerds-legend-channel = Kanaal: het stukje radioband waarop de speaker praat. Een soundbar heeft een tweede kanaal voor de sub en de achterspeakers.
+nerds-legend-channel = Kanaal: het stukje radioband waarop de speaker praat. Sommige speakers noemen een tweede kanaal, voor een verbinding van henzelf.
 # A line of that list. The words before the colon are the ones used in the report.
 nerds-legend-noise = Ruis: de achtergrondruis op de radio. Lager is beter: -95 is stiller dan -80. Sommige speakers geven steeds hetzelfde getal, dus hecht er niet te veel waarde aan.
 # A line of that list. The words before the colon are the ones used in the report.
