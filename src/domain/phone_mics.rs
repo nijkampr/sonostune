@@ -68,26 +68,38 @@ impl PhoneMicFacts {
         msg!("nerds-mic-title", number = count, place = place)
     }
 
-    fn lines(&self) -> Vec<String> {
-        let mut out = Vec::new();
+    /// What is printed for this microphone, and which explaining lines that makes needed. The one place that decides it: a
+    /// line that explains a word is shown when, and only when, a line with that word was printed.
+    fn shown(&self) -> Shown {
+        let mut lines = Vec::new();
+        let level = self.sensitivity.is_some();
         if let Some(v) = self.sensitivity {
-            out.push(msg!("nerds-mic-sensitivity", level = one(v)));
+            lines.push(msg!("nerds-mic-sensitivity", level = one(v)));
         }
         if let Some(v) = self.quietest {
-            out.push(msg!("nerds-mic-quietest", level = one(v)));
+            lines.push(msg!("nerds-mic-quietest", level = one(v)));
         }
         if let Some(v) = self.loudest {
-            out.push(msg!("nerds-mic-loudest", level = one(v)));
+            lines.push(msg!("nerds-mic-loudest", level = one(v)));
         }
         let points: Vec<String> = TONES.iter().filter_map(|hz| at(&self.curve, *hz).map(|db| msg!("nerds-mic-point", tone = format!("{hz:.0}"), level = one(db)))).collect();
-        if !points.is_empty() {
-            out.push(msg!("nerds-mic-curve", points = crate::i18n::list_comma(&points)));
+        let curve = !points.is_empty();
+        if curve {
+            lines.push(msg!("nerds-mic-curve", points = crate::i18n::list_comma(&points)));
         }
-        if out.is_empty() {
-            out.push(msg!("nerds-mic-nothing"));
+        if lines.is_empty() {
+            lines.push(msg!("nerds-mic-nothing"));
         }
-        out
+        Shown { lines, level, curve }
     }
+}
+
+struct Shown {
+    lines: Vec<String>,
+    /// The "dBFS" line was printed.
+    level: bool,
+    /// The "Curve:" line was printed.
+    curve: bool,
 }
 
 /// The part of the report about the phone's microphones. None in `mics`: the phone gave nothing at all.
@@ -98,15 +110,19 @@ pub fn text(mics: &[PhoneMicFacts]) -> String {
         return out.join("\n");
     }
     out.push(msg!("nerds-mics-note"));
+    let (mut level, mut curve) = (false, false);
     for (i, m) in mics.iter().enumerate() {
         out.push(m.title(i + 1));
-        out.extend(m.lines().into_iter().map(|l| format!("  {l}")));
+        let shown = m.shown();
+        level |= shown.level;
+        curve |= shown.curve;
+        out.extend(shown.lines.into_iter().map(|l| format!("  {l}")));
     }
-    // the two words nobody knows, each only when it is there
-    if mics.iter().any(|m| m.sensitivity.is_some()) {
+    // the two words nobody knows, each only when it was printed
+    if level {
         out.push(msg!("nerds-mics-legend-level"));
     }
-    if mics.iter().any(|m| !m.curve.is_empty()) {
+    if curve {
         out.push(msg!("nerds-mics-legend-curve"));
     }
     out.join("\n")
@@ -144,6 +160,14 @@ mod tests {
         assert!(t.contains(level) && !t.contains(curve), "{t}");
         let t = text(&read("1|-|-|-|1000.0:0.0"));
         assert!(!t.contains(level) && t.contains(curve), "{t}");
+        // points that cover none of the ten tones print no Curve line, so nothing explains it
+        let t = text(&read("1|-37.0|-|-|1500.0:2.0"));
+        assert!(!t.contains("Curve:") && !t.contains(curve) && t.contains(level), "{t}");
+        let t = text(&read("1|-|-|-|1500.0:2.0"));
+        assert!(!t.contains("Curve:") && !t.contains(curve) && !t.contains(level) && t.contains("no numbers for this microphone"), "{t}");
+        // one microphone with a curve, another whose points print nothing: still explained once
+        let t = text(&read("1|-|-|-|1000.0:0.0\n1|-|-|-|1500.0:2.0"));
+        assert_eq!(t.matches(curve).count(), 1, "{t}");
     }
 
     #[test]

@@ -45,12 +45,22 @@ impl Pace for StopFlag {
 }
 
 /// Look at the speakers of the rooms whose main units are at `rooms` (addresses), twice, `WINDOW` apart. The speakers are
-/// asked to answer `ASKS` times in between, to time their answers. A room that can't be read is left out; when none can, an error.
+/// asked to answer `ASKS` times in between, to time their answers. A room that can't be read is left out and counted in the report (`unread_rooms`); when none can be read, an error.
 pub fn nerds(wire: &dyn Wire, pace: &dyn Pace, rooms: &[String]) -> R<Report> {
     let mut members: Vec<Member> = Vec::new();
+    let mut unread_rooms = 0;
+    let mut asked_for: Vec<&String> = Vec::new();
     for room in rooms {
+        if asked_for.contains(&room) {
+            continue;
+        }
+        asked_for.push(room);
         // what went wrong is not passed on: an error from the network may hold an address
-        for m in wire.members(room).unwrap_or_default() {
+        let found = wire.members(room).unwrap_or_default();
+        if found.is_empty() {
+            unread_rooms += 1;
+        }
+        for m in found {
             if !members.iter().any(|k| k.address == m.address) {
                 members.push(m);
             }
@@ -63,7 +73,7 @@ pub fn nerds(wire: &dyn Wire, pace: &dyn Pace, rooms: &[String]) -> R<Report> {
     let mut asked: Vec<Vec<Option<Duration>>> = vec![Vec::new(); members.len()];
     for _ in 0..ASKS {
         if !pace.wait(WINDOW / ASKS) {
-            return Ok(Report { speakers: Vec::new(), seconds: 0, stopped: true });
+            return Ok(Report { speakers: Vec::new(), seconds: 0, stopped: true, unread_rooms });
         }
         let times: Vec<Option<Duration>> = std::thread::scope(|s| {
             let hs: Vec<_> = members.iter().map(|m| s.spawn(move || wire.ask(&m.address))).collect();
@@ -85,7 +95,7 @@ pub fn nerds(wire: &dyn Wire, pace: &dyn Pace, rooms: &[String]) -> R<Report> {
             stats(m, a, b, gap, asked)
         })
         .collect();
-    Ok(Report { speakers, seconds, stopped: false })
+    Ok(Report { speakers, seconds, stopped: false, unread_rooms })
 }
 
 /// One look at every speaker at the same time, each with the moment it was taken.
@@ -183,9 +193,9 @@ mod tests {
     fn errors_on_the_sub_alone_are_said_for_the_sub_alone() {
         let wire = quiet().looks_at(SUB, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 3, 2), 0)]);
         let r = run(&wire, &FakePace::new());
-        let Verdict::Errors(list) = r.verdict() else { panic!("{:?}", r.verdict()) };
-        assert_eq!(list.len(), 1);
-        assert!(list[0].contains("Sub"), "{list:?}");
+        let Verdict::Errors { losses, missed } = r.verdict() else { panic!("{:?}", r.verdict()) };
+        assert_eq!((losses.len(), missed.len()), (1, 0));
+        assert!(losses[0].contains("Sub"), "{losses:?}");
         let text = r.text();
         assert!(text.contains("Errors seen on Living Room: Sub (Sonos Sub 4)."), "{text}");
         assert!(text.contains("3 errors and 2 dropped"), "{text}");
@@ -200,11 +210,76 @@ mod tests {
         let wire = quiet().answers_at(ARC, vec![ms(5), None, ms(5), None, ms(7)]);
         let r = run(&wire, &FakePace::new());
         assert_eq!(r.speakers[0].answers.missed, 2);
-        assert!(matches!(r.verdict(), Verdict::Errors(l) if l.len() == 1));
+        assert!(matches!(r.verdict(), Verdict::Errors { losses, missed } if losses.is_empty() && missed.len() == 1));
         assert!(r.text().contains("3 of 5"), "{}", r.text());
+        // the first line is about the answers and says nothing of errors: the speaker's own part says there were none
+        let text = r.text();
+        let first = text.lines().nth(1).unwrap();
+        assert_eq!(first, "Some answers did not come from Living Room: Main speaker (Sonos Arc Ultra).", "{text}");
+        assert!(text.contains("Errors and drops: none"), "{text}");
         let wire = quiet().answers_at(ARC, vec![None]);
         let text = run(&wire, &FakePace::new()).text();
         assert!(text.contains("none of 5 came"), "{text}");
+    }
+
+    fn first_line(r: &Report) -> String {
+        r.text().lines().nth(1).unwrap().to_string()
+    }
+
+    #[test]
+    fn the_first_line_tells_errors_and_answers_that_did_not_come_apart() {
+        let bar = "Living Room: Main speaker (Sonos Arc Ultra)";
+        let sub = "Living Room: Sub (Sonos Sub 4)";
+        let rear = "Living Room: Left rear speaker (Sonos Era 300)";
+        let hurt = |w: FakeWire, a: &str| w.looks_at(a, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 3, 2), 0)]);
+        let silent = |w: FakeWire, a: &str| w.answers_at(a, vec![None]);
+        // errors alone
+        assert_eq!(first_line(&run(&hurt(quiet(), SUB), &FakePace::new())), format!("Errors seen on {sub}."));
+        // answers alone: never "Errors seen"
+        let r = run(&silent(quiet(), ARC), &FakePace::new());
+        assert_eq!(first_line(&r), format!("Some answers did not come from {bar}."));
+        assert!(!r.text().contains("Errors seen"), "{}", r.text());
+        // both, on different speakers
+        let r = run(&silent(hurt(quiet(), SUB), ARC), &FakePace::new());
+        assert_eq!(first_line(&r), format!("Errors seen on {sub}. Answers also did not come from {bar}."));
+        // both, on one speaker
+        let r = run(&silent(hurt(quiet(), SUB), SUB), &FakePace::new());
+        assert_eq!(first_line(&r), format!("Errors seen on {sub}. Answers also did not come from {sub}."));
+        // two speakers with errors, and a list in the other
+        let r = run(&silent(silent(hurt(hurt(quiet(), SUB), REAR), ARC), SUB), &FakePace::new());
+        assert_eq!(first_line(&r), format!("Errors seen on {sub} and {rear}. Answers also did not come from {bar} and {sub}."));
+        // a speaker that gave no numbers and did not answer, next to speakers that did
+        let r = run(&silent(quiet().looks_at(SUB, vec![Look::default()]), SUB), &FakePace::new());
+        assert_eq!(first_line(&r), format!("Some answers did not come from {sub}."));
+        assert!(r.text().contains("does not give these numbers"), "{}", r.text());
+        // a speaker that gave no numbers but answered is "could not check", not errors
+        let r = run(&quiet().looks_at(SUB, vec![Look::default()]), &FakePace::new());
+        assert!(first_line(&r).starts_with("We could not check"), "{}", r.text());
+    }
+
+    #[test]
+    fn a_room_that_cannot_be_read_is_said_and_never_called_clean() {
+        let wire = quiet();
+        let gone = "192.168.1.99".to_string();
+        let r = nerds(&wire, &FakePace::new(), &[gone.clone(), ARC.to_string(), "192.168.1.98".to_string()]).unwrap();
+        assert_eq!((r.speakers.len(), r.unread_rooms), (3, 2));
+        assert_eq!(r.verdict(), Verdict::Partly(Vec::new()));
+        let text = r.text();
+        assert_eq!(first_line(&r), "We saw no errors on the speakers we could read.");
+        assert!(text.contains("2 rooms could not be read") && !text.contains("No errors seen") && !text.contains("192.168"), "{text}");
+        let one = nerds(&wire, &FakePace::new(), &[gone.clone(), ARC.to_string()]).unwrap();
+        assert!(one.text().contains("One room could not be read"), "{}", one.text());
+        // the same room named twice is one room
+        let twice = nerds(&wire, &FakePace::new(), &[gone.clone(), gone.clone(), ARC.to_string()]).unwrap();
+        assert_eq!(twice.unread_rooms, 1);
+        // every room read: nothing said and clean
+        let all = nerds(&wire, &FakePace::new(), &[ARC.to_string()]).unwrap();
+        assert_eq!((all.unread_rooms, all.verdict()), (0, Verdict::Clean));
+        assert!(!all.text().contains("could not be read"), "{}", all.text());
+        // errors elsewhere still come first, and the room is still said
+        let hurt = quiet().looks_at(SUB, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 3, 2), 0)]);
+        let r = nerds(&hurt, &FakePace::new(), &[gone, ARC.to_string()]).unwrap();
+        assert!(first_line(&r).starts_with("Errors seen on") && r.text().contains("One room could not be read"), "{}", r.text());
     }
 
     #[test]
@@ -260,7 +335,7 @@ mod tests {
         // errors on one speaker come first, and the one that was not checked is still named for a script
         let both = quiet().looks_at(SUB, vec![Look::default()]).looks_at(REAR, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 1, 0), 0)]);
         let r = run(&both, &FakePace::new());
-        assert!(matches!(r.verdict(), Verdict::Errors(l) if l.len() == 1 && l[0].contains("Left rear")), "{:?}", r.verdict());
+        assert!(matches!(r.verdict(), Verdict::Errors { losses, .. } if losses.len() == 1 && losses[0].contains("Left rear")), "{:?}", r.verdict());
         assert_eq!(r.not_checked(), ["Living Room: Sub (Sonos Sub 4)"]);
         // the radio page came and the counters did not, for every speaker: no word about others that were fine
         let mut radio_only = quiet();

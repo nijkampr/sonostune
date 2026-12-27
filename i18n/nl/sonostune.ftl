@@ -7608,8 +7608,19 @@ window-playlist-delete-demo = De demo heeft geen echte afspeellijsten, dus er wo
 nerds-title = Statistieken voor nerds
 # The first line of the report when the speakers counted no errors.
 nerds-verdict-clean = Geen fouten gezien.
-# { $list } is a list of speakers, each named by room, job and model.
+# { $list } is a list of speakers, each named by room, job and model, that had errors or dropped packets between the two looks.
 nerds-verdict-errors = Fouten gezien bij { $list }.
+# { $list } is a list of speakers, each named by room, job and model, whose answers did not all come. They had no errors or drops.
+nerds-verdict-missed = Een deel van de antwoorden bleef uit bij { $list }.
+# { $errors } and { $missed } are lists of speakers, each named by room, job and model: those with errors or drops, and those whose answers did not all come.
+nerds-verdict-errors-and-missed = Fouten gezien bij { $errors }. Ook bleven er antwoorden uit bij { $missed }.
+# The first line when no errors were seen on the speakers we could read, and some rooms could not be read at all (the next line says how many).
+nerds-verdict-partly-rooms = Op de speakers die we konden lezen zagen we geen fouten.
+# { $rooms } is a whole number: how many rooms could not be read, so their speakers are not in the report.
+nerds-rooms-unread = { $rooms ->
+    [one] Eén kamer kon niet gelezen worden, dus die staat niet in dit overzicht. Kijk of de speakers aan staan en probeer het daarna opnieuw.
+   *[other] { $rooms } kamers konden niet gelezen worden, dus die staan niet in dit overzicht. Kijk of de speakers aan staan en probeer het daarna opnieuw.
+  }
 # { $list } is a list of speakers, each named by room, job and model, that gave no count of errors. { $others } is some (there are speakers that did) or none.
 nerds-verdict-partly = { $others ->
     [none] We konden geen enkele speaker op fouten controleren. Probeer het zo nog eens.
@@ -7675,7 +7686,9 @@ nerds-legend-phy = Verminkte signalen: wat de radio hoorde en niet kon verstaan.
 nerds-legend-answers = Antwoorden: hoe lang de speaker over een kleine vraag vanaf hier doet. De wifi van dit apparaat zit in die tijd.
 # The heading above the numbers of the phone's own microphones, at the end of the stats on a phone.
 nerds-mics-title = De microfoons van deze telefoon
+# Said under the heading of the microphones: where the numbers come from.
 nerds-mics-note = Deze getallen komen van de maker van de telefoon. Het kunnen gemiddelden zijn, niet gemeten aan die van jou. Er wordt niets opgenomen om ze te lezen.
+# Said when the phone gives no microphone numbers at all.
 nerds-mics-none = Deze telefoon vertelt apps niet hoe zijn microfoons horen.
 # { $number } counts the microphones from 1. { $place } is where it sits: phone, outside (a headset or a loose microphone) or other (the phone doesn't say).
 nerds-mic-title = { $place ->
@@ -7693,6 +7706,7 @@ nerds-mic-loudest = Hardste geluid dat hij aankan: { $level } dB
 nerds-mic-curve = Curve: { $points }
 # { $tone } is a whole number like 1000. { $level } is a number like -1.5.
 nerds-mic-point = { $tone } Hz { $level } dB
+# Said under one microphone for which the phone gave no number.
 nerds-mic-nothing = De telefoon heeft geen getallen voor deze microfoon.
 # Said once under the microphones, when one of them has a sensitivity.
 nerds-mics-legend-level = dBFS: hoe hard het in een opname komt. 0 is het hardste wat in een opname past, dus -26 is gevoeliger dan -37.

@@ -309,6 +309,8 @@ struct Nerds {
     errors_on: Vec<String>,
     /// The speakers that gave no count of errors between the two looks, named the same way.
     not_checked: Vec<String>,
+    /// How many of the rooms asked for could not be read at all. They are not in `speakers`, and the verdict is never "clean" then.
+    rooms_not_read: usize,
     /// How many seconds apart the two looks were.
     seconds: u64,
     speakers: Vec<NerdsSpeaker>,
@@ -324,7 +326,7 @@ fn round2(x: f64) -> f64 {
 /// `check --nerds`: what each speaker of the room counts about its own network link.
 pub fn nerds(r: &crate::domain::nerds::Report) -> String {
     use crate::domain::check::scrub;
-    use crate::domain::nerds::{Counted, Verdict};
+    use crate::domain::nerds::Counted;
     let speakers = r
         .speakers
         .iter()
@@ -363,11 +365,8 @@ pub fn nerds(r: &crate::domain::nerds::Report) -> String {
         })
         .collect();
     let verdict = r.verdict();
-    let errors_on = match &verdict {
-        Verdict::Errors(list) => list.iter().map(|l| text(l)).collect(),
-        _ => Vec::new(),
-    };
-    line(Nerds { sonostune: env!("CARGO_PKG_VERSION").to_string(), verdict: verdict.key(), errors_on, not_checked: r.not_checked().iter().map(|l| text(l)).collect(), seconds: r.seconds, speakers, text: r.text() })
+    let errors_on = verdict.errors_on(&r.speakers).iter().map(|l| text(l)).collect();
+    line(Nerds { sonostune: env!("CARGO_PKG_VERSION").to_string(), verdict: verdict.key(), errors_on, rooms_not_read: r.unread_rooms, not_checked: r.not_checked().iter().map(|l| text(l)).collect(), seconds: r.seconds, speakers, text: r.text() })
 }
 
 #[derive(Serialize)]
@@ -2872,5 +2871,171 @@ mod tests {
         let failed = Report { name: "Dinner".into(), failed: vec!["Kitchen: no.".into()], not_done: vec!["Not done: the music.".into()], ..Report::default() };
         let v: serde_json::Value = serde_json::from_str(&scene_run(&failed)).unwrap();
         assert_eq!((v["ok"].clone(), v["failed"].clone(), v["not_done"].clone(), v["undoable"].clone()), (false.into(), serde_json::json!(["Kitchen: no."]), serde_json::json!(["Not done: the music."]), false.into()));
+    }
+
+    mod nerds_answer {
+        use crate::domain::nerds::{Answers, Counted, Counters, Losses, Mode, Radio, Report, Stats, Traffic};
+        use crate::domain::tuning::Role;
+        use serde_json::{json, Value};
+
+        const BAR: &str = "Living Room: Main speaker (Sonos Arc Ultra)";
+        const SUB: &str = "Living Room: Sub (Sonos Sub 4)";
+
+        fn bar(errors: u64, dropped: u64, missed: u32) -> Stats {
+            let answers = Answers { asked: 5, missed, lowest_ms: Some(4), middle_ms: Some(6), highest_ms: Some(12) };
+            Stats {
+                room: "Living Room".into(),
+                role: Role::Main,
+                model: "Sonos Arc Ultra".into(),
+                radio: Some(Radio { mode: Some(Mode::Station), channel: Some(36), own_channel: Some(136), noise_dbm: Some(-95), phy_errors: Some(70) }),
+                traffic: Counted::Value(Traffic { in_mbit: 0.123456, out_mbit: 7.896543, in_packets: 50.4, out_packets: 1060.126 }),
+                losses: Counted::Value(Losses { errors, dropped }),
+                totals: Some(Counters { rx_bytes: 2_000_000_000, tx_bytes: 284_000_000_000, rx_packets: 9, tx_packets: 9, errors: 11, dropped: 700 }),
+                phy_errors: Counted::Value(63),
+                answers,
+            }
+        }
+
+        /// The sub gave one page of numbers and then started counting again: nothing to count with.
+        fn sub_restarted() -> Stats {
+            let answers = Answers { asked: 5, missed: 0, lowest_ms: Some(9), middle_ms: Some(10), highest_ms: Some(11) };
+            Stats { room: "Living Room".into(), role: Role::Sub, model: "Sonos Sub 4".into(), radio: None, traffic: Counted::Restarted, losses: Counted::Restarted, totals: None, phy_errors: Counted::Restarted, answers }
+        }
+
+        fn sub_silent() -> Stats {
+            Stats { room: "Living Room".into(), role: Role::Sub, model: "Sonos Sub 4".into(), radio: None, traffic: Counted::Unknown, losses: Counted::Unknown, totals: None, phy_errors: Counted::Unknown, answers: Answers::of(5, &[None; 5]) }
+        }
+
+        fn json(speakers: Vec<Stats>, stopped: bool, unread_rooms: usize) -> Value {
+            let r = Report { speakers, seconds: 10, stopped, unread_rooms };
+            serde_json::from_str(&super::nerds(&r)).unwrap()
+        }
+
+        fn names(v: &Value) -> Vec<&str> {
+            v.as_array().unwrap().iter().map(|x| x.as_str().unwrap()).collect()
+        }
+
+        #[test]
+        fn every_field_of_a_speaker_is_the_one_it_is_named_for() {
+            let v = json(vec![bar(3, 2, 1), sub_restarted()], false, 0);
+            assert_eq!(v["sonostune"], env!("CARGO_PKG_VERSION"));
+            assert_eq!(v["seconds"], 10);
+            assert_eq!(v["rooms_not_read"], 0);
+            assert_eq!(v["speakers"][0], json!({
+                "number": 1, "room": "Living Room", "role": "main", "model": "Sonos Arc Ultra",
+                "wifi_mode": "station", "channel": 36, "own_link_channel": 136, "noise_floor_dbm": -95,
+                "in_mbit_s": 0.12, "out_mbit_s": 7.9, "in_packets_s": 50.4, "out_packets_s": 1060.13,
+                "errors": 3, "dropped": 2, "phy_errors": 63,
+                "total_in_bytes": 2_000_000_000u64, "total_out_bytes": 284_000_000_000u64, "total_errors": 11, "total_dropped": 700,
+                "counting_restarted": false,
+                "answers_asked": 5, "answers_missed": 1, "answer_ms_lowest": 4, "answer_ms_middle": 6, "answer_ms_highest": 12
+            }));
+            // the speaker that started counting again: every figure is null, and it says why
+            assert_eq!(v["speakers"][1], json!({
+                "number": 2, "room": "Living Room", "role": "sub", "model": "Sonos Sub 4",
+                "wifi_mode": null, "channel": null, "own_link_channel": null, "noise_floor_dbm": null,
+                "in_mbit_s": null, "out_mbit_s": null, "in_packets_s": null, "out_packets_s": null,
+                "errors": null, "dropped": null, "phy_errors": null,
+                "total_in_bytes": null, "total_out_bytes": null, "total_errors": null, "total_dropped": null,
+                "counting_restarted": true,
+                "answers_asked": 5, "answers_missed": 0, "answer_ms_lowest": 9, "answer_ms_middle": 10, "answer_ms_highest": 11
+            }));
+            assert_eq!(v["text"].as_str().unwrap(), Report { speakers: vec![bar(3, 2, 1), sub_restarted()], seconds: 10, stopped: false, unread_rooms: 0 }.text());
+        }
+
+        #[test]
+        fn the_other_wifi_modes_and_roles_and_a_speaker_with_no_model_are_named_as_documented() {
+            for (mode, key) in [(Mode::Satellite, "satellite"), (Mode::Other, "other")] {
+                let mut s = bar(0, 0, 0);
+                s.radio.as_mut().unwrap().mode = Some(mode);
+                assert_eq!(json(vec![s], false, 0)["speakers"][0]["wifi_mode"], key);
+            }
+            let mut s = bar(0, 0, 0);
+            s.radio.as_mut().unwrap().mode = None;
+            s.model = String::new();
+            let v = json(vec![s], false, 0);
+            assert!(v["speakers"][0]["wifi_mode"].is_null() && v["speakers"][0]["model"].is_null(), "{v}");
+            for (role, key) in [(Role::LeftRear, "left-rear"), (Role::RightRear, "right-rear"), (Role::Left, "left"), (Role::Right, "right"), (Role::Other(3), "other-3")] {
+                let mut s = bar(0, 0, 0);
+                s.role = role;
+                assert_eq!(json(vec![s], false, 0)["speakers"][0]["role"], key);
+            }
+        }
+
+        #[test]
+        fn only_the_figure_that_restarted_is_null() {
+            // the errors counter went back, the traffic did not
+            let mut s = bar(0, 0, 0);
+            s.losses = Counted::Restarted;
+            let v = json(vec![s], false, 0);
+            let j = &v["speakers"][0];
+            assert!(j["errors"].is_null() && j["dropped"].is_null() && j["counting_restarted"] == true, "{j}");
+            assert_eq!((j["in_mbit_s"].as_f64(), j["phy_errors"].as_u64()), (Some(0.12), Some(63)), "{j}");
+            let mut s = bar(0, 0, 0);
+            s.traffic = Counted::Restarted;
+            let j = json(vec![s], false, 0)["speakers"][0].clone();
+            assert!(j["in_mbit_s"].is_null() && j["out_packets_s"].is_null() && j["counting_restarted"] == true, "{j}");
+            assert_eq!((j["errors"].as_u64(), j["phy_errors"].as_u64()), (Some(0), Some(63)), "{j}");
+            let mut s = bar(0, 0, 0);
+            s.phy_errors = Counted::Restarted;
+            let j = json(vec![s], false, 0)["speakers"][0].clone();
+            assert!(j["phy_errors"].is_null() && j["counting_restarted"] == true && j["errors"] == 0 && j["in_mbit_s"] == 0.12, "{j}");
+        }
+
+        #[test]
+        fn errors_say_on_which_speakers_and_not_checked_says_which_gave_no_count() {
+            let v = json(vec![bar(3, 2, 0), sub_restarted()], false, 0);
+            assert_eq!((v["verdict"].as_str(), names(&v["errors_on"]), names(&v["not_checked"])), (Some("errors"), vec![BAR], vec![SUB]));
+            // drops alone count, errors alone count
+            assert_eq!(names(&json(vec![bar(0, 1, 0)], false, 0)["errors_on"]), [BAR]);
+            assert_eq!(names(&json(vec![bar(1, 0, 0)], false, 0)["errors_on"]), [BAR]);
+            // answers that did not come count, and the speaker is named once, in the order of the report
+            let v = json(vec![bar(0, 0, 0), sub_restarted(), Stats { answers: Answers::of(5, &[None; 5]), ..bar(0, 0, 0) }], false, 0);
+            assert_eq!((v["verdict"].as_str(), names(&v["errors_on"])), (Some("errors"), vec![BAR]));
+            let v = json(vec![bar(3, 2, 2), Stats { role: Role::Sub, model: "Sonos Sub 4".into(), answers: Answers::of(5, &[None; 5]), ..bar(0, 0, 0) }], false, 0);
+            assert_eq!(names(&v["errors_on"]), [BAR, SUB]);
+            // a speaker that gave nothing and did not answer is named
+            let v = json(vec![bar(0, 0, 0), sub_silent()], false, 0);
+            assert_eq!((v["verdict"].as_str(), names(&v["errors_on"]), names(&v["not_checked"])), (Some("errors"), vec![SUB], vec![SUB]));
+        }
+
+        #[test]
+        fn clean_partly_no_numbers_and_stopped_have_their_own_lists() {
+            let v = json(vec![bar(0, 0, 0)], false, 0);
+            assert_eq!((v["verdict"].as_str(), v["errors_on"].clone(), v["not_checked"].clone()), (Some("clean"), json!([]), json!([])));
+            // old totals and garbled signals are not errors seen now
+            let v = json(vec![bar(0, 0, 0), bar(0, 0, 0)], false, 0);
+            assert_eq!(v["verdict"], "clean");
+            let v = json(vec![bar(0, 0, 0), sub_restarted()], false, 0);
+            assert_eq!((v["verdict"].as_str(), v["errors_on"].clone(), names(&v["not_checked"])), (Some("partly"), json!([]), vec![SUB]));
+            let mut radio_only = sub_restarted();
+            radio_only.traffic = Counted::Unknown;
+            radio_only.losses = Counted::Unknown;
+            radio_only.phy_errors = Counted::Unknown;
+            radio_only.radio = Some(Radio::default());
+            let v = json(vec![radio_only], false, 0);
+            assert_eq!((v["verdict"].as_str(), names(&v["not_checked"])), (Some("partly"), vec![SUB]));
+            let v = json(vec![sub_silent()], false, 0);
+            assert_eq!((v["verdict"].as_str(), v["errors_on"].clone(), names(&v["not_checked"])), (Some("no_numbers"), json!([]), vec![SUB]));
+            let v = json(Vec::new(), true, 0);
+            assert_eq!((v["verdict"].as_str(), v["errors_on"].clone(), v["not_checked"].clone(), v["speakers"].clone()), (Some("stopped"), json!([]), json!([]), json!([])));
+        }
+
+        #[test]
+        fn a_room_that_could_not_be_read_is_counted_and_is_never_clean() {
+            let v = json(vec![bar(0, 0, 0)], false, 2);
+            assert_eq!((v["verdict"].as_str(), v["rooms_not_read"].clone(), v["not_checked"].clone()), (Some("partly"), json!(2), json!([])));
+            assert!(v["text"].as_str().unwrap().contains("2 rooms could not be read"), "{v}");
+            let v = json(vec![bar(3, 0, 0)], false, 1);
+            assert_eq!((v["verdict"].as_str(), v["rooms_not_read"].clone()), (Some("errors"), json!(1)));
+        }
+
+        #[test]
+        fn nothing_the_json_says_holds_an_address() {
+            let mut s = bar(0, 0, 0);
+            s.model = "Sonos Arc 192.168.1.77 00:00:5E:00:53:01".into();
+            let all = json(vec![s], false, 0).to_string();
+            assert!(!all.contains("192.168.1.77") && !all.contains("00:00:5E"), "{all}");
+        }
     }
 }

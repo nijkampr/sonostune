@@ -249,7 +249,12 @@ impl Stats {
     /// Errors, drops or answers that did not come. Not the signals the radio could not make out (`phy_errors`): a healthy
     /// speaker counts hundreds of those in ten seconds with other Wi-Fi nearby, while it loses nothing.
     pub fn trouble(&self) -> bool {
-        self.losses.value().is_some_and(|l| l.errors > 0 || l.dropped > 0) || self.answers.missed > 0
+        self.has_losses() || self.answers.missed > 0
+    }
+
+    /// Errors or drops between the two looks.
+    pub fn has_losses(&self) -> bool {
+        self.losses.value().is_some_and(|l| l.errors > 0 || l.dropped > 0)
     }
 
     pub fn label(&self) -> String {
@@ -271,24 +276,36 @@ pub struct Report {
     pub seconds: u64,
     /// The person stopped it before the second look.
     pub stopped: bool,
+    /// How many rooms were asked for and could not be read at all. They are not in `speakers`.
+    pub unread_rooms: usize,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
     Stopped,
     NoNumbers,
-    Errors(Vec<String>),
-    /// No errors seen, but these speakers gave no count of errors to go by.
+    /// `losses`: speakers with errors or drops. `missed`: speakers with answers that did not come. At least one is not empty.
+    Errors { losses: Vec<String>, missed: Vec<String> },
+    /// No errors seen, but these speakers gave no count of errors to go by, or some rooms could not be read at all
+    /// (`Report::unread_rooms`). The list may be empty then.
     Partly(Vec<String>),
     Clean,
 }
 
 impl Verdict {
+    /// The speakers behind an "errors" verdict, once each, in the order of the report: errors or drops, or answers that did not come.
+    pub fn errors_on(&self, all: &[Stats]) -> Vec<String> {
+        match self {
+            Verdict::Errors { .. } => all.iter().filter(|s| s.trouble()).map(Stats::label).collect(),
+            _ => Vec::new(),
+        }
+    }
+
     pub fn key(&self) -> &'static str {
         match self {
             Verdict::Stopped => "stopped",
             Verdict::NoNumbers => "no_numbers",
-            Verdict::Errors(_) => "errors",
+            Verdict::Errors { .. } => "errors",
             Verdict::Partly(_) => "partly",
             Verdict::Clean => "clean",
         }
@@ -334,12 +351,13 @@ impl Report {
         if !self.speakers.iter().any(Stats::read) {
             return Verdict::NoNumbers;
         }
-        let bad: Vec<String> = self.speakers.iter().filter(|s| s.trouble()).map(Stats::label).collect();
-        if !bad.is_empty() {
-            return Verdict::Errors(bad);
+        let losses: Vec<String> = self.speakers.iter().filter(|s| s.has_losses()).map(Stats::label).collect();
+        let missed: Vec<String> = self.speakers.iter().filter(|s| s.answers.missed > 0).map(Stats::label).collect();
+        if !losses.is_empty() || !missed.is_empty() {
+            return Verdict::Errors { losses, missed };
         }
         let open = self.not_checked();
-        if open.is_empty() { Verdict::Clean } else { Verdict::Partly(open) }
+        if open.is_empty() && self.unread_rooms == 0 { Verdict::Clean } else { Verdict::Partly(open) }
     }
 
     /// The speakers with no count of errors between the two looks: they gave none, a look failed, or they started counting again.
@@ -352,13 +370,19 @@ impl Report {
         out.push(match self.verdict() {
             Verdict::Stopped => msg!("nerds-verdict-stopped"),
             Verdict::NoNumbers => msg!("nerds-verdict-none"),
-            Verdict::Errors(list) => msg!("nerds-verdict-errors", list = list_and(&list)),
+            Verdict::Errors { losses, missed } if missed.is_empty() => msg!("nerds-verdict-errors", list = list_and(&losses)),
+            Verdict::Errors { losses, missed } if losses.is_empty() => msg!("nerds-verdict-missed", list = list_and(&missed)),
+            Verdict::Errors { losses, missed } => msg!("nerds-verdict-errors-and-missed", errors = list_and(&losses), missed = list_and(&missed)),
+            Verdict::Partly(list) if list.is_empty() => msg!("nerds-verdict-partly-rooms"),
             Verdict::Partly(list) => {
                 let others = if list.len() < self.speakers.len() { "some" } else { "none" };
                 msg!("nerds-verdict-partly", others = others, list = list_and(&list))
             }
             Verdict::Clean => msg!("nerds-verdict-clean"),
         });
+        if self.unread_rooms > 0 && !self.stopped {
+            out.push(msg!("nerds-rooms-unread", rooms = n(self.unread_rooms as u64)));
+        }
         if !self.stopped {
             out.push(msg!("nerds-window", seconds = n(self.seconds)));
         }

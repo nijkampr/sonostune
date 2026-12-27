@@ -7534,8 +7534,19 @@ window-playlist-delete-demo = The demo has no real playlists, so nothing is dele
 nerds-title = Stats for nerds
 # The first line of the report when the speakers counted no errors.
 nerds-verdict-clean = No errors seen.
-# { $list } is a list of speakers, each named by room, job and model.
+# { $list } is a list of speakers, each named by room, job and model, that had errors or dropped packets between the two looks.
 nerds-verdict-errors = Errors seen on { $list }.
+# { $list } is a list of speakers, each named by room, job and model, whose answers did not all come. They had no errors or drops.
+nerds-verdict-missed = Some answers did not come from { $list }.
+# { $errors } and { $missed } are lists of speakers, each named by room, job and model: those with errors or drops, and those whose answers did not all come.
+nerds-verdict-errors-and-missed = Errors seen on { $errors }. Answers also did not come from { $missed }.
+# The first line when no errors were seen on the speakers we could read, and some rooms could not be read at all (the next line says how many).
+nerds-verdict-partly-rooms = We saw no errors on the speakers we could read.
+# { $rooms } is a whole number: how many rooms could not be read, so their speakers are not in the report.
+nerds-rooms-unread = { $rooms ->
+    [one] One room could not be read, so it is not in this report. Make sure its speakers are on, then try again.
+   *[other] { $rooms } rooms could not be read, so they are not in this report. Make sure their speakers are on, then try again.
+  }
 # { $list } is a list of speakers, each named by room, job and model, that gave no count of errors. { $others } is some (there are speakers that did) or none.
 nerds-verdict-partly = { $others ->
     [none] We could not check any speaker for errors. Try again in a moment.
@@ -7601,7 +7612,9 @@ nerds-legend-phy = Garbled signals: what the radio heard and could not make out.
 nerds-legend-answers = Answers: how long the speaker takes to answer a small question from here. The Wi-Fi of this device is part of that time.
 # The heading above the numbers of the phone's own microphones, at the end of the stats on a phone.
 nerds-mics-title = The microphones of this phone
+# Said under the heading of the microphones: where the numbers come from.
 nerds-mics-note = These numbers come from the maker of the phone. They may be typical ones, not measured on yours. Nothing is recorded to read them.
+# Said when the phone gives no microphone numbers at all.
 nerds-mics-none = This phone does not tell apps how its microphones hear.
 # { $number } counts the microphones from 1. { $place } is where it sits: phone, outside (a headset or a loose microphone) or other (the phone doesn't say).
 nerds-mic-title = { $place ->
@@ -7619,6 +7632,7 @@ nerds-mic-loudest = Loudest it can take: { $level } dB
 nerds-mic-curve = Curve: { $points }
 # { $tone } is a whole number like 1000. { $level } is a number like -1.5.
 nerds-mic-point = { $tone } Hz { $level } dB
+# Said under one microphone for which the phone gave no number.
 nerds-mic-nothing = The phone has no numbers for this microphone.
 # Said once under the microphones, when one of them has a sensitivity.
 nerds-mics-legend-level = dBFS: how loud it comes out in a recording. 0 is the loudest a recording can hold, so -26 is more sensitive than -37.
