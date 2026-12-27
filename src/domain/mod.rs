@@ -17,6 +17,7 @@ pub mod check;
 pub mod setup;
 pub mod clock;
 pub mod dropoff;
+pub mod nerds;
 pub mod fade;
 pub mod alarm;
 pub mod format;

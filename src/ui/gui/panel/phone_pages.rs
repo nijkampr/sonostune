@@ -250,7 +250,7 @@ impl Session {
 
     /// Check my system: the report is made when the page opens (it only reads the network and the speakers), shown before anything is copied.
     pub(super) fn phone_check(&mut self, ui: &mut egui::Ui) {
-        let page = self.check_page.get_or_insert_with(|| super::super::check::Page::start(ui.ctx(), self.looks.iter().any(|l| l == "phone").then_some(crate::domain::check::Device::Phone)));
+        let page = self.check_page.get_or_insert_with(|| super::super::check::Page::start(ui.ctx(), self.looks.iter().any(|l| l == "phone").then_some(crate::domain::check::Device::Phone), Some(self.sp.player().clone())));
         page.phone_ui(ui);
     }
 

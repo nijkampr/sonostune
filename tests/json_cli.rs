@@ -697,3 +697,15 @@ fn next_and_yes_with_what_they_do_not_fit_are_refused_in_plain_words_before_a_sp
     let said = String::from_utf8_lossy(&o.stderr).into_owned();
     assert!(said.contains("--add never asks"), "{said}");
 }
+
+#[test]
+fn check_nerds_with_no_network_refuses_at_once_and_in_the_usual_shape() {
+    let home = Home::new("nerds");
+    let o = home.run(&["--json", "check", "--nerds"]);
+    assert_eq!(o.status.code(), Some(1), "{}", stdout(&o));
+    let v = one_line(&o);
+    assert!(v["error"]["message"].as_str().unwrap().contains("SONOSTUNE_NO_NETWORK"), "{v}");
+    // it cannot be asked for together with the watch or a backup
+    assert_eq!(home.run(&["check", "--nerds", "--watch"]).status.code(), Some(2));
+    assert_eq!(home.run(&["check", "--nerds", "--backup", "x.txt"]).status.code(), Some(2));
+}

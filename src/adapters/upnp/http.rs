@@ -212,6 +212,11 @@ const TOTAL: Duration = Duration::from_secs(10);
 /// Content-Length (or its last chunk) has arrived: a device that keeps the connection open after a complete
 /// answer is not waited on. Without either, the end of the answer is the device closing the connection.
 fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration) -> R<Vec<u8>> {
+    exchange_capped(host, port, raw, connect, total, MAX_REPLY)
+}
+
+/// The same, reading no more than `max` bytes: an answer that is longer is an error.
+fn exchange_capped(host: &str, port: u16, raw: &[u8], connect: Duration, total: Duration, max: u64) -> R<Vec<u8>> {
     crate::adapters::demo::refuse()?;
     crate::adapters::demo::refuse_off_computer(host)?;
     let started = Instant::now();
@@ -236,7 +241,7 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
             Ok(n) => {
                 buf.extend_from_slice(&piece[..n]);
                 // Sonos replies are a few hundred KB at most; refuse to buffer more.
-                if buf.len() as u64 >= MAX_REPLY || complete(&buf) {
+                if buf.len() as u64 >= max || complete(&buf) {
                     break;
                 }
             }
@@ -245,7 +250,7 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
             Err(e) => return Err(e.into()),
         }
     }
-    if buf.len() as u64 >= MAX_REPLY && !complete(&buf) {
+    if buf.len() as u64 >= max && !complete(&buf) {
         return Err(msg!("http-too-much", host = host).into());
     }
     if cut_off(&buf) {
@@ -422,6 +427,18 @@ pub fn get_within(address: &str, path: &str, connect: Duration, total: Duration)
     let hostport = host_port(host, port);
     let req = format!("GET {path} HTTP/1.1\r\nHOST: {hostport}\r\nConnection: close\r\n\r\n");
     let resp = exchange_within(host, port, req.as_bytes(), connect, total)?;
+    match status_code(&resp) {
+        200 => Ok(split_body(&resp)),
+        code => Err(msg!("http-answered", method = "GET", path = path, code = code.to_string()).into()),
+    }
+}
+
+/// Like `get_within`, for a small status page: an answer longer than `max` bytes is an error, not something to buffer.
+pub fn get_small(address: &str, path: &str, connect: Duration, total: Duration, max: u64) -> R<String> {
+    let (host, port) = endpoint(address);
+    let hostport = host_port(host, port);
+    let req = format!("GET {path} HTTP/1.1\r\nHOST: {hostport}\r\nConnection: close\r\n\r\n");
+    let resp = exchange_capped(host, port, req.as_bytes(), connect, total, max)?;
     match status_code(&resp) {
         200 => Ok(split_body(&resp)),
         code => Err(msg!("http-answered", method = "GET", path = path, code = code.to_string()).into()),

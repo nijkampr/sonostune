@@ -833,6 +833,27 @@ pub trait Survey: Send + Sync {
     }
 }
 
+/// One physical speaker of a room, for the stats for nerds: the main unit and every unit bonded to it (a sub, rear speakers,
+/// the other half of a pair), each with an address of its own. The address is only for asking and is never shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Member {
+    pub room: String,
+    pub role: crate::domain::tuning::Role,
+    pub model: String,
+    pub address: String,
+}
+
+/// The network counters of the speakers, for "stats for nerds". Reads only: nothing here changes a speaker or plays a sound.
+/// Nothing a speaker says is kept beyond the few numbers in `Look`; an error never holds an address or the text of a page.
+pub trait Wire: Send + Sync {
+    /// Every physical speaker of the room whose main unit is at `address`, the main unit first. Fails when the room can't be read.
+    fn members(&self, address: &str) -> R<Vec<Member>>;
+    /// One look at the speaker at `address`. A page that is missing, too big, too slow or not what we expect gives nothing for that part.
+    fn look(&self, address: &str) -> crate::domain::nerds::Look;
+    /// How long the speaker at `address` takes to answer a small question. None when it does not answer in time.
+    fn ask(&self, address: &str) -> Option<std::time::Duration>;
+}
+
 /// Finding music servers on the network (a NAS, a media server app).
 pub trait Servers: Send + Sync {
     /// Every music server that answers. An empty list is not an error.

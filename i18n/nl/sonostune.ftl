@@ -7564,3 +7564,64 @@ window-playlist-delete-cant-tell-no-answer = De speaker gaf geen antwoord en zij
 window-playlist-delete-failed = Kon "{ $title }" niet verwijderen ({ $why }). Er is niets veranderd. Probeer het zo meteen opnieuw.
 # The demo has no real playlists. Nothing was sent.
 window-playlist-delete-demo = De demo heeft geen echte afspeellijsten, dus er wordt niets verwijderd. Start sonostune zonder --demo om er een op je speaker te verwijderen.
+
+# The heading of the stats for nerds report.
+nerds-title = Statistieken voor nerds
+# The first line of the report when the speakers counted no errors.
+nerds-verdict-clean = Geen fouten gezien.
+# { $list } is a list of speakers, each named by room, job and model.
+nerds-verdict-errors = Fouten gezien bij { $list }.
+# The first line when no speaker gave any number.
+nerds-verdict-none = We konden de cijfers van geen enkele speaker lezen. Misschien geeft hun software ze niet.
+# The first line when the person stopped it before the second look.
+nerds-verdict-stopped = Gestopt voor de tweede meting, dus er zijn geen cijfers.
+# { $seconds } is a whole number: how many seconds were between the two looks.
+nerds-window = { $seconds ->
+    [one] We hebben twee keer gemeten, met één seconde ertussen.
+   *[other] We hebben twee keer gemeten, met { $seconds } seconden ertussen.
+  }
+# Said under the first line, so nobody takes the numbers for more than they are.
+nerds-note = Dit zijn de cijfers die de speakers zelf bijhouden. Ze laten fouten op de netwerkverbinding zien. Ze bewijzen niet dat het geluid nooit wegvalt.
+# Names one speaker. { $room } is a room name, { $role } is a job like Main speaker or Sub, { $model } is a model name.
+nerds-label = { $room }, { $role }, { $model }
+# Names one speaker that does not say its model.
+nerds-label-no-model = { $room }, { $role }
+# Under a speaker's name when it gave no numbers.
+nerds-no-numbers = Deze speaker geeft deze cijfers niet, of hij antwoordde niet.
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-station = Verbinding: op je wifi, kanaal { $channel } (het stukje radioband waarop hij praat).
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-satellite = Verbinding: gekoppeld aan de hoofdspeaker van de thuisbioscoop, kanaal { $channel } (het stukje radioband waarop hij praat).
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-other = Verbinding: wifikanaal { $channel } (het stukje radioband waarop hij praat).
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-own = Eigen verbinding met de sub en de achterspeakers: kanaal { $channel } (een tweede radioverbinding, los van je wifi).
+# { $level } is a whole number in dBm, below zero.
+nerds-noise = Ruis: { $level } dBm (achtergrondruis op de radio; lager, zoals -95, is stiller en beter).
+# { $inbound } and { $outbound } are megabits per second with one decimal. { $pin } and { $pout } are whole numbers of packets per second.
+nerds-traffic = Verkeer: { $inbound } Mbit/s binnen en { $outbound } Mbit/s eruit, { $pin } pakketjes per seconde binnen en { $pout } eruit (hoeveel data hij krijgt en verstuurt).
+# Said when a speaker counted no errors and no dropped packets.
+nerds-losses-none = Fouten en verlies: geen (pakketjes die beschadigd aankwamen of weggegooid zijn).
+# { $errors } and { $dropped } are whole numbers that came between the two looks.
+nerds-losses = Fouten en verlies: { $errors ->
+    [one] { $errors } fout
+   *[other] { $errors } fouten
+  } en { $dropped } weggegooid (pakketjes die beschadigd aankwamen of weggegooid zijn).
+# { $count } is a whole number of radio errors the speaker counted.
+nerds-phy = Radiofouten: { $count } (verminkte signalen die de radio hoorde, geteld door de speaker).
+# Said when a speaker's counters went down between the two looks.
+nerds-restarted = Deze speaker begon tijdens het meten opnieuw te tellen, dus een deel van de cijfers ontbreekt. Meet nog een keer.
+# { $heard } of { $asked } answers came. { $low }, { $mid } and { $high } are whole milliseconds.
+nerds-answers = Antwoorden: { $heard } van { $asked } kwamen binnen; snelste { $low } ms, middelste { $mid } ms, langzaamste { $high } ms (hoe lang hij over een kleine vraag doet).
+# { $asked } is a whole number of questions.
+nerds-answers-none = Antwoorden: geen van { $asked } kwam binnen (de speaker antwoordde niet toen we het vroegen).
+# { $command } is a command to type. Keep it exactly as it is.
+nerds-no-room = We konden de speakers van deze kamer niet lezen. Zorg dat ze aanstaan en op hetzelfde netwerk zitten als deze computer en probeer het opnieuw. Voer { $command } uit om te zien wat we kunnen vinden.
+# { $seconds } is a whole number of seconds. Said on stderr before the two looks.
+cli-nerds-working = De speakers worden { $seconds } seconden bekeken. Ctrl-C stopt het. Er wordt alleen gelezen en er komt geen geluid.
+# The button on Check my system that shows the network numbers of the speakers.
+window-check-nerds = Statistieken voor nerds
+# Shown while the two looks are taken.
+window-check-nerds-working = De speakers worden bekeken. Dit duurt ongeveer tien seconden.
+# Shown when the stats could not be made.
+window-check-nerds-failed = We konden de statistieken niet ophalen. Zorg dat de speakers aanstaan en op hetzelfde netwerk zitten en probeer het opnieuw.

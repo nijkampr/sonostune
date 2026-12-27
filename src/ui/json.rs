@@ -256,6 +256,109 @@ pub fn check(r: &crate::domain::check::Report) -> String {
     line(Check { sonostune: r.version.clone(), system: r.system.clone(), speakers, tried, setup, backup_not_compared: r.not_compared.as_ref().map(not_compared), text: r.text() })
 }
 
+// ------------------------------------------------------------------ check --nerds
+
+#[derive(Serialize)]
+struct NerdsSpeaker {
+    /// Its place in the list, from 1.
+    number: usize,
+    room: String,
+    /// "main", "sub", "left-rear", "right-rear", "left", "right" or "other-N".
+    role: String,
+    model: Option<String>,
+    /// "station" (on the home Wi-Fi), "satellite" (linked to the main speaker of a home theatre) or "other"; null when it doesn't say.
+    wifi_mode: Option<&'static str>,
+    /// The Wi-Fi channel number, for example 36; null when it doesn't say.
+    channel: Option<u32>,
+    /// The channel of a link of its own (a soundbar to its sub and rears), when it names a different one.
+    own_link_channel: Option<u32>,
+    /// The background radio noise in dBm; null when it doesn't say.
+    noise_floor_dbm: Option<i32>,
+    /// Megabits and packets per second over the radio and the cable, between the two looks. Null when there is no number.
+    in_mbit_s: Option<f64>,
+    out_mbit_s: Option<f64>,
+    in_packets_s: Option<f64>,
+    out_packets_s: Option<f64>,
+    /// Errors and dropped packets on the radio and the cable that came between the two looks. Null when there is no number.
+    errors: Option<u64>,
+    dropped: Option<u64>,
+    /// Radio errors that came between the two looks. Null when there is no number.
+    phy_errors: Option<u64>,
+    /// The speaker started counting again during the look, so its numbers are left out.
+    counting_restarted: bool,
+    /// How many times it was asked to answer, and how many answers did not come.
+    answers_asked: u32,
+    answers_missed: u32,
+    /// Milliseconds of the fastest, the middle and the slowest answer; null when none came.
+    answer_ms_lowest: Option<u64>,
+    answer_ms_middle: Option<u64>,
+    answer_ms_highest: Option<u64>,
+}
+
+#[derive(Serialize)]
+struct Nerds {
+    sonostune: String,
+    /// "clean", "errors", "no_numbers" or "stopped".
+    verdict: &'static str,
+    /// The speakers with errors, drops, radio errors or answers that did not come: room, job and model, as in the text.
+    errors_on: Vec<String>,
+    /// How many seconds apart the two looks were.
+    seconds: u64,
+    speakers: Vec<NerdsSpeaker>,
+    /// The same report as plain text, in the language of this run.
+    text: String,
+}
+
+/// Two decimals, so 7.9000000000000004 never reaches a script.
+fn round2(x: f64) -> f64 {
+    (x * 100.0).round() / 100.0
+}
+
+/// `check --nerds`: what each speaker of the room counts about its own network link.
+pub fn nerds(r: &crate::domain::nerds::Report) -> String {
+    use crate::domain::check::scrub;
+    use crate::domain::nerds::{Counted, Verdict};
+    let speakers = r
+        .speakers
+        .iter()
+        .enumerate()
+        .map(|(i, s)| {
+            let t = s.traffic.value();
+            let l = s.losses.value();
+            let radio = s.radio.as_ref();
+            NerdsSpeaker {
+                number: i + 1,
+                room: scrub(&s.room),
+                role: s.role.key(),
+                model: some(&scrub(&s.model)),
+                wifi_mode: radio.and_then(|x| x.mode).map(|m| m.key()),
+                channel: radio.and_then(|x| x.channel),
+                own_link_channel: radio.and_then(|x| x.own_channel),
+                noise_floor_dbm: radio.and_then(|x| x.noise_dbm),
+                in_mbit_s: t.map(|t| round2(t.in_mbit)),
+                out_mbit_s: t.map(|t| round2(t.out_mbit)),
+                in_packets_s: t.map(|t| round2(t.in_packets)),
+                out_packets_s: t.map(|t| round2(t.out_packets)),
+                errors: l.map(|l| l.errors),
+                dropped: l.map(|l| l.dropped),
+                phy_errors: s.phy_errors.value().copied(),
+                counting_restarted: s.traffic == Counted::Restarted || s.losses == Counted::Restarted || s.phy_errors == Counted::Restarted,
+                answers_asked: s.answers.asked,
+                answers_missed: s.answers.missed,
+                answer_ms_lowest: s.answers.lowest_ms,
+                answer_ms_middle: s.answers.middle_ms,
+                answer_ms_highest: s.answers.highest_ms,
+            }
+        })
+        .collect();
+    let verdict = r.verdict();
+    let errors_on = match &verdict {
+        Verdict::Errors(list) => list.iter().map(|l| text(l)).collect(),
+        _ => Vec::new(),
+    };
+    line(Nerds { sonostune: env!("CARGO_PKG_VERSION").to_string(), verdict: verdict.key(), errors_on, seconds: r.seconds, speakers, text: r.text() })
+}
+
 #[derive(Serialize)]
 struct Version {
     /// The version of this program.

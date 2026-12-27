@@ -63,6 +63,18 @@ When nothing is found, the report says what we tried: how many network connectio
 
 More in [The small remote](tray.md).
 
+## Stats for nerds
+
+Want the numbers behind the report? Run `sonostune check --nerds` (or press **Stats for nerds** on Check my system in the window or on the phone). It looks at every speaker of the room, a Sub and rear speakers too, twice, 10 seconds apart, and says per speaker:
+
+- **the link:** the Wi-Fi channel, and whether it is on your Wi-Fi or linked to the main speaker of a home theatre (a soundbar has a link of its own to its Sub and rears, on a second channel)
+- **the noise:** the background radio noise in dBm. Lower, like -95, is quieter and better
+- **the traffic:** Mbit/s and packets a second, in and out. A film in Atmos sends several Mbit/s from the bar
+- **errors and drops** on the radio and the cable in that time, and **radio errors**
+- **the answers:** the speaker is asked 5 times in the 10 seconds. You see the fastest, the middle and the slowest, and how many did not come
+
+The first line says "No errors seen", or on which speaker they were seen. **These are the numbers the speakers count themselves.** They are not proof that the sound never drops. The bridge counts (`br0`) are left out on purpose: every speaker ignores broadcast frames and counts them as dropped, which is not loss on the radio. A speaker that counts again from zero during the look is named, and no rate is made from it. Older speakers and other models may not give these numbers, and then it says so. It only reads, makes no sound and never shows a network address, hardware address or network name. Ctrl-C stops it.
+
 ## Does a speaker keep dropping off?
 
 Run `sonostune check --watch` and leave it for a day. It asks every speaker for its description every 30 seconds (`--interval 60` for slower, 5 seconds is the least) and writes one line when a speaker stops answering and one when it is back, with both times and how long it was gone:

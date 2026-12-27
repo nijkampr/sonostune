@@ -7485,3 +7485,64 @@ window-playlist-delete-cant-tell-no-answer = xx: The speaker did not answer and 
 window-playlist-delete-failed = xx: Couldn't delete "{ $title }" ({ $why }). Nothing was changed. Try again in a moment.
 # The demo has no real playlists. Nothing was sent.
 window-playlist-delete-demo = xx: The demo has no real playlists, so nothing is deleted. Start sonostune without --demo to delete one on your speaker.
+
+# The heading of the stats for nerds report.
+nerds-title = xx: Stats for nerds
+# The first line of the report when the speakers counted no errors.
+nerds-verdict-clean = xx: No errors seen.
+# { $list } is a list of speakers, each named by room, job and model.
+nerds-verdict-errors = xx: Errors seen on { $list }.
+# The first line when no speaker gave any number.
+nerds-verdict-none = xx: We could not read the numbers from any speaker. Their software may not give them.
+# The first line when the person stopped it before the second look.
+nerds-verdict-stopped = xx: Stopped before the second look, so there are no numbers.
+# { $seconds } is a whole number: how many seconds were between the two looks.
+nerds-window = { $seconds ->
+    [one] xx: We looked twice, one second apart.
+   *[other] xx: We looked twice, { $seconds } seconds apart.
+  }
+# Said under the first line, so nobody takes the numbers for more than they are.
+nerds-note = xx: These are the numbers the speakers count themselves. They show errors on the network link. They are not proof that the sound never drops.
+# Names one speaker. { $room } is a room name, { $role } is a job like Main speaker or Sub, { $model } is a model name.
+nerds-label = xx: { $room }, { $role }, { $model }
+# Names one speaker that does not say its model.
+nerds-label-no-model = xx: { $room }, { $role }
+# Under a speaker's name when it gave no numbers.
+nerds-no-numbers = xx: This speaker does not give these numbers, or it did not answer.
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-station = xx: Link: on your Wi-Fi, channel { $channel } (the stretch of radio it talks on).
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-satellite = xx: Link: joined to the main speaker of the home theatre, channel { $channel } (the stretch of radio it talks on).
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-other = xx: Link: Wi-Fi channel { $channel } (the stretch of radio it talks on).
+# { $channel } is a whole number, a Wi-Fi channel.
+nerds-link-own = xx: Own link to its sub and rear speakers: channel { $channel } (a second radio link, apart from your Wi-Fi).
+# { $level } is a whole number in dBm, below zero.
+nerds-noise = xx: Noise: { $level } dBm (background radio noise; lower, like -95, is quieter and better).
+# { $inbound } and { $outbound } are megabits per second with one decimal. { $pin } and { $pout } are whole numbers of packets per second.
+nerds-traffic = xx: Traffic: { $inbound } Mbit/s in and { $outbound } Mbit/s out, { $pin } packets a second in and { $pout } out (how much data it gets and sends).
+# Said when a speaker counted no errors and no dropped packets.
+nerds-losses-none = xx: Errors and drops: none (packets that arrived damaged or were thrown away).
+# { $errors } and { $dropped } are whole numbers that came between the two looks.
+nerds-losses = Errors and drops: { $errors ->
+    [one] xx: { $errors } error
+   *[other] xx: { $errors } errors
+  } and { $dropped } dropped (packets that arrived damaged or were thrown away).
+# { $count } is a whole number of radio errors the speaker counted.
+nerds-phy = xx: Radio errors: { $count } (garbled signals the radio heard, counted by the speaker).
+# Said when a speaker's counters went down between the two looks.
+nerds-restarted = xx: This speaker started counting again during the look, so some numbers are left out. Run it again.
+# { $heard } of { $asked } answers came. { $low }, { $mid } and { $high } are whole milliseconds.
+nerds-answers = xx: Answers: { $heard } of { $asked } came; fastest { $low } ms, middle { $mid } ms, slowest { $high } ms (how long it takes to answer a small question).
+# { $asked } is a whole number of questions.
+nerds-answers-none = xx: Answers: none of { $asked } came (the speaker did not answer when asked).
+# { $command } is a command to type. Keep it exactly as it is.
+nerds-no-room = xx: We could not read the speakers of this room. Make sure they are on and on the same network as this computer, then try again. To see what we can find, run { $command }.
+# { $seconds } is a whole number of seconds. Said on stderr before the two looks.
+cli-nerds-working = xx: Looking at the speakers for { $seconds } seconds. Ctrl-C stops it. It only reads and makes no sound.
+# The button on Check my system that shows the network numbers of the speakers.
+window-check-nerds = xx: Stats for nerds
+# Shown while the two looks are taken.
+window-check-nerds-working = xx: Looking at the speakers. This takes about ten seconds.
+# Shown when the stats could not be made.
+window-check-nerds-failed = xx: We could not get the stats. Make sure the speakers are on and on the same network, then try again.

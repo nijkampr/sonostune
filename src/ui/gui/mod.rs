@@ -807,7 +807,7 @@ impl App {
             next = Some(Phase::Ready(Box::new(Session::start(&ctx, crate::adapters::demo::player()))));
         }
         if open_check {
-            next = Some(Phase::Check(check::Page::start(&ctx, None)));
+            next = Some(Phase::Check(check::Page::start(&ctx, None, None)));
         }
         // a room picked on the Rooms page: the room we leave is let go of first (its volume keys, its loops), then the new one starts
         if let Some(p) = chosen {

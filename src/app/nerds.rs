@@ -1,0 +1,287 @@
+//! "Stats for nerds": what each speaker of a room counts about its own network link, looked at twice a few seconds apart.
+//!
+//! Every physical speaker of the room is looked at, a sub and the rear speakers too: they have addresses of their own.
+//! Reads only: nothing changes and nothing plays. What the speakers count is not proof that the sound never drops.
+
+use std::time::Duration;
+
+use super::ports::{Member, Wire};
+use crate::domain::nerds::{losses_between, phy_between, traffic_between, Answers, Counted, Look, Report, Stats, ASKS, WINDOW};
+use crate::i18n::msg;
+use crate::R;
+
+/// Time, and the wait between the two looks.
+pub trait Pace: Sync {
+    /// How long since the start. Never goes back.
+    fn now(&self) -> Duration;
+    /// Wait for `by`. False when the person has had enough: the run ends without a second look.
+    fn wait(&self, by: Duration) -> bool;
+}
+
+/// Real time, with a flag the person (Ctrl-C, or leaving the page) sets to end the wait early.
+pub struct StopFlag {
+    stop: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    started: std::time::Instant,
+}
+
+impl StopFlag {
+    pub fn new(stop: std::sync::Arc<std::sync::atomic::AtomicBool>) -> StopFlag {
+        StopFlag { stop, started: std::time::Instant::now() }
+    }
+}
+
+impl Pace for StopFlag {
+    fn now(&self) -> Duration {
+        self.started.elapsed()
+    }
+    fn wait(&self, by: Duration) -> bool {
+        use std::sync::atomic::Ordering::SeqCst;
+        let until = std::time::Instant::now() + by;
+        while !self.stop.load(SeqCst) && std::time::Instant::now() < until {
+            std::thread::sleep(Duration::from_millis(100).min(until.saturating_duration_since(std::time::Instant::now())));
+        }
+        !self.stop.load(SeqCst)
+    }
+}
+
+/// Look at the speakers of the rooms whose main units are at `rooms` (addresses), twice, `WINDOW` apart. The speakers are
+/// asked to answer `ASKS` times in between, to time their answers. A room that can't be read is left out; when none can, an error.
+pub fn nerds(wire: &dyn Wire, pace: &dyn Pace, rooms: &[String]) -> R<Report> {
+    let mut members: Vec<Member> = Vec::new();
+    for room in rooms {
+        // what went wrong is not passed on: an error from the network may hold an address
+        for m in wire.members(room).unwrap_or_default() {
+            if !members.iter().any(|k| k.address == m.address) {
+                members.push(m);
+            }
+        }
+    }
+    if members.is_empty() {
+        return Err(msg!("nerds-no-room", command = "sonostune check").into());
+    }
+    let first = looks(wire, pace, &members);
+    let mut asked: Vec<Vec<Option<Duration>>> = vec![Vec::new(); members.len()];
+    for _ in 0..ASKS {
+        if !pace.wait(WINDOW / ASKS) {
+            return Ok(Report { speakers: Vec::new(), seconds: 0, stopped: true });
+        }
+        let times: Vec<Option<Duration>> = std::thread::scope(|s| {
+            let hs: Vec<_> = members.iter().map(|m| s.spawn(move || wire.ask(&m.address))).collect();
+            hs.into_iter().map(|h| h.join().unwrap_or(None)).collect()
+        });
+        for (list, t) in asked.iter_mut().zip(times) {
+            list.push(t);
+        }
+    }
+    let second = looks(wire, pace, &members);
+    let mut seconds = 0;
+    let speakers = members
+        .iter()
+        .zip(first.iter().zip(&second))
+        .zip(&asked)
+        .map(|((m, ((a, at), (b, bt))), asked)| {
+            let gap = bt.saturating_sub(*at).as_secs_f64();
+            seconds = seconds.max(gap.round() as u64);
+            stats(m, a, b, gap, asked)
+        })
+        .collect();
+    Ok(Report { speakers, seconds, stopped: false })
+}
+
+/// One look at every speaker at the same time, each with the moment it was taken.
+fn looks(wire: &dyn Wire, pace: &dyn Pace, members: &[Member]) -> Vec<(Look, Duration)> {
+    std::thread::scope(|s| {
+        let hs: Vec<_> = members.iter().map(|m| s.spawn(move || (wire.look(&m.address), pace.now()))).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or_default()).collect()
+    })
+}
+
+fn stats(m: &Member, a: &Look, b: &Look, gap: f64, asked: &[Option<Duration>]) -> Stats {
+    let (traffic, losses) = match (&a.counters, &b.counters) {
+        (Some(a), Some(b)) => (traffic_between(a, b, gap), losses_between(a, b)),
+        _ => (Counted::Unknown, Counted::Unknown),
+    };
+    let phy_errors = phy_between(a.radio.as_ref().and_then(|r| r.phy_errors), b.radio.as_ref().and_then(|r| r.phy_errors));
+    // the radio as it is at the end; the first look when the second gave nothing
+    let radio = b.radio.clone().or_else(|| a.radio.clone());
+    Stats { room: m.room.clone(), role: m.role, model: m.model.clone(), radio, traffic, losses, phy_errors, answers: Answers::of(ASKS, asked) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::app::fakes::{FakePace, FakeWire};
+    use crate::domain::nerds::{Counters, Mode, Radio, Verdict};
+    use crate::domain::tuning::Role;
+
+    const ARC: &str = "192.168.1.49";
+    const SUB: &str = "192.168.1.50";
+    const REAR: &str = "192.168.1.51";
+
+    fn member(address: &str, role: Role, model: &str) -> Member {
+        Member { room: "Living Room".into(), role, model: model.into(), address: address.into() }
+    }
+
+    fn home_theatre() -> Vec<Member> {
+        vec![member(ARC, Role::Main, "Sonos Arc Ultra"), member(SUB, Role::Sub, "Sonos Sub 4"), member(REAR, Role::LeftRear, "Sonos Era 300")]
+    }
+
+    fn counters(rx: u64, tx: u64, packets: u64, errors: u64, dropped: u64) -> Counters {
+        Counters { rx_bytes: rx, tx_bytes: tx, rx_packets: packets, tx_packets: packets, errors, dropped }
+    }
+
+    fn radio(phy: u64) -> Radio {
+        Radio { mode: Some(Mode::Station), channel: Some(36), own_channel: Some(136), noise_dbm: Some(-98), phy_errors: Some(phy) }
+    }
+
+    fn look(c: Counters, phy: u64) -> Look {
+        Look { counters: Some(c), radio: Some(radio(phy)) }
+    }
+
+    fn ms(n: u64) -> Option<Duration> {
+        Some(Duration::from_millis(n))
+    }
+
+    /// A quiet home theatre: the same errors at both looks (none), and a film's worth of traffic.
+    fn quiet() -> FakeWire {
+        let mut w = FakeWire::new().room(ARC, home_theatre());
+        for (a, out) in [(ARC, 9_875_000u64), (SUB, 1_062_500), (REAR, 1_950_000)] {
+            w = w.looks_at(a, vec![look(counters(1000, 1000, 100, 0, 0), 4), look(counters(1000 + 125_000, 1000 + out, 100 + 10_600, 0, 0), 4)]).answers_at(a, vec![ms(12), ms(4), ms(6), ms(5), ms(8)]);
+        }
+        w
+    }
+
+    fn run(wire: &FakeWire, pace: &FakePace) -> Report {
+        nerds(wire, pace, &[ARC.to_string()]).expect("a report")
+    }
+
+    #[test]
+    fn every_physical_speaker_of_the_room_is_looked_at_twice_and_a_quiet_room_has_no_errors() {
+        let wire = quiet();
+        let pace = FakePace::new();
+        let r = run(&wire, &pace);
+        assert_eq!(r.speakers.len(), 3, "the bar, the sub and the rear");
+        assert_eq!(r.speakers.iter().map(|s| s.role).collect::<Vec<_>>(), [Role::Main, Role::Sub, Role::LeftRear]);
+        assert_eq!(r.verdict(), Verdict::Clean);
+        assert_eq!(r.seconds, 10);
+        // two looks and five questions each
+        let touched = wire.touched.lock().unwrap();
+        for a in [ARC, SUB, REAR] {
+            assert_eq!(touched.iter().filter(|t| *t == a).count(), 2 + 5, "{a}");
+        }
+        assert_eq!(pace.waits(), 5);
+        let t = r.speakers[0].traffic.value().copied().expect("traffic");
+        assert!((t.out_mbit - 7.9).abs() < 1e-9 && (t.in_mbit - 0.1).abs() < 1e-9 && (t.out_packets - 1060.0).abs() < 1e-9, "{t:?}");
+        let a = &r.speakers[0].answers;
+        assert_eq!((a.asked, a.missed, a.lowest_ms, a.middle_ms, a.highest_ms), (5, 0, Some(4), Some(6), Some(12)));
+        let text = r.text();
+        assert!(text.contains("No errors seen") && text.contains("Living Room, Main speaker, Sonos Arc Ultra:") && text.contains("Living Room, Sub, Sonos Sub 4:"), "{text}");
+        assert!(text.contains("7.9 Mbit/s out") && text.contains("channel 36") && text.contains("channel 136") && text.contains("-98 dBm"), "{text}");
+    }
+
+    #[test]
+    fn errors_on_the_sub_alone_are_said_for_the_sub_alone() {
+        let wire = quiet().looks_at(SUB, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 3, 2), 0)]);
+        let r = run(&wire, &FakePace::new());
+        let Verdict::Errors(list) = r.verdict() else { panic!("{:?}", r.verdict()) };
+        assert_eq!(list.len(), 1);
+        assert!(list[0].contains("Sub"), "{list:?}");
+        let text = r.text();
+        assert!(text.contains("Errors seen on Living Room, Sub, Sonos Sub 4."), "{text}");
+        assert!(text.contains("3 errors and 2 dropped"), "{text}");
+    }
+
+    #[test]
+    fn radio_errors_and_answers_that_did_not_come_count_too() {
+        let wire = quiet().looks_at(REAR, vec![look(counters(0, 0, 0, 0, 0), 1), look(counters(5000, 5000, 100, 0, 0), 9)]);
+        assert!(matches!(run(&wire, &FakePace::new()).verdict(), Verdict::Errors(l) if l.len() == 1));
+        let wire = quiet().answers_at(ARC, vec![ms(5), None, ms(5), None, ms(7)]);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.speakers[0].answers.missed, 2);
+        assert!(matches!(r.verdict(), Verdict::Errors(l) if l.len() == 1));
+        assert!(r.text().contains("3 of 5"), "{}", r.text());
+        let wire = quiet().answers_at(ARC, vec![None]);
+        let text = run(&wire, &FakePace::new()).text();
+        assert!(text.contains("did not answer"), "{text}");
+    }
+
+    #[test]
+    fn a_second_counter_below_the_first_is_a_restart_and_never_a_negative_rate_or_an_error() {
+        let wire = quiet().looks_at(ARC, vec![look(counters(900_000, 900_000, 5000, 7, 7), 50), look(counters(10, 10, 1, 0, 0), 2)]);
+        let r = run(&wire, &FakePace::new());
+        let s = &r.speakers[0];
+        assert_eq!((s.traffic, s.losses, s.phy_errors), (Counted::Restarted, Counted::Restarted, Counted::Restarted));
+        assert_eq!(r.verdict(), Verdict::Clean, "a restart is not an error seen");
+        let text = r.text();
+        assert!(text.contains("started counting again"), "{text}");
+        let main: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("Living Room, Main speaker")).take_while(|l| !l.is_empty()).collect();
+        assert!(!main.iter().any(|l| l.contains("Mbit/s") || l.contains("errors and")), "no rate and no count for the speaker that restarted:\n{text}");
+        let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
+        let j = &json["speakers"][0];
+        assert!(j["in_mbit_s"].is_null() && j["errors"].is_null() && j["phy_errors"].is_null() && j["counting_restarted"] == true, "{j}");
+    }
+
+    #[test]
+    fn a_speaker_without_the_pages_is_said_so_and_the_others_still_count() {
+        let wire = quiet().looks_at(SUB, vec![Look::default()]);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.verdict(), Verdict::Clean);
+        let text = r.text();
+        assert!(text.contains("does not give these numbers"), "{text}");
+        // when none of them gives numbers
+        let mut none = FakeWire::new().room(ARC, home_theatre());
+        for a in [ARC, SUB, REAR] {
+            none = none.looks_at(a, vec![Look::default()]).answers_at(a, vec![ms(5)]);
+        }
+        let r = run(&none, &FakePace::new());
+        assert_eq!(r.verdict(), Verdict::NoNumbers);
+        assert!(r.text().contains("could not read"), "{}", r.text());
+        // a half read page (the counters but no radio, or the other way round) still shows what it has
+        let half = quiet().looks_at(ARC, vec![Look { counters: Some(counters(0, 0, 0, 0, 0)), radio: None }, Look { counters: Some(counters(125_000, 9_875_000, 10_600, 0, 0)), radio: None }]);
+        let r = run(&half, &FakePace::new());
+        assert!(r.speakers[0].traffic.value().is_some() && r.speakers[0].radio.is_none());
+    }
+
+    #[test]
+    fn stopping_ends_it_at_once_with_no_second_look_and_no_verdict_from_numbers() {
+        let wire = quiet();
+        let mut pace = FakePace::new();
+        pace.stop_at = Some(2);
+        let r = run(&wire, &pace);
+        assert!(r.stopped && r.speakers.is_empty());
+        assert_eq!(r.verdict(), Verdict::Stopped);
+        assert_eq!(pace.waits(), 2, "it asked no more after the stop");
+        let touched = wire.touched.lock().unwrap();
+        for a in [ARC, SUB, REAR] {
+            // one look and one question (the first wait ended well), never the second look
+            assert_eq!(touched.iter().filter(|t| *t == a).count(), 2, "{a}");
+        }
+        assert!(r.text().contains("Stopped"), "{}", r.text());
+    }
+
+    #[test]
+    fn a_room_that_cannot_be_read_is_an_error_that_names_no_address() {
+        let wire = FakeWire::new();
+        let e = nerds(&wire, &FakePace::new(), &[ARC.to_string()]).unwrap_err().to_string();
+        assert!(!e.contains("192.168") && e.contains("sonostune check"), "{e}");
+        // one room of two that can't be read does not stop the other
+        let wire = quiet();
+        let r = nerds(&wire, &FakePace::new(), &["192.168.1.99".to_string(), ARC.to_string()]).unwrap();
+        assert_eq!(r.speakers.len(), 3);
+        // the same speaker named by two rooms is looked at once
+        let r = nerds(&wire, &FakePace::new(), &[ARC.to_string(), ARC.to_string()]).unwrap();
+        assert_eq!(r.speakers.len(), 3);
+    }
+
+    #[test]
+    fn nothing_the_speakers_say_or_where_they_are_gets_into_the_report() {
+        let mut wire = quiet();
+        wire.rooms.insert(ARC.into(), vec![member(ARC, Role::Main, "Sonos Arc Ultra 192.168.1.77 00:00:5E:00:53:01"), member(SUB, Role::Sub, "")]);
+        let r = run(&wire, &FakePace::new());
+        let all = format!("{}\n{}", r.text(), crate::ui::json::nerds(&r));
+        for hidden in ["192.168.1.49", "192.168.1.50", "192.168.1.77", "00:00:5E", "RINCON", ":1400"] {
+            assert!(!all.contains(hidden), "{hidden} in:\n{all}");
+        }
+        assert!(r.text().contains("Living Room, Sub:"), "a speaker with no model is named without one:\n{}", r.text());
+    }
+}
