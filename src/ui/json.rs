@@ -326,7 +326,6 @@ fn round2(x: f64) -> f64 {
 /// `check --nerds`: what each speaker of the room counts about its own network link.
 pub fn nerds(r: &crate::domain::nerds::Report) -> String {
     use crate::domain::check::scrub;
-    use crate::domain::nerds::Counted;
     let speakers = r
         .speakers
         .iter()
@@ -355,7 +354,7 @@ pub fn nerds(r: &crate::domain::nerds::Report) -> String {
                 total_out_bytes: s.totals.map(|t| t.tx_bytes),
                 total_errors: s.totals.map(|t| t.errors),
                 total_dropped: s.totals.map(|t| t.dropped),
-                counting_restarted: s.traffic == Counted::Restarted || s.losses == Counted::Restarted || s.phy_errors == Counted::Restarted,
+                counting_restarted: s.restarted(),
                 answers_asked: s.answers.asked,
                 answers_missed: s.answers.missed,
                 answer_ms_lowest: s.answers.lowest_ms,

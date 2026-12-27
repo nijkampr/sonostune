@@ -243,13 +243,18 @@ pub struct Stats {
 impl Stats {
     /// Did the speaker give any number at all?
     pub fn read(&self) -> bool {
-        self.radio.is_some() || self.traffic != Counted::Unknown || self.losses != Counted::Unknown
+        self.radio.is_some() || self.totals.is_some() || self.traffic != Counted::Unknown || self.losses != Counted::Unknown
     }
 
     /// Errors, drops or answers that did not come. Not the signals the radio could not make out (`phy_errors`): a healthy
     /// speaker counts hundreds of those in ten seconds with other Wi-Fi nearby, while it loses nothing.
     pub fn trouble(&self) -> bool {
         self.has_losses() || self.answers.missed > 0
+    }
+
+    /// Did the speaker start counting again, so that a figure is left out?
+    pub fn restarted(&self) -> bool {
+        self.traffic == Counted::Restarted || self.losses == Counted::Restarted || self.phy_errors == Counted::Restarted
     }
 
     /// Errors or drops between the two looks.
@@ -314,7 +319,7 @@ impl Verdict {
 
 /// Mbit/s and packets/s from two looks, or why not. `seconds` is how far apart they were.
 pub fn traffic_between(a: &Counters, b: &Counters, seconds: f64) -> Counted<Traffic> {
-    if b.rx_bytes < a.rx_bytes || b.tx_bytes < a.tx_bytes || b.rx_packets < a.rx_packets || b.tx_packets < a.tx_packets {
+    if counting_restarted(a, b) {
         return Counted::Restarted;
     }
     // too short a time gives rates that mean nothing
@@ -325,18 +330,27 @@ pub fn traffic_between(a: &Counters, b: &Counters, seconds: f64) -> Counted<Traf
     Counted::Value(Traffic { in_mbit: mbit(b.rx_bytes - a.rx_bytes), out_mbit: mbit(b.tx_bytes - a.tx_bytes), in_packets: (b.rx_packets - a.rx_packets) as f64 / seconds, out_packets: (b.tx_packets - a.tx_packets) as f64 / seconds })
 }
 
+/// Did the speaker start counting again between two looks? It is a fact about its whole counter page: if any of the
+/// counters went down, none of the differences between the two looks can be trusted, so traffic and losses both leave them out.
+pub fn counting_restarted(a: &Counters, b: &Counters) -> bool {
+    b.rx_bytes < a.rx_bytes || b.tx_bytes < a.tx_bytes || b.rx_packets < a.rx_packets || b.tx_packets < a.tx_packets || b.errors < a.errors || b.dropped < a.dropped
+}
+
 /// Errors and drops that came between two looks, or that the counting started again.
 pub fn losses_between(a: &Counters, b: &Counters) -> Counted<Losses> {
-    if b.errors < a.errors || b.dropped < a.dropped {
+    if counting_restarted(a, b) {
         Counted::Restarted
     } else {
         Counted::Value(Losses { errors: b.errors - a.errors, dropped: b.dropped - a.dropped })
     }
 }
 
-/// Radio errors that came between two looks, or that the counting started again.
-pub fn phy_between(a: Option<u64>, b: Option<u64>) -> Counted<u64> {
+/// Radio errors that came between two looks, or that the counting started again. `counters_restarted`: the speaker's
+/// counters went down, so a difference between the two numbers means nothing. The number can also go down on its own
+/// (the page says "since last reading/reset"): that leaves out this figure only.
+pub fn phy_between(a: Option<u64>, b: Option<u64>, counters_restarted: bool) -> Counted<u64> {
     match (a, b) {
+        (Some(_), Some(_)) if counters_restarted => Counted::Restarted,
         (Some(a), Some(b)) if b >= a => Counted::Value(b - a),
         (Some(_), Some(_)) => Counted::Restarted,
         _ => Counted::Unknown,
@@ -367,7 +381,9 @@ impl Report {
 
     pub fn text(&self) -> String {
         let mut out = vec![msg!("nerds-title")];
-        out.push(match self.verdict() {
+        let verdict = self.verdict();
+        let unchecked = self.not_checked();
+        out.push(match verdict.clone() {
             Verdict::Stopped => msg!("nerds-verdict-stopped"),
             Verdict::NoNumbers => msg!("nerds-verdict-none"),
             Verdict::Errors { losses, missed } if missed.is_empty() => msg!("nerds-verdict-errors", list = list_and(&losses)),
@@ -380,6 +396,10 @@ impl Report {
             }
             Verdict::Clean => msg!("nerds-verdict-clean"),
         });
+        // errors come first in the first line, and it does not say that another speaker could not be checked
+        if matches!(verdict, Verdict::Errors { .. }) && !unchecked.is_empty() {
+            out.push(msg!("nerds-also-not-checked", list = list_and(&unchecked)));
+        }
         if self.unread_rooms > 0 && !self.stopped {
             out.push(msg!("nerds-rooms-unread", rooms = n(self.unread_rooms as u64)));
         }
@@ -450,7 +470,7 @@ impl Stats {
             let gb = |bytes: u64| format!("{:.1}", bytes as f64 / 1e9);
             out.push(msg!("nerds-totals", inbound = gb(t.rx_bytes), outbound = gb(t.tx_bytes), errors = n(t.errors), dropped = n(t.dropped)));
         }
-        if self.traffic == Counted::Restarted || self.losses == Counted::Restarted || self.phy_errors == Counted::Restarted {
+        if self.restarted() {
             out.push(msg!("nerds-restarted"));
         }
         out.push(self.answer_line());
@@ -575,9 +595,26 @@ lo        Link encap:Local Loopback
         assert_eq!(losses_between(&a, &c(1000, 1000, 10, 10, 4, 5)), Counted::Restarted);
         assert_eq!(losses_between(&a, &c(1000, 1000, 10, 10, 5, 4)), Counted::Restarted);
         assert_eq!(losses_between(&a, &c(1000, 1000, 10, 10, 7, 5)), Counted::Value(Losses { errors: 2, dropped: 0 }));
-        assert_eq!(phy_between(Some(9), Some(3)), Counted::Restarted);
-        assert_eq!(phy_between(Some(3), Some(9)), Counted::Value(6));
-        assert_eq!(phy_between(None, Some(9)), Counted::Unknown);
+        assert_eq!(phy_between(Some(9), Some(3), false), Counted::Restarted);
+        assert_eq!(phy_between(Some(3), Some(9), false), Counted::Value(6));
+        assert_eq!(phy_between(None, Some(9), false), Counted::Unknown);
+        // when the counters restarted, a difference between the two radio numbers means nothing, even a rise
+        assert_eq!(phy_between(Some(3), Some(9), true), Counted::Restarted);
+        assert_eq!(phy_between(None, Some(9), true), Counted::Unknown);
+    }
+
+    #[test]
+    fn a_restart_is_one_fact_about_every_counter_and_leaves_out_traffic_and_losses_together() {
+        let a = c(1000, 1000, 10, 10, 5, 5);
+        // each counter going down on its own is a restart for both groups
+        for b in [c(0, 1000, 10, 10, 5, 5), c(1000, 0, 10, 10, 5, 5), c(1000, 1000, 0, 10, 5, 5), c(1000, 1000, 10, 0, 5, 5), c(1000, 1000, 10, 10, 0, 5), c(1000, 1000, 10, 10, 5, 0), c(10, 10, 1, 1, 0, 0), c(10, 10, 1, 1, 9, 9)] {
+            assert!(counting_restarted(&a, &b), "{b:?}");
+            assert_eq!(traffic_between(&a, &b, 10.0), Counted::Restarted, "{b:?}");
+            assert_eq!(losses_between(&a, &b), Counted::Restarted, "{b:?}");
+            // also over less than a second: a restart is not "no rate yet"
+            assert_eq!(traffic_between(&a, &b, 0.1), Counted::Restarted, "{b:?}");
+        }
+        assert!(!counting_restarted(&a, &a));
     }
 
     #[test]

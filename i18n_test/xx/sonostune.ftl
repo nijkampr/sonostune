@@ -7542,6 +7542,8 @@ nerds-rooms-unread = { $rooms ->
     [one] xx: One room could not be read, so it is not in this report. Make sure its speakers are on, then try again.
    *[other] xx: { $rooms } rooms could not be read, so they are not in this report. Make sure their speakers are on, then try again.
   }
+# Said under the first line when errors or missed answers are named there and some speakers gave no count of errors. { $list } is a list of speakers, each named by room, job and model.
+nerds-also-not-checked = xx: We could not check { $list } for errors.
 # { $list } is a list of speakers, each named by room, job and model, that gave no count of errors. { $others } is some (there are speakers that did) or none.
 nerds-verdict-partly = { $others ->
     [none] xx: We could not check any speaker for errors. Try again in a moment.

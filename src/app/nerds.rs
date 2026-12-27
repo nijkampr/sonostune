@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use super::ports::{Member, Wire};
-use crate::domain::nerds::{losses_between, phy_between, traffic_between, Answers, Counted, Look, Report, Stats, ASKS, WINDOW};
+use crate::domain::nerds::{counting_restarted, losses_between, phy_between, traffic_between, Answers, Counted, Look, Report, Stats, ASKS, WINDOW};
 use crate::i18n::msg;
 use crate::R;
 
@@ -107,11 +107,11 @@ fn looks(wire: &dyn Wire, pace: &dyn Pace, members: &[Member]) -> Vec<(Look, Dur
 }
 
 fn stats(m: &Member, a: &Look, b: &Look, gap: f64, asked: &[Option<Duration>]) -> Stats {
-    let (traffic, losses) = match (&a.counters, &b.counters) {
-        (Some(a), Some(b)) => (traffic_between(a, b, gap), losses_between(a, b)),
-        _ => (Counted::Unknown, Counted::Unknown),
+    let (traffic, losses, restarted) = match (&a.counters, &b.counters) {
+        (Some(a), Some(b)) => (traffic_between(a, b, gap), losses_between(a, b), counting_restarted(a, b)),
+        _ => (Counted::Unknown, Counted::Unknown, false),
     };
-    let phy_errors = phy_between(a.radio.as_ref().and_then(|r| r.phy_errors), b.radio.as_ref().and_then(|r| r.phy_errors));
+    let phy_errors = phy_between(a.radio.as_ref().and_then(|r| r.phy_errors), b.radio.as_ref().and_then(|r| r.phy_errors), restarted);
     // the radio as it is at the end; the first look when the second gave nothing
     let radio = b.radio.clone().or_else(|| a.radio.clone());
     Stats { room: m.room.clone(), role: m.role, model: m.model.clone(), radio, traffic, losses, totals: b.counters.or(a.counters), phy_errors, answers: Answers::of(ASKS, asked) }
@@ -297,6 +297,202 @@ mod tests {
         let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
         let j = &json["speakers"][0];
         assert!(j["in_mbit_s"].is_null() && j["errors"].is_null() && j["phy_errors"].is_null() && j["counting_restarted"] == true, "{j}");
+    }
+
+    #[test]
+    fn a_restart_seen_in_the_bytes_alone_leaves_out_the_errors_too_and_the_report_never_says_clean() {
+        // the probe: bytes down, errors 0 -> 0
+        let wire = quiet().looks_at(ARC, vec![look(counters(900_000, 900_000, 5000, 0, 0), 50), look(counters(10, 10, 1, 0, 0), 50)]);
+        let r = run(&wire, &FakePace::new());
+        let s = &r.speakers[0];
+        assert_eq!((s.traffic, s.losses), (Counted::Restarted, Counted::Restarted));
+        assert_eq!(s.phy_errors, Counted::Restarted, "the radio numbers of a restarted speaker mean nothing either");
+        assert_eq!(r.verdict(), Verdict::Partly(vec!["Living Room: Main speaker (Sonos Arc Ultra)".into()]));
+        let text = r.text();
+        let main = text.split("\n\nLiving Room: Sub").next().unwrap();
+        assert!(!main.contains("No errors seen") && !main.contains("Errors and drops: none") && !main.contains("\n  Garbled signals: "), "{text}");
+        // errors 0 -> 5 across a restart are not "5 errors in the window"
+        let wire = quiet().looks_at(ARC, vec![look(counters(900_000, 900_000, 5000, 0, 0), 0), look(counters(10, 10, 1, 5, 0), 0)]);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.speakers[0].losses, Counted::Restarted);
+        assert!(!matches!(r.verdict(), Verdict::Errors { .. }), "{:?}", r.verdict());
+        // since it started counting: the totals of the second look
+        assert!(r.text().contains("Since it started counting: 0.0 GB in and 0.0 GB out, errors: 5, dropped: 0"), "{}", r.text());
+        // the radio number going down on its own leaves out that figure only
+        let wire = quiet().looks_at(ARC, vec![look(counters(1000, 1000, 100, 0, 0), 50), look(counters(125_000, 9_875_000, 10_600, 0, 0), 2)]);
+        let r = run(&wire, &FakePace::new());
+        let s = &r.speakers[0];
+        assert_eq!((s.phy_errors, s.traffic.value().is_some(), s.losses.value().is_some()), (Counted::Restarted, true, true));
+        assert_eq!(r.verdict(), Verdict::Clean);
+    }
+
+    #[test]
+    fn drops_alone_are_errors_seen() {
+        let wire = quiet().looks_at(SUB, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 0, 4), 0)]);
+        let r = run(&wire, &FakePace::new());
+        let Verdict::Errors { losses, missed } = r.verdict() else { panic!("{:?}", r.verdict()) };
+        assert_eq!((losses.len(), missed.len()), (1, 0));
+        let text = r.text();
+        assert_eq!(first_line(&r), "Errors seen on Living Room: Sub (Sonos Sub 4).");
+        assert!(text.contains("Errors and drops: 0 errors and 4 dropped"), "{text}");
+        assert_eq!(r.speakers[1].losses, Counted::Value(crate::domain::nerds::Losses { errors: 0, dropped: 4 }));
+    }
+
+    #[test]
+    fn missed_answers_alone_are_errors_seen_for_that_speaker_only() {
+        let wire = quiet().answers_at(SUB, vec![ms(5), None, None, ms(5), ms(5)]);
+        let r = run(&wire, &FakePace::new());
+        let Verdict::Errors { losses, missed } = r.verdict() else { panic!("{:?}", r.verdict()) };
+        assert_eq!((losses.len(), missed.len()), (0, 1));
+        assert!(missed[0].contains("Sub"), "{missed:?}");
+        assert_eq!(r.verdict().errors_on(&r.speakers), missed);
+        assert_eq!(first_line(&r), "Some answers did not come from Living Room: Sub (Sonos Sub 4).");
+        assert!(r.text().contains("Answers: 3 of 5 came"), "{}", r.text());
+        assert!(r.not_checked().is_empty());
+        assert!(!r.text().contains("We could not check"), "{}", r.text());
+    }
+
+    #[test]
+    fn errors_say_under_the_first_line_which_speakers_could_not_be_checked() {
+        let bar = "Living Room: Main speaker (Sonos Arc Ultra)";
+        let sub = "Living Room: Sub (Sonos Sub 4)";
+        let rear = "Living Room: Left rear speaker (Sonos Era 300)";
+        // errors on the rear, the sub gave nothing, the bar restarted
+        let wire = quiet()
+            .looks_at(REAR, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 1, 0), 0)])
+            .looks_at(SUB, vec![Look::default()])
+            .looks_at(ARC, vec![look(counters(900_000, 900_000, 5000, 0, 0), 0), look(counters(10, 10, 1, 0, 0), 0)]);
+        let r = run(&wire, &FakePace::new());
+        let lines: Vec<String> = r.text().lines().map(String::from).collect();
+        assert_eq!(lines[1], format!("Errors seen on {rear}."));
+        assert_eq!(lines[2], format!("We could not check {bar} and {sub} for errors."));
+        // answers alone, with a speaker that could not be checked
+        let wire = quiet().looks_at(SUB, vec![Look::default()]).answers_at(ARC, vec![None]);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.text().lines().nth(2).unwrap(), format!("We could not check {sub} for errors."));
+        // nobody left unchecked: the line is not there
+        let r = run(&quiet().answers_at(ARC, vec![None]), &FakePace::new());
+        assert!(!r.text().contains("We could not check"), "{}", r.text());
+        // not under errors: the first line already says it
+        let r = run(&quiet().looks_at(SUB, vec![Look::default()]), &FakePace::new());
+        assert_eq!(r.text().matches("We could not check").count(), 1, "{}", r.text());
+    }
+
+    /// Time that moves a tenth of a second at every look, and does not move when it waits: the two looks are under a second apart.
+    struct Quick(std::sync::Mutex<Duration>);
+    impl Pace for Quick {
+        fn now(&self) -> Duration {
+            let mut n = self.0.lock().unwrap();
+            *n += Duration::from_millis(100);
+            *n
+        }
+        fn wait(&self, _: Duration) -> bool {
+            true
+        }
+    }
+
+    /// Every way the pages and the answers of one speaker can come, and what the report must say. The first line, the
+    /// verdict and the list of speakers not checked are decided here from the way the speaker was given, apart from the code.
+    #[test]
+    fn whatever_the_speaker_gives_the_first_line_the_verdict_and_the_speakers_own_part_agree() {
+        let label = "Living Room: Main speaker (Sonos Arc Ultra)";
+        let base = counters(1000, 1000, 100, 0, 0);
+        let later = counters(125_000, 9_875_000, 10_600, 0, 0);
+        let hurt = counters(125_000, 9_875_000, 10_600, 3, 2);
+        // (name, first look, second look, is a restart, has losses)
+        type Case = (&'static str, Option<Counters>, Option<Counters>, bool, bool);
+        let cases: Vec<Case> = vec![
+            ("both", Some(base), Some(later), false, false),
+            ("both with errors", Some(base), Some(hurt), false, true),
+            ("both with drops only", Some(base), Some(counters(125_000, 9_875_000, 10_600, 0, 2)), false, true),
+            ("first only", Some(base), None, false, false),
+            ("second only", None, Some(later), false, false),
+            ("none", None, None, false, false),
+            ("restarted bytes", Some(counters(900_000, 900_000, 5000, 0, 0)), Some(counters(10, 10, 1, 0, 0)), true, false),
+            ("restarted bytes, errors up", Some(counters(900_000, 900_000, 5000, 0, 0)), Some(counters(10, 10, 1, 5, 0)), true, false),
+            ("restarted bytes, errors flat above zero", Some(counters(900_000, 900_000, 5000, 7, 7)), Some(counters(10, 10, 1, 7, 7)), true, false),
+            ("restarted packets", Some(counters(1000, 1000, 100, 0, 0)), Some(counters(2000, 2000, 50, 0, 0)), true, false),
+            ("restarted errors", Some(counters(1000, 1000, 100, 9, 0)), Some(counters(2000, 2000, 200, 0, 0)), true, false),
+            ("restarted drops", Some(counters(1000, 1000, 100, 0, 9)), Some(counters(2000, 2000, 200, 0, 0)), true, false),
+        ];
+        type Pages = (&'static str, Option<Radio>, Option<Radio>);
+        let radios: [Pages; 4] = [("both", Some(radio(4)), Some(radio(9))), ("first only", Some(radio(4)), None), ("second only", None, Some(radio(9))), ("none", None, None)];
+        type Given = (&'static str, Vec<Option<Duration>>);
+        let answers: [Given; 3] = [("all", vec![ms(5); 5]), ("some", vec![ms(5), None, ms(5), None, ms(5)]), ("none", vec![None; 5])];
+        let mut run_count = 0;
+        for (cname, c1, c2, restarted, has_losses) in &cases {
+            for (rname, r1, r2) in &radios {
+                for (aname, ans) in &answers {
+                    for quick in [false, true] {
+                        let ctx = format!("counters {cname}, radio {rname}, answers {aname}, quick {quick}");
+                        let wire = FakeWire::new().room(ARC, vec![member(ARC, Role::Main, "Sonos Arc Ultra")]).looks_at(ARC, vec![Look { counters: *c1, radio: r1.clone() }, Look { counters: *c2, radio: r2.clone() }]).answers_at(ARC, ans.clone());
+                        let r = if quick { nerds(&wire, &Quick(Default::default()), &[ARC.to_string()]) } else { nerds(&wire, &FakePace::new(), &[ARC.to_string()]) }.expect("a report");
+                        run_count += 1;
+                        let text = r.text();
+                        let first = text.lines().nth(1).unwrap().to_string();
+                        let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
+                        let sp = &json["speakers"][0];
+                        // what the speaker gave
+                        let counted = c1.is_some() && c2.is_some();
+                        let read = c1.is_some() || c2.is_some() || r1.is_some() || r2.is_some();
+                        let checked = counted && !restarted;
+                        let missed = *aname != "all";
+                        // the verdict, decided from the way it was given
+                        let (verdict, expect_first) = if !read {
+                            ("no_numbers", "We could not read the numbers from any speaker. Their software may not give them.".to_string())
+                        } else if *has_losses && missed {
+                            ("errors", format!("Errors seen on {label}. Answers also did not come from {label}."))
+                        } else if *has_losses {
+                            ("errors", format!("Errors seen on {label}."))
+                        } else if missed {
+                            ("errors", format!("Some answers did not come from {label}."))
+                        } else if checked {
+                            ("clean", "No errors seen.".to_string())
+                        } else {
+                            ("partly", "We could not check any speaker for errors. Try again in a moment.".to_string())
+                        };
+                        assert_eq!(first, expect_first, "{ctx}\n{text}");
+                        assert_eq!(json["verdict"], verdict, "{ctx}");
+                        assert_eq!(json["not_checked"], if checked { serde_json::json!([]) } else { serde_json::json!([label]) }, "{ctx}");
+                        // the line under the first one
+                        let also = text.lines().any(|l| l == format!("We could not check {label} for errors."));
+                        assert_eq!(also, verdict == "errors" && !checked, "{ctx}\n{text}");
+                        // the speaker's own part
+                        let part: Vec<&str> = text.lines().skip_while(|l| *l != label).skip(1).take_while(|l| !l.is_empty()).collect();
+                        let has = |what: &str| part.iter().any(|l| l.contains(what));
+                        let said_restart = has("started counting again");
+                        let said_none = has("Errors and drops: none");
+                        let said_count = has("Errors and drops:");
+                        assert_eq!(said_restart, sp["counting_restarted"] == true, "{ctx}\n{text}");
+                        if *restarted {
+                            assert!(said_restart && !said_count && !has("Mbit/s") && sp["errors"].is_null() && sp["in_mbit_s"].is_null() && sp["phy_errors"].is_null(), "{ctx}\n{text}");
+                        } else {
+                            assert!(!said_restart, "{ctx}\n{text}");
+                        }
+                        assert_eq!(said_count, checked, "{ctx}\n{text}");
+                        assert_eq!(sp["errors"].is_null(), !checked, "{ctx}");
+                        assert_eq!(has("Mbit/s"), checked && !quick, "{ctx}\n{text}");
+                        // the first line never contradicts the speaker's own part
+                        if first.starts_with("No errors seen") {
+                            assert!(said_none && !said_restart && !missed, "{ctx}\n{text}");
+                        }
+                        if said_count {
+                            assert!(!first.starts_with("We could not check") && verdict != "no_numbers", "{ctx}\n{text}");
+                        }
+                        if said_restart {
+                            assert!(verdict != "clean" && json["not_checked"] == serde_json::json!([label]), "{ctx}\n{text}");
+                        }
+                        if verdict == "errors" {
+                            assert!(*has_losses || missed, "{ctx}");
+                            assert_eq!(json["errors_on"], serde_json::json!([label]), "{ctx}");
+                        }
+                        // the radio number is said only when both looks gave it and the counters did not restart
+                        assert_eq!(has("Garbled signals"), r1.is_some() && r2.is_some() && !restarted, "{ctx}\n{text}");
+                    }
+                }
+            }
+        }
+        assert_eq!(run_count, cases.len() * 4 * 3 * 2);
     }
 
     #[test]

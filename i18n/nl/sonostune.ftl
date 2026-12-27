@@ -7621,6 +7621,8 @@ nerds-rooms-unread = { $rooms ->
     [one] Eén kamer kon niet gelezen worden, dus die staat niet in dit overzicht. Kijk of de speakers aan staan en probeer het daarna opnieuw.
    *[other] { $rooms } kamers konden niet gelezen worden, dus die staan niet in dit overzicht. Kijk of de speakers aan staan en probeer het daarna opnieuw.
   }
+# Said under the first line when errors or missed answers are named there and some speakers gave no count of errors. { $list } is a list of speakers, each named by room, job and model.
+nerds-also-not-checked = We konden { $list } niet op fouten controleren.
 # { $list } is a list of speakers, each named by room, job and model, that gave no count of errors. { $others } is some (there are speakers that did) or none.
 nerds-verdict-partly = { $others ->
     [none] We konden geen enkele speaker op fouten controleren. Probeer het zo nog eens.
