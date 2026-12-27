@@ -278,6 +278,8 @@ pub enum Verdict {
     Stopped,
     NoNumbers,
     Errors(Vec<String>),
+    /// No errors seen, but these speakers gave no count of errors to go by.
+    Partly(Vec<String>),
     Clean,
 }
 
@@ -287,6 +289,7 @@ impl Verdict {
             Verdict::Stopped => "stopped",
             Verdict::NoNumbers => "no_numbers",
             Verdict::Errors(_) => "errors",
+            Verdict::Partly(_) => "partly",
             Verdict::Clean => "clean",
         }
     }
@@ -332,7 +335,16 @@ impl Report {
             return Verdict::NoNumbers;
         }
         let bad: Vec<String> = self.speakers.iter().filter(|s| s.trouble()).map(Stats::label).collect();
-        if bad.is_empty() { Verdict::Clean } else { Verdict::Errors(bad) }
+        if !bad.is_empty() {
+            return Verdict::Errors(bad);
+        }
+        let open = self.not_checked();
+        if open.is_empty() { Verdict::Clean } else { Verdict::Partly(open) }
+    }
+
+    /// The speakers with no count of errors between the two looks: they gave none, a look failed, or they started counting again.
+    pub fn not_checked(&self) -> Vec<String> {
+        self.speakers.iter().filter(|s| s.losses.value().is_none()).map(Stats::label).collect()
     }
 
     pub fn text(&self) -> String {
@@ -341,6 +353,10 @@ impl Report {
             Verdict::Stopped => msg!("nerds-verdict-stopped"),
             Verdict::NoNumbers => msg!("nerds-verdict-none"),
             Verdict::Errors(list) => msg!("nerds-verdict-errors", list = list_and(&list)),
+            Verdict::Partly(list) => {
+                let others = if list.len() < self.speakers.len() { "some" } else { "none" };
+                msg!("nerds-verdict-partly", others = others, list = list_and(&list))
+            }
             Verdict::Clean => msg!("nerds-verdict-clean"),
         });
         if !self.stopped {

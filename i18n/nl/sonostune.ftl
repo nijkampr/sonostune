@@ -7610,6 +7610,11 @@ nerds-title = Statistieken voor nerds
 nerds-verdict-clean = Geen fouten gezien.
 # { $list } is a list of speakers, each named by room, job and model.
 nerds-verdict-errors = Fouten gezien bij { $list }.
+# { $list } is a list of speakers, each named by room, job and model, that gave no count of errors. { $others } is some (there are speakers that did) or none.
+nerds-verdict-partly = { $others ->
+    [none] We konden geen enkele speaker op fouten controleren. Probeer het zo nog eens.
+   *[some] We konden { $list } niet op fouten controleren. Bij de andere speakers zagen we geen fouten.
+  }
 # The first line when no speaker gave any number.
 nerds-verdict-none = We konden de cijfers van geen enkele speaker lezen. Misschien geeft hun software ze niet.
 # The first line when the person stopped it before the second look.
@@ -7681,14 +7686,18 @@ nerds-mic-title = { $place ->
 # { $level } is a number like -37.0. dBFS counts down from the loudest a recording can hold.
 nerds-mic-sensitivity = Gevoeligheid: een toon van 1000 Hz op 94 dB geeft { $level } dBFS
 # { $level } is a number like 28.5.
-nerds-mic-quietest = Zachtste dat hij hoort: { $level } dB
+nerds-mic-quietest = Zachtste geluid dat hij hoort: { $level } dB
 # { $level } is a number like 120.0.
-nerds-mic-loudest = Hardste dat hij aankan: { $level } dB
+nerds-mic-loudest = Hardste geluid dat hij aankan: { $level } dB
 # { $points } is a list of tones, each made with nerds-mic-point.
 nerds-mic-curve = Curve: { $points }
 # { $tone } is a whole number like 1000. { $level } is a number like -1.5.
 nerds-mic-point = { $tone } Hz { $level } dB
 nerds-mic-nothing = De telefoon heeft geen getallen voor deze microfoon.
+# Said once under the microphones, when one of them has a sensitivity.
+nerds-mics-legend-level = dBFS: hoe hard het in een opname komt. 0 is het hardste wat in een opname past, dus -26 is gevoeliger dan -37.
+# Said once under the microphones, when one of them has a curve.
+nerds-mics-legend-curve = Curve: hoe hij lage en hoge tonen hoort. Een hoger getal betekent dat hij die toon harder hoort.
 # { $command } is a command to type. Keep it exactly as it is.
 nerds-no-room = We konden de speakers van deze kamer niet lezen. Zorg dat ze aanstaan en op hetzelfde netwerk zitten als deze computer en probeer het opnieuw. Voer { $command } uit om te zien wat we kunnen vinden.
 # { $seconds } is a whole number of seconds. Said on stderr before the two looks.

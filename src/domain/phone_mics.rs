@@ -102,6 +102,13 @@ pub fn text(mics: &[PhoneMicFacts]) -> String {
         out.push(m.title(i + 1));
         out.extend(m.lines().into_iter().map(|l| format!("  {l}")));
     }
+    // the two words nobody knows, each only when it is there
+    if mics.iter().any(|m| m.sensitivity.is_some()) {
+        out.push(msg!("nerds-mics-legend-level"));
+    }
+    if mics.iter().any(|m| !m.curve.is_empty()) {
+        out.push(msg!("nerds-mics-legend-curve"));
+    }
     out.join("\n")
 }
 
@@ -126,6 +133,17 @@ mod tests {
         assert!(t.contains("118.0 dB") && !t.contains("dBFS") && !t.contains("Curve"), "{t}");
         let t = text(&read("3|-|-|-|"));
         assert!(t.contains("Microphone 1, plugged in or wireless") && t.contains("no numbers for this microphone"), "{t}");
+    }
+
+    #[test]
+    fn the_unit_and_the_curve_are_explained_once_and_only_when_they_are_there() {
+        let (level, curve) = ("0 is the loudest a recording can hold", "it hears that tone louder");
+        let t = text(&read("1|-37.0|-|-|1000.0:0.0\n1|-36.0|-|-|1000.0:0.0"));
+        assert_eq!((t.matches(level).count(), t.matches(curve).count()), (1, 1), "{t}");
+        let t = text(&read("1|-37.0|-|-|"));
+        assert!(t.contains(level) && !t.contains(curve), "{t}");
+        let t = text(&read("1|-|-|-|1000.0:0.0"));
+        assert!(!t.contains(level) && t.contains(curve), "{t}");
     }
 
     #[test]

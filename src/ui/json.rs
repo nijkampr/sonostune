@@ -303,10 +303,12 @@ struct NerdsSpeaker {
 #[derive(Serialize)]
 struct Nerds {
     sonostune: String,
-    /// "clean", "errors", "no_numbers" or "stopped".
+    /// "clean", "errors", "partly", "no_numbers" or "stopped".
     verdict: &'static str,
     /// The speakers with errors, drops or answers that did not come: room, job and model, as in the text.
     errors_on: Vec<String>,
+    /// The speakers that gave no count of errors between the two looks, named the same way.
+    not_checked: Vec<String>,
     /// How many seconds apart the two looks were.
     seconds: u64,
     speakers: Vec<NerdsSpeaker>,
@@ -365,7 +367,7 @@ pub fn nerds(r: &crate::domain::nerds::Report) -> String {
         Verdict::Errors(list) => list.iter().map(|l| text(l)).collect(),
         _ => Vec::new(),
     };
-    line(Nerds { sonostune: env!("CARGO_PKG_VERSION").to_string(), verdict: verdict.key(), errors_on, seconds: r.seconds, speakers, text: r.text() })
+    line(Nerds { sonostune: env!("CARGO_PKG_VERSION").to_string(), verdict: verdict.key(), errors_on, not_checked: r.not_checked().iter().map(|l| text(l)).collect(), seconds: r.seconds, speakers, text: r.text() })
 }
 
 #[derive(Serialize)]

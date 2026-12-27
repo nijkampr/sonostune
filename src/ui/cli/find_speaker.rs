@@ -49,13 +49,7 @@ pub(super) fn run_check(opened: &OpenedBackup) -> R<crate::domain::check::Report
 /// `check --nerds`: the network numbers of every speaker of the room. Reads only: nothing changes and nothing plays.
 /// Ctrl-C ends it at once, and a second press leaves without waiting.
 pub(super) fn run_nerds(room: Option<&str>) -> R<crate::domain::nerds::Report> {
-    let address = if crate::adapters::demo::active() {
-        crate::adapters::demo::player().address
-    } else {
-        // the refusal of a test or a demo says what to do; the room is only looked for after it
-        crate::adapters::demo::refuse()?;
-        speaker_without_recovery(room)?.player().address.clone()
-    };
+    let address = speaker_without_recovery(room)?.player().address.clone();
     let stop = Arc::new(AtomicBool::new(false));
     let flag = stop.clone();
     let presses = std::sync::atomic::AtomicU8::new(0);

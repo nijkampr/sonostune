@@ -213,8 +213,9 @@ mod tests {
         let r = run(&wire, &FakePace::new());
         let s = &r.speakers[0];
         assert_eq!((s.traffic, s.losses, s.phy_errors), (Counted::Restarted, Counted::Restarted, Counted::Restarted));
-        assert_eq!(r.verdict(), Verdict::Clean, "a restart is not an error seen");
+        assert_eq!(r.verdict(), Verdict::Partly(vec!["Living Room: Main speaker (Sonos Arc Ultra)".into()]), "a restart is not an error seen, and not proof of none");
         let text = r.text();
+        assert!(!text.contains("No errors seen.\n") && text.contains("We could not check Living Room: Main speaker (Sonos Arc Ultra) for errors"), "{text}");
         assert!(text.contains("started counting again"), "{text}");
         let main: Vec<&str> = text.lines().skip_while(|l| !l.starts_with("Living Room: Main speaker")).take_while(|l| !l.is_empty()).collect();
         assert!(!main.iter().any(|l| l.contains("Mbit/s") || l.contains("errors and")), "no rate and no count for the speaker that restarted:\n{text}");
@@ -250,9 +251,24 @@ mod tests {
     fn a_speaker_without_the_pages_is_said_so_and_the_others_still_count() {
         let wire = quiet().looks_at(SUB, vec![Look::default()]);
         let r = run(&wire, &FakePace::new());
-        assert_eq!(r.verdict(), Verdict::Clean);
+        assert_eq!(r.verdict(), Verdict::Partly(vec!["Living Room: Sub (Sonos Sub 4)".into()]));
         let text = r.text();
         assert!(text.contains("does not give these numbers"), "{text}");
+        assert!(text.contains("We saw no errors on the other speakers"), "{text}");
+        let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
+        assert_eq!((&json["verdict"], &json["not_checked"], &json["errors_on"]), (&"partly".into(), &serde_json::json!(["Living Room: Sub (Sonos Sub 4)"]), &serde_json::json!([])));
+        // errors on one speaker come first, and the one that was not checked is still named for a script
+        let both = quiet().looks_at(SUB, vec![Look::default()]).looks_at(REAR, vec![look(counters(0, 0, 0, 0, 0), 0), look(counters(5000, 5000, 100, 1, 0), 0)]);
+        let r = run(&both, &FakePace::new());
+        assert!(matches!(r.verdict(), Verdict::Errors(l) if l.len() == 1 && l[0].contains("Left rear")), "{:?}", r.verdict());
+        assert_eq!(r.not_checked(), ["Living Room: Sub (Sonos Sub 4)"]);
+        // the radio page came and the counters did not, for every speaker: no word about others that were fine
+        let mut radio_only = quiet();
+        for a in [ARC, SUB, REAR] {
+            radio_only = radio_only.looks_at(a, vec![Look { counters: None, radio: Some(radio(1)) }]);
+        }
+        let text = run(&radio_only, &FakePace::new()).text();
+        assert!(text.contains("We could not check any speaker for errors") && !text.contains("other speakers.") && !text.contains("no errors") && !text.contains("No errors"), "{text}");
         // when none of them gives numbers
         let mut none = FakeWire::new().room(ARC, home_theatre());
         for a in [ARC, SUB, REAR] {

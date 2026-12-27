@@ -7531,6 +7531,11 @@ nerds-title = xx: Stats for nerds
 nerds-verdict-clean = xx: No errors seen.
 # { $list } is a list of speakers, each named by room, job and model.
 nerds-verdict-errors = xx: Errors seen on { $list }.
+# { $list } is a list of speakers, each named by room, job and model, that gave no count of errors. { $others } is some (there are speakers that did) or none.
+nerds-verdict-partly = { $others ->
+    [none] xx: We could not check any speaker for errors. Try again in a moment.
+   *[some] xx: We could not check { $list } for errors. We saw no errors on the other speakers.
+  }
 # The first line when no speaker gave any number.
 nerds-verdict-none = xx: We could not read the numbers from any speaker. Their software may not give them.
 # The first line when the person stopped it before the second look.
@@ -7610,6 +7615,10 @@ nerds-mic-curve = xx: Curve: { $points }
 # { $tone } is a whole number like 1000. { $level } is a number like -1.5.
 nerds-mic-point = xx: { $tone } Hz { $level } dB
 nerds-mic-nothing = xx: The phone has no numbers for this microphone.
+# Said once under the microphones, when one of them has a sensitivity.
+nerds-mics-legend-level = xx: dBFS: how loud it comes out in a recording. 0 is the loudest a recording can hold, so -26 is more sensitive than -37.
+# Said once under the microphones, when one of them has a curve.
+nerds-mics-legend-curve = xx: Curve: how it hears low and high tones. A higher number means it hears that tone louder.
 # { $command } is a command to type. Keep it exactly as it is.
 nerds-no-room = xx: We could not read the speakers of this room. Make sure they are on and on the same network as this computer, then try again. To see what we can find, run { $command }.
 # { $seconds } is a whole number of seconds. Said on stderr before the two looks.

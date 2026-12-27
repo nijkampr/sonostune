@@ -706,6 +706,10 @@ fn check_nerds_with_no_network_refuses_at_once_and_in_the_usual_shape() {
     let v = one_line(&o);
     assert!(v["error"]["message"].as_str().unwrap().contains("SONOSTUNE_NO_NETWORK"), "{v}");
     // it cannot be asked for together with the watch or a backup
+    // in plain words too: the refusal, and no line that says the look has started
+    let o = home.run(&["check", "--nerds"]);
+    let said = String::from_utf8_lossy(&o.stderr).to_string();
+    assert!(!o.status.success() && !said.is_empty() && !said.contains("Looking at the speakers"), "{said}");
     assert_eq!(home.run(&["check", "--nerds", "--watch"]).status.code(), Some(2));
     assert_eq!(home.run(&["check", "--nerds", "--backup", "x.txt"]).status.code(), Some(2));
 }
