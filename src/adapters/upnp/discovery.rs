@@ -196,7 +196,7 @@ pub fn msearch_until(st: &str, wait: Duration, sources: &[Ipv4Addr], dest: Socke
     }
     if socks.is_empty() {
         return Err(match last_error {
-            Some(e) => msg!("discovery-cant-start", why = e.to_string()).into(),
+            Some(e) => msg!("discovery-cant-start", why = crate::i18n::io_reason(&e)).into(),
             None => msg!("discovery-cant-start-bare").into(),
         });
     }
@@ -585,6 +585,15 @@ pub fn link_in(layout: &str, address: &str) -> Link {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_search_that_cannot_start_says_why_in_the_language_of_the_run() {
+        // an address from the range for examples: this computer never has it, so nothing is sent
+        crate::i18n::tests::in_language("nl", || {
+            let e = msearch_to("x", Duration::from_millis(10), &[Ipv4Addr::new(192, 0, 2, 1)], "127.0.0.1:9".parse().unwrap()).unwrap_err();
+            assert_eq!(e.to_string(), msg!("discovery-cant-start", why = "deze computer zit niet op dat netwerk"));
+        });
+    }
 
     const LAYOUT: &str = r#"<ZoneGroupState><ZoneGroups>
 <ZoneGroup Coordinator="RINCON_BAR01400" ID="RINCON_BAR01400:1">

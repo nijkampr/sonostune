@@ -108,18 +108,20 @@ pub fn speaker_ip(speaker: &str) -> R<IpAddr> {
         Err(_) => {
             // (in a test a name is looked up for no one but this computer)
             crate::adapters::demo::refuse_off_computer(host)?;
-            std::net::ToSocketAddrs::to_socket_addrs(&(host, port))?
-                .next()
-                .ok_or_else(|| msg!("net-cant-find", host = host))?
-                .ip()
+            crate::adapters::upnp::http::first_address(host, std::net::ToSocketAddrs::to_socket_addrs(&(host, port)).map(Iterator::collect))?.ip()
         }
     })
+}
+
+/// This computer has no way to `host`, with the reason in the language of the run.
+pub(crate) fn no_route(host: &str, e: Box<dyn std::error::Error + Send + Sync>) -> Box<dyn std::error::Error + Send + Sync> {
+    msg!("net-no-route", host = host, why = crate::i18n::reason(&*e)).into()
 }
 
 /// Our address on the network that reaches `speaker` (no packets are sent).
 pub fn lan_ip_toward(speaker: &str) -> R<IpAddr> {
     let (host, port) = endpoint(speaker);
-    lan_ip_toward_ip(speaker_ip(speaker)?, port).map_err(|e| msg!("net-no-route", host = host, why = e.to_string()).into())
+    lan_ip_toward_ip(speaker_ip(speaker)?, port).map_err(|e| no_route(host, e))
 }
 
 /// Like `lan_ip_toward`, for a speaker address that is already resolved.
@@ -376,12 +378,15 @@ fn start(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, spe
     start_waiting(items, exact, only_from, speaker, HEAD_WAIT)
 }
 
+fn listen(ip: IpAddr) -> R<TcpListener> {
+    TcpListener::bind(SocketAddr::new(ip, 0)).map_err(|e| msg!("file-cant-open-port", why = crate::i18n::io_reason(&e)).into())
+}
+
 fn start_waiting(items: Vec<(Body, String)>, exact: bool, only_from: Option<IpAddr>, speaker: &str, head_wait: Duration) -> R<FileServer> {
     crate::adapters::demo::refuse()?;
     let ip = lan_ip_toward(speaker)?;
     // only on the network that leads to the speaker, not on every interface
-    let listener = TcpListener::bind(SocketAddr::new(ip, 0))
-        .map_err(|e| msg!("file-cant-open-port", why = e.to_string()))?;
+    let listener = listen(ip)?;
     let port = listener.local_addr()?.port();
     let token = secret()?;
     let urls: Vec<String> = items.iter().map(|(_, name)| format!("{}{port}/{token}/{}", base_url(ip), url_encode(name))).collect();
@@ -519,6 +524,14 @@ impl MediaHost for LocalServer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_port_that_cannot_be_opened_says_why_in_the_language_of_the_run() {
+        // an address from the range for examples: this computer never has it
+        crate::i18n::tests::in_language("nl", || {
+            assert_eq!(listen("192.0.2.1".parse().unwrap()).unwrap_err().to_string(), msg!("file-cant-open-port", why = "deze computer zit niet op dat netwerk"));
+        });
+    }
 
     #[test]
     fn a_server_that_is_told_to_stop_frees_its_port_even_if_nobody_knocks() {

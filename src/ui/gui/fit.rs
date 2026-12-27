@@ -5349,6 +5349,8 @@ mod desk {
             let frame = draw(&window, &mut app, points, vec![]);
             assert!(says(&frame, "Something new."), "{}", frame.text);
             key(&window, &mut app, points, egui::Key::Escape);
+            // the list is drawn, so the page is really left and opens anew after this
+            draw(&window, &mut app, points, vec![]);
             // a problem from another page is still there when the check opens: that is when a person comes here
             session_of(&mut app).pretend_problem("The speaker stopped answering.");
             session_of(&mut app).open_screen(Screen::Check);
