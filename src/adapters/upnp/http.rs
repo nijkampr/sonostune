@@ -243,7 +243,9 @@ fn exchange_capped(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
         let left = total.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or_else(slow)?;
         // a connection the other side has already reset can refuse a new time limit (macOS says "Invalid argument"): same as a failed read
         s.set_read_timeout(Some(left)).map_err(stopped)?;
-        match s.read(&mut piece) {
+        // never past `max`: else an answer a little over it would pass when its end came in the same piece
+        let room = usize::try_from(max).unwrap_or(usize::MAX).saturating_sub(buf.len()).min(piece.len());
+        match s.read(&mut piece[..room]) {
             Ok(0) => break,
             Ok(n) => {
                 buf.extend_from_slice(&piece[..n]);
@@ -641,6 +643,17 @@ pub(crate) mod tests {
         assert_eq!(split_body(&exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap()), "hello");
         let port = serve_once(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello", Duration::ZERO, false);
         assert_eq!(split_body(&exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap()), "hello");
+    }
+
+    #[test]
+    fn an_answer_over_the_cap_is_refused_also_when_its_end_arrives_in_one_piece_with_the_rest() {
+        const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\nhello";
+        let ask = |max: usize| exchange_capped("127.0.0.1", serve_once(ANSWER, Duration::from_secs(1), false), ASK, Duration::from_secs(1), Duration::from_secs(3), max as u64);
+        assert_eq!(split_body(&ask(ANSWER.len()).unwrap()), "hello", "exactly the most is read");
+        for less in 1..=5 {
+            let e = ask(ANSWER.len() - less).unwrap_err().to_string();
+            assert_eq!(e, msg!("http-too-much", host = "127.0.0.1"), "{less} over");
+        }
     }
 
     #[test]
