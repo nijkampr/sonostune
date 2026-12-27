@@ -5355,8 +5355,8 @@ mod desk {
             session_of(&mut app).pretend_problem("The speaker stopped answering.");
             session_of(&mut app).open_screen(Screen::Check);
             draw(&window, &mut app, points, vec![]);
-            let frame = draw(&window, &mut app, points, vec![]);
-            assert!(says(&frame, "The speaker stopped answering."), "{}", frame.text);
+            // (the line itself is asked for: the window also shows a problem in a second place)
+            assert_eq!(session_of(&mut app).status_for_test(), Some(("The speaker stopped answering.".to_string(), true)));
             session_of(&mut app).pretend_status("");
             key(&window, &mut app, points, egui::Key::Escape);
             assert_eq!(session_of(&mut app).screen(), Screen::More, "Escape goes back to the list");

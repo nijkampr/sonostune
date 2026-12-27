@@ -4024,6 +4024,10 @@ impl Session {
         use super::desktop::Tab;
         let ctx = ui.ctx().clone();
         let mut leave = None;
+        // the report of Check my system is made again each time that page is opened, as on the phone (`phone_parts`)
+        if tab != Tab::More || self.nav.screen() != phone::Screen::Check {
+            self.check_page = None;
+        }
         if self.state.is_none() {
             ui.horizontal(|ui| {
                 ui.spinner();
