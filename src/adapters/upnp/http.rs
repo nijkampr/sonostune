@@ -236,7 +236,8 @@ fn exchange_within(host: &str, port: u16, raw: &[u8], connect: Duration, total: 
     loop {
         // every read gets what is left of the total, not a fresh timeout
         let left = total.checked_sub(started.elapsed()).filter(|d| !d.is_zero()).ok_or_else(slow)?;
-        s.set_read_timeout(Some(left))?;
+        // a connection the other side has already reset can refuse a new time limit (macOS says "Invalid argument"): same as a failed read
+        s.set_read_timeout(Some(left)).map_err(stopped)?;
         match s.read(&mut piece) {
             Ok(0) => break,
             Ok(n) => {
@@ -498,6 +499,25 @@ mod tests {
         port
     }
 
+    /// A server that waits for the request to arrive, sends `first` and then closes the connection without ever reading
+    /// the request. A socket closed with received data nobody read is reset, not closed gently (this holds on Linux,
+    /// macOS and Windows alike), so the other side's next read is a real error and not the end of the file.
+    fn serve_then_reset(first: &'static [u8]) -> u16 {
+        let l = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        std::thread::spawn(move || {
+            let Ok((mut c, _)) = l.accept() else { return };
+            let mut one = [0u8; 1];
+            // peek leaves the request unread; the request is tiny and the client sends it at once
+            while c.peek(&mut one).is_ok_and(|n| n == 0) {
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            let _ = c.write_all(first);
+            drop(c);
+        });
+        port
+    }
+
     const ASK: &[u8] = b"GET / HTTP/1.1\r\n\r\n";
 
     #[test]
@@ -528,6 +548,24 @@ mod tests {
         let port = serve_silent();
         let e = exchange_within("127.0.0.1", port, &vec![b'x'; 64 * 1024 * 1024], Duration::from_secs(1), Duration::from_millis(500)).unwrap_err().to_string();
         assert_eq!(e, msg!("http-slow", host = "127.0.0.1"));
+    }
+
+    #[test]
+    fn a_server_that_takes_the_request_and_goes_quiet_is_too_slow() {
+        let port = serve_silent();
+        let t = Instant::now();
+        let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_millis(500)).unwrap_err().to_string();
+        assert_eq!(e, msg!("http-slow", host = "127.0.0.1"));
+        assert!(t.elapsed() < Duration::from_secs(3), "{:?}", t.elapsed());
+    }
+
+    #[test]
+    fn a_connection_that_is_reset_is_said_to_have_stopped_answering_with_none_or_part_of_an_answer() {
+        for (first, what) in [(&b""[..], "no answer"), (&b"HTTP/1.1 200 OK\r\nContent-Length: 50\r\n\r\nhello"[..], "part of an answer")] {
+            let port = serve_then_reset(first);
+            let e = exchange_within("127.0.0.1", port, ASK, Duration::from_secs(1), Duration::from_secs(3)).unwrap_err().to_string();
+            assert_eq!(e, msg!("http-cut-off", host = "127.0.0.1"), "{what}");
+        }
     }
 
     #[test]

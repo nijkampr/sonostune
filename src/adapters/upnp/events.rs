@@ -986,7 +986,7 @@ mod tests {
         let nl = |f: &dyn Fn() -> String| crate::i18n::tests::in_language("nl", f);
         let route: Route = |_, _| Err(std::io::Error::from(std::io::ErrorKind::NetworkDown).into());
         let said = nl(&|| UpnpEvents::new("127.0.0.1").with_route(route).subscribe(&[], &AtomicBool::new(false)).err().unwrap().to_string());
-        assert_eq!(said, "deze computer heeft geen netwerkroute naar 127.0.0.1: deze computer zit niet op dat netwerk");
+        assert_eq!(said, "deze computer kan 127.0.0.1 niet bereiken: deze computer zit niet op dat netwerk");
         // an address from the range for examples: this computer never has it
         let said = nl(&|| Listener::start("192.0.2.1".parse().unwrap(), ip()).err().unwrap().to_string());
         assert_eq!(said, nl(&|| msg!("events-cant-open-port", why = msg!("io-reason-no-network"))));

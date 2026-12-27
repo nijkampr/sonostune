@@ -2006,7 +2006,7 @@ file-none = xx: there are no files to serve
 file-missing = xx: can't find the file { $file }
 
 # { $host } is the address or name of a device. { $why } is the reason from the computer.
-net-no-route = xx: this computer has no network route to { $host }: { $why }
+net-no-route = xx: this computer can't reach { $host }: { $why }
 
 # { $tag } is the name of a field and { $action } the name of a request, both from the speaker's own language. Keep them exactly as they are.
 upnp-reply-missing = xx: no <{ $tag }> in the { $action } reply
