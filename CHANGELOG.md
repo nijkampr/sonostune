@@ -230,7 +230,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **A soundbar with rear speakers has a left and a right rear distance.** It is how far each rear speaker is from where you sit, as in the Sonos app's Surround distance: far (more than 3 m), middle (0.6 to 3 m) or near (less than 0.6 m). `sonostune left-rear far` and `sonostune right-rear near` set them, with no word they show the current one, and `status` and `--json` (`left_rear_distance`, `right_rear_distance`) list them. The window and the phone show a row of three choices for each side next to the other surround settings.
 - **They show only when the bar says them.** No rear speakers, a refused question or any answer other than 0, 1 or 2 hides them, and nothing is ever written for them. A word that is not far, middle or near is refused with the list. They are not part of a shared profile, because they describe the room. Undo puts a change back.
-- What the values mean was found by @wildheathen in #274. How much delay a step adds is not known, so nothing here says milliseconds. Setting it has been tested with a made-up speaker only.
+- What the values mean was found by @wildheathen in #274. How much delay a step adds is not known, so nothing here says milliseconds. Setting all three steps on both sides was tried on an Arc Ultra with two Era 300 speakers; other bars were not tried.
 
 ## 0.5.1 (2026-12-23)
 
