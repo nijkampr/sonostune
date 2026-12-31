@@ -48,7 +48,7 @@ Before a first try:
 
 **What to send, read only:**
 
-- The lines of `sonostune check` under "What each speaker does in this room". They name the model and the job of each speaker, and the report hides unit ids and masks addresses. This part is newer than 0.5.1, so it needs the next release. Take out the room name if you want to keep it to yourself.
+- The lines of `sonostune check` under "What each speaker does in this room". They name the model and the job of each speaker, and the report hides unit ids and masks addresses. Take out the room name if you want to keep it to yourself.
 - The Sonos software version, and which app made the layout.
 - Whether the bar still plays its own left and right, and whether Sub and rears kept working.
 - Whether Trueplay was on before and after.
