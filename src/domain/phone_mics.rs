@@ -12,7 +12,8 @@ const MOST: usize = 16;
 pub struct PhoneMicFacts {
     /// Android's number for where it sits (1 in the phone, 2 in a part that moves, 3 plugged in or wireless).
     place: i32,
-    /// The level in dBFS a 1000 Hz tone at 94 dB gives.
+    /// The level in dBFS a 1000 Hz tone at 94 dB gives. Nothing is louder than 0 dBFS, so a number above it is left out: some
+    /// phones give +37 for a microphone next to one that says -37, and we don't guess that the sign is wrong.
     sensitivity: Option<f64>,
     quietest: Option<f64>,
     loudest: Option<f64>,
@@ -38,7 +39,7 @@ fn read_one(line: &str) -> Option<PhoneMicFacts> {
         .filter_map(|(hz, db)| Some((number(hz).filter(|hz| *hz > 0.0)?, number(db)?)))
         .collect();
     curve.sort_by(|a, b| a.0.total_cmp(&b.0));
-    Some(PhoneMicFacts { place: place.parse().ok()?, sensitivity: number(sensitivity), quietest: number(quietest), loudest: number(loudest), curve })
+    Some(PhoneMicFacts { place: place.parse().ok()?, sensitivity: number(sensitivity).filter(|v| *v <= 0.0), quietest: number(quietest), loudest: number(loudest), curve })
 }
 
 /// The curve at one tone, on a straight line between the two points around it (tones by their ratio, as we hear them).
@@ -59,10 +60,12 @@ fn one(v: f64) -> String {
 }
 
 impl PhoneMicFacts {
-    fn title(&self, count: usize) -> String {
+    /// `numbers`: a number was printed for it. Some phones list a microphone "outside" with nothing plugged in and no
+    /// numbers, so without numbers it is not said where it sits.
+    fn title(&self, count: usize, numbers: bool) -> String {
         let place = match self.place {
             1 | 2 => "phone",
-            3 => "outside",
+            3 if numbers => "outside",
             _ => "other",
         };
         msg!("nerds-mic-title", number = count, place = place)
@@ -87,15 +90,18 @@ impl PhoneMicFacts {
         if curve {
             lines.push(msg!("nerds-mic-curve", points = crate::i18n::list_comma(&points)));
         }
-        if lines.is_empty() {
+        let numbers = !lines.is_empty();
+        if !numbers {
             lines.push(msg!("nerds-mic-nothing"));
         }
-        Shown { lines, level, curve }
+        Shown { lines, numbers, level, curve }
     }
 }
 
 struct Shown {
     lines: Vec<String>,
+    /// There was a number to print.
+    numbers: bool,
     /// The "dBFS" line was printed.
     level: bool,
     /// The "Curve:" line was printed.
@@ -112,8 +118,8 @@ pub fn text(mics: &[PhoneMicFacts]) -> String {
     out.push(msg!("nerds-mics-note"));
     let (mut level, mut curve) = (false, false);
     for (i, m) in mics.iter().enumerate() {
-        out.push(m.title(i + 1));
         let shown = m.shown();
+        out.push(m.title(i + 1, shown.numbers));
         level |= shown.level;
         curve |= shown.curve;
         out.extend(shown.lines.into_iter().map(|l| format!("  {l}")));
@@ -147,8 +153,21 @@ mod tests {
     fn a_number_the_phone_does_not_know_has_no_line_of_its_own() {
         let t = text(&read("1|-|-|118.0|"));
         assert!(t.contains("118.0 dB") && !t.contains("dBFS") && !t.contains("Curve"), "{t}");
+        let t = text(&read("3|-36.0|-|-|"));
+        assert!(t.contains("Microphone 1, plugged in or wireless"), "{t}");
+        // listed as outside the phone with no numbers at all: some phones do that with nothing plugged in
         let t = text(&read("3|-|-|-|"));
-        assert!(t.contains("Microphone 1, plugged in or wireless") && t.contains("no numbers for this microphone"), "{t}");
+        assert!(t.contains("Microphone 1\n") && !t.contains("plugged in") && t.contains("no numbers for this microphone"), "{t}");
+    }
+
+    #[test]
+    fn a_sensitivity_above_the_loudest_level_there_is_cannot_be_right_and_is_left_out() {
+        let t = text(&read("1|37.0|28.5|-|\n2|-37.0|-|-|"));
+        assert!(!t.contains(" 37.0") && t.contains("28.5 dB") && t.contains("-37.0 dBFS"), "{t}");
+        // on its own it leaves nothing to show, and no word to explain
+        let t = text(&read("1|0.1|-|-|"));
+        assert!(t.contains("no numbers for this microphone") && !t.contains("dBFS"), "{t}");
+        assert!(text(&read("1|0.0|-|-|")).contains("0.0 dBFS"));
     }
 
     #[test]

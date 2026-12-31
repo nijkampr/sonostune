@@ -3870,6 +3870,9 @@ window-check-title = Check my system
 window-check-working = Looking at your speakers. This takes a few seconds.
 window-check-hint = This is what would be copied. Nothing leaves this computer until you choose "copy report".
 window-check-copy = copy report
+# The button under the stats for nerds, and what is said when the clipboard did not take them. The report above them has a copy button of its own.
+window-check-nerds-copy = copy stats
+window-check-nerds-not-copied = The stats could not be copied. Tap "copy stats" to try again.
 window-check-copied = Copied. Paste it where you are asking for help.
 window-check-back = back
 window-check-open = check my system
@@ -7585,6 +7588,8 @@ nerds-noise = Noise: { $level } dBm
 nerds-traffic = Traffic: { $inbound } Mbit/s in and { $outbound } Mbit/s out, { $pin } packets a second in and { $pout } out
 # Said when a speaker counted no errors and no dropped packets.
 nerds-losses-none = Errors and drops: none
+# Said when a speaker gives its traffic and no usable count of errors and dropped packets.
+nerds-losses-not-counted = Errors and drops: this speaker gives no reliable count
 # { $errors } and { $dropped } are whole numbers that came between the two looks.
 nerds-losses = Errors and drops: { $errors ->
     [one] { $errors } error
@@ -7594,6 +7599,8 @@ nerds-losses = Errors and drops: { $errors ->
 nerds-phy = Garbled signals: { $count }
 # The totals since the speaker started counting. { $inbound } and { $outbound } are gigabytes with one decimal, { $errors } and { $dropped } whole numbers.
 nerds-totals = Since it started counting: { $inbound } GB in and { $outbound } GB out, errors: { $errors }, dropped: { $dropped }
+# The same line for a speaker that gives no reliable count of errors and dropped packets, and has none to show. { $inbound } and { $outbound } are gigabytes with one decimal.
+nerds-totals-traffic = Since it started counting: { $inbound } GB in and { $outbound } GB out
 # Said when a speaker's counters went down between the two looks.
 nerds-restarted = This speaker started counting again during the look, so some numbers are left out. Run it again.
 # { $heard } of { $asked } answers came. { $low }, { $mid } and { $high } are whole milliseconds.
