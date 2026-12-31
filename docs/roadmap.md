@@ -73,6 +73,7 @@
 - **A window with tabs and Expert settings.** The player stays in view and the rest sits under tabs. The rare parts of More are behind the **Expert settings** switch ([The window](window.md#expert-settings)).
 - **A small remote in the tray or menu bar, and the media keys.** `tray`, starting it at sign-in (`tray login`) and `tray keys` ([#144](https://github.com/nijkampr/sonostune/issues/144)). Not tried on Windows and Linux yet, and nobody has tried a real key press on any system yet. See [The small remote](tray.md).
 - **Stats for nerds.** `check --nerds` and a button in the window and on the phone show what each speaker counts about its own network link.
+- **Surround distance.** `left-rear` and `right-rear` say how far each rear speaker is from where you sit, also in the window and on the phone ([#274](https://github.com/nijkampr/sonostune/issues/274)).
 - **Scenes.** One name for rooms that play together, their volumes, a sound profile and a favourite: `scene save`, `run`, `show`, `remove`, and `undo` puts the groups, volumes and sound back. A backup holds them too. Not tried on a real speaker yet. See [Scenes](scenes.md).
 
 **Next**
