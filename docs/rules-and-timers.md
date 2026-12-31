@@ -130,7 +130,7 @@ sonostune profile evening --for 30m
 - **Only what is still as the profile left it goes back.** Say it turns the sub to 0 and you turn it up to +3 yourself an hour later: the sub stays at +3, and the rest comes back. The same rule as for automatic profiles and a killed run.
 - **It needs sonostune to keep running.** `sonostune late --for 2h` stays in the terminal until the time is up. Ctrl-C ends it early and puts the sound back. In the window, the **Profiles** part of the Sound tab has a **for a while** row: pick a length, then a profile. It shows how much time is left and has an **end now** button. Closing the window puts the sound back first. The speaker can't keep time for us, so with sonostune closed nothing ends it. The end is by the computer's clock, not by time awake: a 2 hour hold that starts at 22:00 ends at 24:00 even if the computer slept in between, and the sound comes back as soon as it wakes.
 - **If sonostune is killed or the power goes**, it leaves a note, the same note automatic profiles leave. The next start (any command, or the window) puts back what is still as the profile left it and says what it did. A note older than a day is only reported.
-- **The volume ceiling holds.** A profile with a volume is capped at the room's ceiling, and a volume raised above it while the profile is on is turned down.
+- **The volume ceiling holds.** A profile never sets the volume, so it can't take the room above its ceiling. A volume raised above the ceiling while the profile is on is turned down.
 - **One at a time per room.** It takes the room's lock, so it won't start beside automatic profiles, a measurement or another hold for that room, and it says so. In the window, the rules' loop puts its sound back first, waits while the profile is held, and starts again after.
 - **Not with `--json`**, because it keeps running until the time is up. Not in `--demo`. On the phone, **For a while** is on the Sound screen, under the profiles.
 
@@ -178,7 +178,7 @@ In a group, each room keeps its own ceiling, whatever the group volume does. A r
 
 Where it meets other things:
 
-- **Rules.** A profile that sets a volume is held under the ceiling when it is written, and the volume from before comes back under it too. A rule can set a ceiling of its own, see [Switching profiles by itself](#switching-profiles-by-itself). The lower of the two counts.
+- **Rules.** A profile does not set the volume, so a rule's profile never takes it above the ceiling (a rule's own `+volume` for the music it starts is held under it). A rule can set a ceiling of its own, see [Switching profiles by itself](#switching-profiles-by-itself). The lower of the two counts.
 - **New alarms.** An alarm made in a room with a ceiling gets at most that volume, and we say so. Alarms made in the Sonos app are not changed: if one rings above the ceiling it is turned down within a moment while sonostune runs.
 - **Moving the music.** The room that gets the music gets this room's volume, but never more than its own ceiling. If the move fails and the other room's volume is put back, that holds under the ceiling too.
 - **Measuring.** A measurement plays at 5 to 40 and would raise a quiet room, so a room whose ceiling is under that is refused before any noise, with the command to turn the ceiling off. A ceiling you lower while a measurement runs holds the volume that is put back at the end.

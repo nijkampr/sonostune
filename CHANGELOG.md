@@ -4,6 +4,12 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+### A profile no longer changes the volume
+
+- **A profile holds the sound settings, not the volume.** `save`, and **Save this sound** in the window, keep the sound settings and leave out the volume, the status light and the button lock. Before this, tapping a profile could make the room suddenly loud.
+- **Profiles saved before keep working, and their volume is ignored.** Nothing is rewritten or refused: a profile from an older version, a backup you restore or a profile held for a while sets only its sound. The same goes for automatic and clock rules, scenes, tags, shortcuts and the small remote. A scene's own volumes and a rule's own `+volume`, `+light` and `+lock` work as before.
+- **Undo after a profile puts back only what the profile changed.** It no longer brings back an old volume.
+
 ### Stats for nerds in Check my system
 
 - **`sonostune check --nerds` shows what each speaker counts about its own network link.** It looks at every speaker of the room, a Sub and rear speakers too, twice, 10 seconds apart. For each it says the Wi-Fi channel and how it is joined, the background noise, the traffic in Mbit/s and packets a second, errors and dropped packets on the radio, signals it could not make out, the totals since it started counting, and how long it takes to answer (fastest, middle, slowest, and how many answers did not come). The first line says "No errors seen", on which speaker errors or drops were seen, from which speaker answers did not come (said apart from errors), or which speaker could not be checked (also on a second line when errors are named). When some rooms could not be read at all, it says how many and does not call the rest clean. A short list at the end says what the numbers mean. These are numbers the speakers count themselves, not proof that the sound never drops. A speaker that does not give them says so. A speaker that starts counting again during the look (any of its counters going down) is said so, with no rate, no count of errors and no count of garbled signals made from it, and is never called clean. It only reads and makes no sound, and Ctrl-C stops it. With `--json` it has its own fields (see [scripts](docs/scripts.md)).
