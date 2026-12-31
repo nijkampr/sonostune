@@ -228,6 +228,10 @@ impl Fake {
     fn unset(&self, k: &str) {
         self.store.lock().unwrap().remove(k);
     }
+    /// A GetEQ for this setting that the speaker answers with this UPnP error code (the rear speakers answer 803 to the distance).
+    fn refuse_eq(&self, k: &str, code: u16) {
+        self.set(&format!("faultEQ:{k}"), &code.to_string());
+    }
     /// The Sonos app's UPnP switch, off: 403 with nothing in it for every control call and every SUBSCRIBE; the description still answers.
     fn upnp_off(&self) {
         self.set("upnp:off", "1");
@@ -585,6 +589,9 @@ fn answer(action: &str, body: &str, s: &mut HashMap<String, String>) -> Result<S
         "GetBass" => format!("<CurrentBass>{}</CurrentBass>", get(s, "Bass")?),
         "GetTreble" => format!("<CurrentTreble>{}</CurrentTreble>", get(s, "Treble")?),
         "GetLoudness" => format!("<CurrentLoudness>{}</CurrentLoudness>", get(s, "Loudness")?),
+        "GetEQ" if arg("EQType").ok().and_then(|t| s.get(&format!("faultEQ:{t}")).and_then(|c| c.parse::<u16>().ok())).is_some() => {
+            return Err(arg("EQType").ok().and_then(|t| s.get(&format!("faultEQ:{t}")).and_then(|c| c.parse().ok())).unwrap_or(402))
+        }
         "GetEQ" => format!("<CurrentValue>{}</CurrentValue>", get(s, &arg("EQType")?)?),
         "GetRoomCalibrationStatus" => format!(
             "<RoomCalibrationEnabled>{}</RoomCalibrationEnabled><RoomCalibrationAvailable>{}</RoomCalibrationAvailable>",
@@ -1082,6 +1089,88 @@ fn a_room_without_surrounds_hides_and_refuses_the_surround_extras() {
         assert!(e.contains("no surround speakers"), "{key}: {e}");
     }
     assert_eq!((f.get("SurroundEnable"), f.get("SurroundMode"), f.get("MusicSurroundLevel")), ("1".into(), "0".into(), "0".into()), "nothing written");
+}
+
+/// A bar whose rear speakers are at these steps (the names Sonos uses for the two sides).
+fn with_rears(f: &Fake, left: &str, right: &str) {
+    f.set("AudioDelayLeftRear", left);
+    f.set("AudioDelayRightRear", right);
+}
+
+#[test]
+fn each_rear_distance_is_read_and_written_by_its_own_name_and_never_to_the_other_side() {
+    use sonostune::domain::setting::Distance;
+    let f = Fake::start();
+    with_rears(&f, "0", "1");
+    let (sp, st) = (f.speaker(), store("rear-distance"));
+    let s = sp.read().unwrap();
+    assert_eq!((s.left_rear, s.right_rear), (Some(Distance::Far), Some(Distance::Middle)));
+    assert!(s.supports(Setting::LeftRearDistance) && s.supports(Setting::RightRearDistance));
+    for (word, number) in [("far", "0"), ("middle", "1"), ("near", "2")] {
+        set(&sp, &st, "leftrear", word);
+        assert_eq!((f.get("AudioDelayLeftRear"), f.get("AudioDelayRightRear")), (number.to_string(), "1".to_string()), "left {word} leaves the right side alone");
+    }
+    control::change_text(&sp, &*st, "rightrear", "far", true).unwrap();
+    assert_eq!((f.get("AudioDelayLeftRear"), f.get("AudioDelayRightRear")), ("2".to_string(), "0".to_string()), "right far leaves the left side alone");
+    let s = sp.read().unwrap();
+    assert_eq!((s.left_rear, s.right_rear), (Some(Distance::Near), Some(Distance::Far)));
+    // undo puts the last change back, and only that side
+    control::undo(&sp, &*st).unwrap();
+    assert_eq!((f.get("AudioDelayLeftRear"), f.get("AudioDelayRightRear")), ("2".to_string(), "1".to_string()));
+}
+
+#[test]
+fn a_rear_distance_that_is_not_0_1_or_2_is_not_shown_and_never_written() {
+    for bad in ["3", "-1", "7", "far", ""] {
+        let f = Fake::start();
+        with_rears(&f, bad, "2");
+        let (sp, st) = (f.speaker(), store("rear-bad"));
+        let s = sp.read().unwrap();
+        assert_eq!((s.left_rear, s.right_rear), (None, Some(sonostune::domain::setting::Distance::Near)), "{bad:?}");
+        assert!(!s.supports(Setting::LeftRearDistance));
+        let e = control::change_text(&sp, &*st, "leftrear", "near", true).unwrap_err().to_string();
+        assert!(e.contains("did not give a usable value"), "{bad:?}: {e}");
+        assert_eq!(f.get("AudioDelayLeftRear"), bad, "nothing written to a side that gave no usable step");
+    }
+}
+
+#[test]
+fn a_person_can_only_ask_for_far_middle_or_near() {
+    let f = Fake::start();
+    with_rears(&f, "0", "0");
+    let (sp, st) = (f.speaker(), store("rear-typed"));
+    for bad in ["3", "-1", "close", "1.5", ""] {
+        let e = control::change_text(&sp, &*st, "leftrear", bad, true).unwrap_err().to_string();
+        assert!(e.contains("far") && e.contains("middle") && e.contains("near"), "{bad:?}: {e}");
+    }
+    assert_eq!(f.get("AudioDelayLeftRear"), "0", "nothing written");
+}
+
+#[test]
+fn a_bar_that_refuses_the_rear_distance_still_reads_and_hides_it() {
+    let f = Fake::start();
+    f.refuse_eq("AudioDelayLeftRear", 803);
+    f.refuse_eq("AudioDelayRightRear", 803);
+    let (sp, st) = (f.speaker(), store("rear-refused"));
+    let s = sp.read().unwrap();
+    assert_eq!((s.left_rear, s.right_rear), (None, None));
+    assert_eq!((s.surrounds_on, s.audio_delay), (Some(true), Some(0)), "the other extras still show");
+    assert!(s.unread.is_empty(), "a refusal is not a read that failed");
+    let e = control::change_text(&sp, &*st, "rightrear", "near", true).unwrap_err().to_string();
+    assert!(e.contains("did not give a usable value"), "{e}");
+}
+
+#[test]
+fn a_room_without_rear_surrounds_hides_and_refuses_the_rear_distance() {
+    let f = Fake::start();
+    with_rears(&f, "1", "1");
+    f.set("Layout", &layout(&f.addr, false));
+    let sp = f.speaker();
+    let s = sp.read().unwrap();
+    assert_eq!((s.left_rear, s.right_rear), (None, None), "not even asked");
+    let e = control::change_text(&sp, &*store("rear-none"), "leftrear", "far", true).unwrap_err().to_string();
+    assert!(e.contains("no surround speakers"), "{e}");
+    assert_eq!(f.get("AudioDelayLeftRear"), "1", "nothing written");
 }
 
 #[test]

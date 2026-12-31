@@ -104,6 +104,8 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
         Cmd::Sound(SoundCmd::MusicSurround { value }) => setting(room, &store, Setting::MusicSurround, value)?,
         Cmd::Sound(SoundCmd::Delay { value }) => setting(room, &store, Setting::AudioDelay, value)?,
         Cmd::Sound(SoundCmd::Crossover { value }) => setting(room, &store, Setting::Crossover, value)?,
+        Cmd::Sound(SoundCmd::LeftRear { value }) => setting(room, &store, Setting::LeftRearDistance, value)?,
+        Cmd::Sound(SoundCmd::RightRear { value }) => setting(room, &store, Setting::RightRearDistance, value)?,
         Cmd::Sound(SoundCmd::Loudness { value }) => setting(room, &store, Setting::Loudness, value)?,
         Cmd::Sound(SoundCmd::Night { value }) => setting(room, &store, Setting::Night, value)?,
         Cmd::Sound(SoundCmd::Speech { value }) => setting(room, &store, Setting::Speech, value)?,

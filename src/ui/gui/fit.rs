@@ -166,6 +166,7 @@ fn every_screen() {
                         // the line that comes after a few seconds without notices from the speaker is on every screen, so a slow machine
                         // that gets there in the middle of the test finds the same layout as a fast one
                         session.pretend_live_note();
+                        with_rear_rows(&mut session);
                         frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
                         // the room is read in the background: draw until what it says is there
                         if (session.has_read() && frame.text.contains(&anchor(screen))) || Instant::now() > waiting {
@@ -175,7 +176,16 @@ fn every_screen() {
                     }
                     for _ in 0..3 {
                         session.pretend_live_note();
+                        with_rear_rows(&mut session);
                         frame = window.frame_at(points, vec![], &mut |ui| page(ui, &mut session, points));
+                    }
+                    // a bar with rear speakers: both distance rows are on the sound screen, and they fit like the rest
+                    if screen == Screen::Sound && points < super::phone::PHONE_MAX_WIDTH {
+                        for text in [msg!("window-setting-left-rear"), msg!("window-setting-right-rear"), msg!("window-distance-far"), msg!("window-distance-middle"), msg!("window-distance-near")] {
+                            if !frame.text.to_lowercase().contains(&text.to_lowercase()) {
+                                problems.push(format!("{language} {width} (text size {zoom}, {points} points): the sound screen of a bar with rear speakers has no {text:?}"));
+                            }
+                        }
                     }
                     assert!(frame.text.contains(&anchor(screen)), "{language} {points} {screen:?}: the screen was not drawn, only: {}", frame.text);
                     seen += 1;
@@ -225,6 +235,17 @@ fn every_screen() {
     }
     println!("{seen} screens drawn");
     assert!(problems.is_empty(), "{} problems:\n{}", problems.len(), problems.join("\n"));
+}
+
+/// A bar with rear speakers that said how far each one is from where you sit, whatever the demo room was read as.
+fn with_rear_rows(session: &mut Session) {
+    session.pretend(|s| {
+        s.caps.surrounds = true;
+        s.surrounds_on = Some(true);
+        s.music_mode = Some(crate::domain::setting::MusicMode::Ambient);
+        s.left_rear = Some(crate::domain::setting::Distance::Far);
+        s.right_rear = Some(crate::domain::setting::Distance::Middle);
+    });
 }
 
 /// Draw the room's page until what is on it has been read from the speaker and has settled, with a screen reader's tree switched on.
@@ -301,6 +322,21 @@ fn the_modes_follow_the_speaker(window: &narrow::Window, session: &mut Session, 
         if session.waiting(Setting::MusicMode) != Some(Value::MusicMode(crate::domain::setting::MusicMode::Full)) {
             problems.push(format!("{language}: a tap on the other music mode queued {:?}", session.waiting(Setting::MusicMode)));
         }
+    }
+    // the rear distances, with the left side alone on the screen so a name is one row: a tap on the chosen step (far) sends nothing;
+    // a tap on another one sends that side
+    session.clear_pending();
+    with_rear_rows(session);
+    session.pretend(|s| s.right_rear = None);
+    let frame = settled_with_names(window, session, 400.0, Screen::Sound);
+    let (far, near) = (msg!("window-distance-far"), msg!("window-distance-near"));
+    tap_named(window, session, &far, &frame);
+    if session.waiting(Setting::LeftRearDistance).is_some() {
+        problems.push(format!("{language}: a tap on the chosen rear distance queued something"));
+    }
+    tap_named(window, session, &near, &frame);
+    if session.waiting(Setting::LeftRearDistance) != Some(Value::Distance(crate::domain::setting::Distance::Near)) || session.waiting(Setting::RightRearDistance).is_some() {
+        problems.push(format!("{language}: a tap on the near step of the left rear queued {:?} and {:?}", session.waiting(Setting::LeftRearDistance), session.waiting(Setting::RightRearDistance)));
     }
     // the speech: a tap on the one that is on sends nothing, a tap on another one does
     let (medium, max) = (msg!("window-speech-med"), msg!("window-speech-max"));

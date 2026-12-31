@@ -13,9 +13,9 @@ pub const PREFIX: &str = "sonostune1:";
 pub const MAX_LEN: usize = 4000;
 
 /// Does this setting belong in a shared profile? The sound of the room, not the volume it is played at, the
-/// light or the lock on the buttons.
+/// light or the lock on the buttons, and not how far the rear speakers are from the seat: that is the room, not a taste.
 pub fn is_shared(s: Setting) -> bool {
-    !matches!(s, Setting::Volume | Setting::Light | Setting::Lock)
+    !matches!(s, Setting::Volume | Setting::Light | Setting::Lock | Setting::LeftRearDistance | Setting::RightRearDistance)
 }
 
 /// A profile read from a shared text.
@@ -124,7 +124,7 @@ fn crc32(bytes: &[u8]) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::domain::setting::{MusicMode, Speech, Value};
+    use crate::domain::setting::{Distance, MusicMode, Speech, Value};
 
     fn sample() -> Sound {
         vec![
@@ -174,10 +174,11 @@ mod tests {
     fn only_sound_settings_are_shared() {
         let mut sound = sample();
         sound.extend([(Setting::Volume, Value::Level(80)), (Setting::Light, Value::On(false)), (Setting::Lock, Value::On(true))]);
+        sound.extend([(Setting::LeftRearDistance, Value::Distance(Distance::Near)), (Setting::RightRearDistance, Value::Distance(Distance::Far))]);
         let text = encode("x", &sound);
         assert_eq!(decode(&text).unwrap().sound, sample());
         // a hand-made text that sneaks them in is read without them
-        let body = "x\nvol=90\nlock=on\nlight=off\nbass=2\naccount=secret\n";
+        let body = "x\nvol=90\nlock=on\nlight=off\nleftrear=near\nrightrear=2\nbass=2\naccount=secret\n";
         let forged = format!("{PREFIX}{}.{:08x}", base64url(body.as_bytes()), crc32(body.as_bytes()));
         assert_eq!(decode(&forged).unwrap().sound, vec![(Setting::Bass, Value::Level(2))]);
     }

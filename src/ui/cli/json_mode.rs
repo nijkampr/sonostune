@@ -169,6 +169,8 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::Sound(SoundCmd::MusicSurround { value }) => json_setting(room, &store, Setting::MusicSurround, value)?,
         Cmd::Sound(SoundCmd::Delay { value }) => json_setting(room, &store, Setting::AudioDelay, value)?,
         Cmd::Sound(SoundCmd::Crossover { value }) => json_setting(room, &store, Setting::Crossover, value)?,
+        Cmd::Sound(SoundCmd::LeftRear { value }) => json_setting(room, &store, Setting::LeftRearDistance, value)?,
+        Cmd::Sound(SoundCmd::RightRear { value }) => json_setting(room, &store, Setting::RightRearDistance, value)?,
         Cmd::Sound(SoundCmd::Loudness { value }) => json_setting(room, &store, Setting::Loudness, value)?,
         Cmd::Sound(SoundCmd::Night { value }) => json_setting(room, &store, Setting::Night, value)?,
         Cmd::Sound(SoundCmd::Speech { value }) => json_setting(room, &store, Setting::Speech, value)?,

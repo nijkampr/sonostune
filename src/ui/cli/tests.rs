@@ -348,6 +348,35 @@ fn the_home_theatre_commands_read_their_values() {
 }
 
 #[test]
+fn the_rear_distance_commands_take_one_word_per_side() {
+    use crate::domain::setting::Distance;
+    let p = |args: &[&str]| Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()));
+    for args in [&["left-rear", "far"][..], &["right-rear", "near"], &["leftrear", "middle"], &["rightrear"], &["left-rear"]] {
+        assert!(p(args).is_ok(), "{args:?}");
+    }
+    assert!(p(&["left-rear", "far", "near"]).is_err(), "one value at most");
+    assert!(matches!(p(&["left-rear", "far"]).unwrap().command, Some(Cmd::Sound(SoundCmd::LeftRear { value: Some(ref v) })) if v == "far"));
+    assert!(matches!(p(&["right-rear", "near"]).unwrap().command, Some(Cmd::Sound(SoundCmd::RightRear { value: Some(ref v) })) if v == "near"));
+    // the words on the command line are the ones the setting reads, and they are the only words
+    assert_eq!(Setting::RightRearDistance.parse("near"), Ok(crate::domain::Value::Distance(Distance::Near)));
+    let e = Setting::LeftRearDistance.parse("close").unwrap_err();
+    assert!(e.contains("far") && e.contains("middle") && e.contains("near"), "{e}");
+}
+
+#[test]
+fn status_shows_the_rear_distances_only_where_the_bar_said_them() {
+    use crate::app::fakes::FakeSpeaker;
+    use crate::app::ports::Speaker;
+    use crate::domain::setting::Distance;
+    let lines = |st: &State| status_lines(st).into_iter().filter(|(n, _)| n.ends_with("rear")).collect::<Vec<_>>();
+    assert_eq!(lines(&FakeSpeaker::new().read().unwrap()), vec![], "a bar that did not say shows nothing");
+    let bar = FakeSpeaker::new().with_rear_distances(Distance::Far, Distance::Middle).read().unwrap();
+    assert_eq!(lines(&bar), vec![("left rear".to_string(), "more than 3 m".to_string()), ("right rear".to_string(), "0.6 to 3 m".to_string())]);
+    let plain = FakeSpeaker::new().with_rear_distances(Distance::Far, Distance::Middle).without_surrounds_or_sub().read().unwrap();
+    assert_eq!(lines(&plain), vec![]);
+}
+
+#[test]
 fn status_hides_hardware_the_speaker_lacks() {
     let st = State { caps: Capabilities { sub: true, surrounds: false, height: false, tv: false, line_in: false, fixed_volume: false }, ..Default::default() };
     let names: Vec<String> = status_lines(&st).into_iter().map(|(n, _)| n).collect();

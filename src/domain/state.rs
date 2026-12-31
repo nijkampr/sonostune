@@ -2,7 +2,7 @@
 
 use super::format::AudioFormat;
 use crate::i18n::msg;
-use super::setting::{MusicMode, Needs, Setting, Speech, Value};
+use super::setting::{Distance, MusicMode, Needs, Setting, Speech, Value};
 
 /// Optional hardware. Controls for hardware a speaker lacks are hidden, and
 /// changing them is refused with a plain sentence.
@@ -66,6 +66,9 @@ pub struct State {
     pub music_mode: Option<MusicMode>,
     pub music_surround: Option<i64>,
     pub audio_delay: Option<i64>,
+    /// How far each rear speaker is from where you sit. Only for a bar with rear surrounds, and only a step of 0, 1 or 2.
+    pub left_rear: Option<Distance>,
+    pub right_rear: Option<Distance>,
     /// A Sonos Amp only.
     pub crossover: Option<i64>,
     pub format: AudioFormat,
@@ -186,6 +189,8 @@ impl State {
             Setting::MusicSurround => Value::Level(self.music_surround?),
             Setting::AudioDelay => Value::Level(self.audio_delay?),
             Setting::Crossover => Value::Level(self.crossover?),
+            Setting::LeftRearDistance => Value::Distance(self.left_rear?),
+            Setting::RightRearDistance => Value::Distance(self.right_rear?),
         })
     }
 
@@ -253,6 +258,28 @@ mod tests {
         // a delay needs a TV input as well as a value
         let no_tv = State { caps: Capabilities { tv: false, ..Capabilities::default() }, ..full.clone() };
         assert!(!no_tv.supports(Setting::AudioDelay));
+    }
+
+    #[test]
+    fn a_rear_distance_needs_rear_surrounds_and_a_value_that_was_read() {
+        let bar = State { left_rear: Some(Distance::Far), right_rear: Some(Distance::Near), ..Default::default() };
+        for s in [Setting::LeftRearDistance, Setting::RightRearDistance] {
+            assert!(bar.supports(s) && bar.missing(s).is_none());
+        }
+        assert_eq!(bar.value(Setting::LeftRearDistance), Some(Value::Distance(Distance::Far)));
+        assert_eq!(bar.value(Setting::RightRearDistance), Some(Value::Distance(Distance::Near)));
+        // one side not read: only that side is hidden, and it says it did not give a value
+        let one = State { right_rear: None, ..bar.clone() };
+        assert!(one.supports(Setting::LeftRearDistance) && !one.supports(Setting::RightRearDistance));
+        assert!(one.missing(Setting::RightRearDistance).unwrap().contains("did not give a usable value"));
+        // no rear surrounds: hidden with the reason, even with a value left in the state
+        let none = State { caps: Capabilities { surrounds: false, ..Capabilities::default() }, ..bar.clone() };
+        assert!(!none.supports(Setting::LeftRearDistance));
+        assert!(none.missing(Setting::LeftRearDistance).unwrap().contains("no surround speakers"));
+        assert!(none.sound().iter().all(|(s, _)| !matches!(s, Setting::LeftRearDistance | Setting::RightRearDistance)));
+        // the sound (undo, backups) holds them where they are
+        assert!(bar.sound().contains(&(Setting::LeftRearDistance, Value::Distance(Distance::Far))));
+        assert!(one.sound().iter().all(|(s, _)| *s != Setting::RightRearDistance));
     }
 
     #[test]

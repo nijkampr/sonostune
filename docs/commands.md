@@ -44,6 +44,7 @@ sonostune surrounds off      on or off: the surround speakers
 sonostune music-mode full     ambient or full: how loud the surround speakers play music (the window calls it "music at the back")
 sonostune music-surround -3   -15 to 15: the surround level for music (`surround` is the level for TV)
 sonostune delay 2             0 to 5 (Sonos gives no unit): holds the sound back so it lines up with the picture, also called dialog sync (needs a soundbar)
+sonostune left-rear far       far, middle or near: how far the left rear speaker is from where you sit (more than 3 m, 0.6 to 3 m, less than 0.6 m). The same for right-rear. Only a bar with rear speakers that says it has them; it is a step, not a time, and it is not part of a profile
 sonostune crossover 80        50 to 110 Hz: sounds below this pitch go to the sub (a Sonos Amp only)
 sonostune loudness on         on or off, the same for night, light and lock
 sonostune speech high         off, low, med, high or max
@@ -66,7 +67,7 @@ See [Safety, backups and your files](safety.md) for `backup` and `restore`, and 
 ```text
 sonostune film                a profile; also music, late and party
 sonostune late --for 2h       a profile for a while, then back (also profile evening --for 30m)
-sonostune save evening        save the current sound as a profile (`save music` gives Music your own sound)
+sonostune save evening        save the current sound as a profile, without the volume (`save music` gives Music your own sound)
 sonostune profile evening     apply it
 sonostune profiles            list them
 sonostune remove evening      remove a profile you saved (asks first; --yes for scripts). `remove music` puts the original Music back after you changed it. The four always stay

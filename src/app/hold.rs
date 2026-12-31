@@ -377,7 +377,7 @@ mod tests {
     }
 
     #[test]
-    fn the_volume_ceiling_holds_for_the_profile_and_while_it_is_on() {
+    fn a_profile_with_an_old_volume_keeps_the_volume_and_the_ceiling_still_holds_while_it_is_on() {
         let rig = Rig::new();
         rig.sp.edit(|s| s.volume = 20);
         rig.store.save_ceilings(&[Ceiling { uuid: rig.sp.player().uuid.clone(), room: "Fake Room".into(), level: 30 }]).unwrap();
@@ -393,8 +393,8 @@ mod tests {
             }
         });
         assert_eq!(res.unwrap(), End::TimeUp);
-        assert_eq!(seen, [30, 30], "the profile's 80 was capped, and a louder remote was pulled down");
-        assert!(rig.sp.values_written(Setting::Volume).iter().all(|v| *v != Value::Level(80)));
+        assert_eq!(seen, [20, 30], "the profile's 80 was never written, and a louder remote was pulled down");
+        assert!(rig.sp.values_written(Setting::Volume).iter().all(|v| *v == Value::Level(30)), "only the ceiling wrote a volume, not the profile and not the put-back");
         assert_eq!(rig.sp.state().sub, 4, "the rest came back");
     }
 
