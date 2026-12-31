@@ -1053,6 +1053,17 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_in_the_demo_leaves_the_volume_alone() {
+        let (sp, store) = (DemoSpeaker::new(), MemoryStore::new());
+        volume::set(&sp, &store, 40, volume::Way::Group, true).unwrap();
+        control::save_profile(&sp, &store, "mine").unwrap();
+        assert!(store.load_profile("mine").unwrap().unwrap().iter().all(|(s, _)| *s != Setting::Volume));
+        store.save_profile("old", &vec![(Setting::Volume, Value::Level(90))]).unwrap();
+        control::apply_profile(&sp, &store, "old").unwrap();
+        assert_eq!(sp.read().unwrap().volume, 40);
+    }
+
+    #[test]
     fn something_the_demo_speaker_does_not_have_is_refused_and_changes_nothing() {
         let sp = DemoSpeaker::new();
         let before = format!("{:?}", sp.read().unwrap());

@@ -1386,6 +1386,17 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_from_the_tray_never_writes_the_volume() {
+        use crate::domain::{Setting, Value};
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        store.save_profile("old", &vec![(Setting::Volume, Value::Level(90)), (Setting::Sub, Value::Level(2))]).unwrap();
+        let before = sp.volume_of(&sp.player().uuid);
+        with_around(|a| perform(&sp, &store, a, &Action::Profile("old".into()))).unwrap();
+        assert_eq!(sp.writes(), [Setting::Sub]);
+        assert_eq!(sp.volume_of(&sp.player().uuid), before);
+    }
+
+    #[test]
     fn a_profile_is_applied_through_the_profile_use_case_and_a_missing_one_is_said() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         let said = with_around(|a| perform(&sp, &store, a, &Action::Profile("late".into()))).unwrap();

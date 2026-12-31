@@ -302,6 +302,18 @@ mod tests {
     }
 
     #[test]
+    fn a_tag_and_a_shortcut_apply_an_old_profile_without_its_volume() {
+        let (store, net) = house();
+        store.save_profile("loud", &vec![(Setting::Volume, Value::Level(90)), (Setting::Light, Value::On(true)), (Setting::Sub, Value::Level(2))]).unwrap();
+        let sp = std::sync::Arc::new(FakeSpeaker::with_player(room("Den", 7)));
+        let open_it = |_: Player| -> Box<dyn Speaker> { Box::new(sp.clone()) };
+        apply_shortcut(&store, &net, &open_it, "loud").unwrap();
+        assert_eq!(sp.writes(), [Setting::Sub], "{:?}", sp.writes());
+        apply_tag(&store, &net, &open_it, &link("Den", "loud")).unwrap();
+        assert!(!sp.writes().contains(&Setting::Volume) && !sp.writes().contains(&Setting::Light), "{:?}", sp.writes());
+    }
+
+    #[test]
     fn the_phone_is_asked_once_a_second_and_a_clear_asks_again() {
         use std::time::{Duration, Instant};
         let cache = StateCache::new();
