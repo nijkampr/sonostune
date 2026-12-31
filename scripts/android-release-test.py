@@ -351,6 +351,12 @@ def badging(**kw):
     return BADGING_FOR.format(**values)
 
 
+def badging_now():
+    """What aapt2 prints for an APK of the version in Cargo.toml, which the command line compares with when it gets no --version."""
+    v = rel.cargo_version()
+    return badging(name=v, code=str(rel.version_code(v)))
+
+
 class Check(unittest.TestCase):
     """check() end to end with a fake aapt2 and apksigner: each condition on its own."""
 
@@ -430,7 +436,7 @@ class Check(unittest.TestCase):
 
     def test_the_command_line_refuses_a_signed_check_without_a_fingerprint(self):
         import contextlib
-        tools = FakeTools()
+        tools = FakeTools(badging=badging_now())
         path = apk({"lib/arm64-v8a/libx.so": elf()})
         with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(rel.main(["check", path, "--build-tools", tools.dir]), 1)
@@ -440,10 +446,13 @@ class Check(unittest.TestCase):
 
     def test_the_command_line_fails_on_a_wrong_certificate(self):
         import contextlib
-        tools = FakeTools(signed=signers(OTHER_FP))
+        tools = FakeTools(badging=badging_now(), signed=signers(OTHER_FP))
         path = apk({"lib/arm64-v8a/libx.so": elf()})
-        with contextlib.redirect_stdout(io.StringIO()):
+        with contextlib.redirect_stdout(io.StringIO()) as out:
             self.assertEqual(rel.main(["check", path, "--build-tools", tools.dir, "--fingerprint", GOOD_FP]), 1)
+        # the certificate is the only thing wrong with it
+        self.assertEqual(out.getvalue().count("PROBLEM:"), 1, out.getvalue())
+        self.assertIn("certificate", out.getvalue())
 
 
 class CommandLine(unittest.TestCase):
