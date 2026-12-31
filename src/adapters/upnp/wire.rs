@@ -74,7 +74,7 @@ fn demo_look(address: &str) -> Look {
     let bar = address.ends_with(".10");
     // per second: bytes in, bytes out, packets
     let (rx, tx, packets) = if bar { (125_000u64, 987_500u64, 1_060u64) } else { (10_000, 106_000, 150) };
-    let c = Counters { rx_bytes: 1_000_000 + rx * ms / 1000, tx_bytes: 1_000_000 + tx * ms / 1000, rx_packets: 1_000 + packets * ms / 2000, tx_packets: 1_000 + packets * ms / 1000, errors: 0, dropped: 0 };
+    let c = Counters { rx_bytes: 1_000_000 + rx * ms / 1000, tx_bytes: 1_000_000 + tx * ms / 1000, rx_packets: 1_000 + packets * ms / 2000, tx_packets: 1_000 + packets * ms / 1000, errors: 0, dropped: 0, bridge_only: false };
     let radio = Radio { mode: Some(if bar { Mode::Station } else { Mode::Satellite }), channel: Some(if bar { 36 } else { 136 }), own_channel: bar.then_some(136), noise_dbm: Some(-98), phy_errors: Some(0) };
     Look { counters: Some(c), radio: Some(radio) }
 }

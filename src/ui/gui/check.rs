@@ -158,7 +158,7 @@ impl Page {
                     }
                 });
                 ui.add_space(8.0);
-                let copy = if phone { w::button(ui, &msg!("window-check-copy")).clicked() } else { primary(ui, &msg!("window-check-copy"), true).clicked() };
+                let copy = if phone { w::button(ui, &msg!("window-check-nerds-copy")).clicked() } else { primary(ui, &msg!("window-check-nerds-copy"), true).clicked() };
                 if copy {
                     self.nerds_copied = super::field::copy(ui.ctx(), &text);
                     self.nerds_copy_failed = !self.nerds_copied;
@@ -167,7 +167,7 @@ impl Page {
                     ui.label(RichText::new(msg!("window-check-copied")).color(PAPER));
                 }
                 if self.nerds_copy_failed {
-                    ui.add(egui::Label::new(RichText::new(msg!("window-check-not-copied")).color(PAPER)).wrap());
+                    ui.add(egui::Label::new(RichText::new(msg!("window-check-nerds-not-copied")).color(PAPER)).wrap());
                 }
             }
         }
@@ -521,13 +521,13 @@ mod tests {
                             let mut frame = settle(&window, &mut app, size, vec![]);
                             for _ in 0..200 {
                                 let next = settle(&window, &mut app, size, vec![]);
-                                let still = word_at(&next, &msg!("window-check-copy")) == word_at(&frame, &msg!("window-check-copy"));
+                                let still = word_at(&next, &msg!("window-check-nerds-copy")) == word_at(&frame, &msg!("window-check-nerds-copy"));
                                 frame = next;
                                 if still {
                                     break;
                                 }
                             }
-                            let copy = msg!("window-check-copy");
+                            let copy = msg!("window-check-nerds-copy");
                             let back_top = word_at(&frame, &back).map_or(size.1, |r| r.top());
                             match word_at(&frame, &copy) {
                                 Some(r) if r.top() >= 0.0 && r.bottom() <= back_top => {

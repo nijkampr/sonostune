@@ -137,7 +137,7 @@ mod tests {
     }
 
     fn counters(rx: u64, tx: u64, packets: u64, errors: u64, dropped: u64) -> Counters {
-        Counters { rx_bytes: rx, tx_bytes: tx, rx_packets: packets, tx_packets: packets, errors, dropped }
+        Counters { rx_bytes: rx, tx_bytes: tx, rx_packets: packets, tx_packets: packets, errors, dropped, bridge_only: false }
     }
 
     fn radio(phy: u64) -> Radio {
@@ -215,7 +215,7 @@ mod tests {
         let wire = quiet().looks_at(REAR, vec![look(counters(0, 0, 0, 0, 0), 1), look(counters(5000, 5000, 100, 0, 0), 9)]);
         let r = run(&wire, &FakePace::new());
         assert_eq!(r.verdict(), Verdict::Clean, "other Wi-Fi nearby is not a fault of the speaker");
-        assert!(r.text().contains("Garbled signals: 8"), "{}", r.text());
+        assert!(r.text().contains("Garbled signals: 9"), "{}", r.text());
         let wire = quiet().answers_at(ARC, vec![ms(5), None, ms(5), None, ms(7)]);
         let r = run(&wire, &FakePace::new());
         assert_eq!(r.speakers[0].answers.missed, 2);
@@ -327,12 +327,39 @@ mod tests {
         assert!(!matches!(r.verdict(), Verdict::Errors { .. }), "{:?}", r.verdict());
         // since it started counting: the totals of the second look
         assert!(r.text().contains("Since it started counting: 0.0 GB in and 0.0 GB out, errors: 5, dropped: 0"), "{}", r.text());
-        // the radio number going down on its own leaves out that figure only
+        // the radio number starts from zero at every read: a lower second one is the count since the first look, not a restart
         let wire = quiet().looks_at(ARC, vec![look(counters(1000, 1000, 100, 0, 0), 50), look(counters(125_000, 9_875_000, 10_600, 0, 0), 2)]);
         let r = run(&wire, &FakePace::new());
         let s = &r.speakers[0];
-        assert_eq!((s.phy_errors, s.traffic.value().is_some(), s.losses.value().is_some()), (Counted::Restarted, true, true));
+        assert_eq!((s.phy_errors, s.traffic.value().is_some(), s.losses.value().is_some()), (Counted::Value(2), true, true));
         assert_eq!(r.verdict(), Verdict::Clean);
+        let text = r.text();
+        assert!(text.contains("Garbled signals: 2") && !text.contains("started counting again"), "{text}");
+    }
+
+    #[test]
+    fn a_speaker_whose_links_count_nothing_shows_its_traffic_and_is_never_called_free_of_errors() {
+        let bridge = |bytes, packets, errors| look(Counters { bridge_only: true, ..counters(bytes, bytes, packets, errors, 0) }, 0);
+        let gb = 1_000_000_000;
+        let wire = quiet().looks_at(SUB, vec![bridge(gb, 100, 0), bridge(gb + 1_250_000, 460, 0)]);
+        let r = run(&wire, &FakePace::new());
+        let sub = "Living Room: Sub (Sonos Sub 4)";
+        assert_eq!(r.verdict(), Verdict::Partly(vec![sub.into()]));
+        let text = r.text();
+        let part = text.split(&format!("\n\n{sub}\n")).nth(1).unwrap().split("\n\n").next().unwrap().to_string();
+        assert!(part.contains("1.00 Mbit/s in") && part.contains("36 packets a second in"), "{text}");
+        assert!(part.contains("Errors and drops: this speaker does not count them") && !part.contains("none") && !part.contains("errors: 0"), "{text}");
+        assert!(part.contains("Since it started counting: 1.0 GB in and 1.0 GB out\n"), "{text}");
+        let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
+        let j = &json["speakers"][1];
+        assert!(j["errors"].is_null() && j["dropped"].is_null() && j["total_errors"].is_null() && j["total_dropped"].is_null(), "{j}");
+        assert_eq!((j["in_mbit_s"].as_f64(), j["total_in_bytes"].as_u64(), j["counting_restarted"].as_bool()), (Some(1.0), Some(gb + 1_250_000), Some(false)));
+        // an error it does count is said like any other
+        let wire = quiet().looks_at(SUB, vec![bridge(gb, 100, 0), bridge(gb, 460, 2)]);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(first_line(&r), format!("Errors seen on {sub}."));
+        let text = r.text();
+        assert!(text.contains("2 errors and 0 dropped") && text.contains("errors: 2, dropped: 0") && !text.contains("does not count them"), "{text}");
     }
 
     #[test]
