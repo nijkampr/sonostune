@@ -2,7 +2,7 @@
 
 What changed in each version of sonostune, in plain words. The newest version is first.
 
-## 0.6.0 (31 December 2026)
+## 0.6.0 (2026-12-31)
 
 The window is rebuilt around a player that stays in view with tabs under it, and the rare parts of More now sit behind an **Expert settings** switch. New: scenes, a small remote in the menu bar or tray, several rooms with one command, your own sound in the four profiles, Sonos playlists you can look into and delete, alarm edit and snooze, `--json` for more commands, a phone backup, the distance of the rear speakers and a Stats for nerds check. A profile no longer changes the volume. Much of it is tested against a fake speaker only, see "What was not tried" at the end. There is still no phone app to download: see [The phone](docs/phone.md).
 

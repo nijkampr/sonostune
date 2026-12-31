@@ -17,12 +17,14 @@ pub const WINDOW: Duration = Duration::from_secs(10);
 /// How many times a speaker is asked to answer while we wait, to time its answers.
 pub const ASKS: u32 = 5;
 
-/// The totals of one look at the network interfaces of a speaker: the radio ones (`ath*`, `ap*`) and the cable (`eth*`).
-/// The bridge (`br0`) and the loopback are left out: the bridge counts every broadcast frame that all speakers ignore as
-/// "dropped", which is not loss on the radio.
+/// The totals of one look at the network interfaces of a speaker: the radio ones (`ath*` and `ap*`, or `ra*` and `apcli*` on
+/// speakers with another make of radio) and the cable (`eth*`). The loopback is left out. The bridge (`br0`) is used only for
+/// the traffic of a speaker whose own links count nothing at all (a Sub Mini), and never for errors: it counts every
+/// broadcast frame that all speakers ignore as "dropped", which is not loss on the radio.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Counters {
-    /// Bytes and packets that came in and went out over the radio or cable that carries the music (`ath*` and `eth*`).
+    /// Bytes and packets that came in and went out over the radio or cable that carries the music (`ath*`, `ra*`, `apcli*`
+    /// and `eth*`), or over the bridge when `bridge_only`.
     pub rx_bytes: u64,
     pub tx_bytes: u64,
     pub rx_packets: u64,
@@ -30,6 +32,16 @@ pub struct Counters {
     /// Errors and drops on every radio and cable interface.
     pub errors: u64,
     pub dropped: u64,
+    /// The links of the speaker count no traffic at all, so the traffic is that of the bridge. Zero errors and drops then
+    /// mean nothing: they come from links that do not count.
+    pub bridge_only: bool,
+}
+
+impl Counters {
+    /// The errors and drops are those of links that count nothing, and there are none: that is no proof of none.
+    pub fn losses_unknown(&self) -> bool {
+        self.bridge_only && self.errors == 0 && self.dropped == 0
+    }
 }
 
 /// How a speaker is joined to the network, in the speaker's own words.
@@ -79,6 +91,31 @@ fn number_after(line: &str, key: &str) -> Option<Option<u64>> {
     Some(digits.parse().ok())
 }
 
+/// What an interface of a speaker is to us.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Interface {
+    /// Carries the music: its traffic, errors and drops count.
+    Link,
+    /// A radio whose traffic is not the music (`ap0`): its errors and drops count.
+    ErrorsOnly,
+    Bridge,
+}
+
+impl Interface {
+    fn of(name: &str) -> Option<Interface> {
+        let numbered = |kind: &str| name.strip_prefix(kind).is_some_and(|n| n.starts_with(|c: char| c.is_ascii_digit()));
+        if name.starts_with("ath") || name.starts_with("eth") || numbered("ra") || numbered("apcli") {
+            Some(Interface::Link)
+        } else if name.starts_with("ap") {
+            Some(Interface::ErrorsOnly)
+        } else if name == "br0" {
+            Some(Interface::Bridge)
+        } else {
+            None
+        }
+    }
+}
+
 /// The counters in the text of `ifconfig`, which the speaker gives on its support page. Only the numbers named here are read.
 /// None when no interface of interest is there with its numbers, or when one of its numbers is not a number (the page is
 /// not what we expect, so nothing is made up).
@@ -94,44 +131,51 @@ pub fn parse_ifconfig(page: &str) -> Option<Counters> {
     };
     let text = text.trim_start_matches("<![CDATA[");
     let mut c = Counters::default();
+    let mut bridge = Counters { bridge_only: true, ..Counters::default() };
     let mut seen = false;
-    // what the current block is: (counts traffic, counts errors)
-    let mut kind: Option<(bool, bool)> = None;
+    // what the current block is
+    let mut kind: Option<Interface> = None;
     for line in text.lines() {
         if line.trim().is_empty() {
             continue;
         }
         if !line.starts_with(char::is_whitespace) {
             let name = line.split_whitespace().next().unwrap_or("").trim_end_matches(':');
-            kind = if name.starts_with("ath") || name.starts_with("eth") {
-                Some((true, true))
-            } else if name.starts_with("ap") {
-                Some((false, true))
-            } else {
-                None
-            };
+            kind = Interface::of(name);
             continue;
         }
-        let Some((traffic, errors)) = kind else { continue };
+        let Some(kind) = kind else { continue };
+        // where the traffic of this block goes
+        let traffic = match kind {
+            Interface::Link => Some(&mut c),
+            Interface::Bridge => Some(&mut bridge),
+            Interface::ErrorsOnly => None,
+        };
         let line = line.trim();
         let side = |key: &str| number_after(line, key);
         if line.starts_with("RX packets:") || line.starts_with("TX packets:") {
             let rx = line.starts_with("RX");
             let (p, e, d) = (side("packets:")?, side("errors:")?, side("dropped:")?);
             let (p, e, d) = (p?, e?, d?);
-            seen = true;
-            if traffic {
-                if rx { c.rx_packets = c.rx_packets.checked_add(p)? } else { c.tx_packets = c.tx_packets.checked_add(p)? }
+            if let Some(t) = traffic {
+                if rx { t.rx_packets = t.rx_packets.checked_add(p)? } else { t.tx_packets = t.tx_packets.checked_add(p)? }
             }
-            if errors {
+            if kind != Interface::Bridge {
+                seen = true;
                 c.errors = c.errors.checked_add(e)?;
                 c.dropped = c.dropped.checked_add(d)?;
             }
-        } else if line.starts_with("RX bytes:") && traffic {
-            let (rx, tx) = (side("RX bytes:")?, side("TX bytes:")?);
-            c.rx_bytes = c.rx_bytes.checked_add(rx?)?;
-            c.tx_bytes = c.tx_bytes.checked_add(tx?)?;
+        } else if line.starts_with("RX bytes:") {
+            if let Some(t) = traffic {
+                let (rx, tx) = (side("RX bytes:")?, side("TX bytes:")?);
+                t.rx_bytes = t.rx_bytes.checked_add(rx?)?;
+                t.tx_bytes = t.tx_bytes.checked_add(tx?)?;
+            }
         }
+    }
+    let carried = |x: &Counters| x.rx_packets > 0 || x.tx_packets > 0;
+    if !carried(&c) && carried(&bridge) {
+        c = Counters { errors: c.errors, dropped: c.dropped, ..bridge };
     }
     seen.then_some(c)
 }
@@ -323,7 +367,8 @@ pub fn traffic_between(a: &Counters, b: &Counters, seconds: f64) -> Counted<Traf
         return Counted::Restarted;
     }
     // too short a time gives rates that mean nothing
-    if seconds.is_nan() || seconds < 1.0 {
+    // the links began to count between the looks: the two totals are of different things
+    if seconds.is_nan() || seconds < 1.0 || a.bridge_only != b.bridge_only {
         return Counted::Unknown;
     }
     let mbit = |n: u64| n as f64 * 8.0 / seconds / 1_000_000.0;
@@ -333,26 +378,32 @@ pub fn traffic_between(a: &Counters, b: &Counters, seconds: f64) -> Counted<Traf
 /// Did the speaker start counting again between two looks? It is a fact about its whole counter page: if any of the
 /// counters went down, none of the differences between the two looks can be trusted, so traffic and losses both leave them out.
 pub fn counting_restarted(a: &Counters, b: &Counters) -> bool {
+    if a.bridge_only != b.bridge_only {
+        // links that had counted and now stand at zero started again; the totals of a bridge and of links can't be compared
+        let had_counted = a.rx_packets > 0 || a.tx_packets > 0;
+        return (b.bridge_only && had_counted) || b.errors < a.errors || b.dropped < a.dropped;
+    }
     b.rx_bytes < a.rx_bytes || b.tx_bytes < a.tx_bytes || b.rx_packets < a.rx_packets || b.tx_packets < a.tx_packets || b.errors < a.errors || b.dropped < a.dropped
 }
 
-/// Errors and drops that came between two looks, or that the counting started again.
+/// Errors and drops that came between two looks, or that the counting started again. None seen on links that count
+/// nothing is not known, and never "none".
 pub fn losses_between(a: &Counters, b: &Counters) -> Counted<Losses> {
     if counting_restarted(a, b) {
-        Counted::Restarted
-    } else {
-        Counted::Value(Losses { errors: b.errors - a.errors, dropped: b.dropped - a.dropped })
+        return Counted::Restarted;
     }
+    let l = Losses { errors: b.errors - a.errors, dropped: b.dropped - a.dropped };
+    if b.bridge_only && l == (Losses { errors: 0, dropped: 0 }) { Counted::Unknown } else { Counted::Value(l) }
 }
 
-/// Radio errors that came between two looks, or that the counting started again. `counters_restarted`: the speaker's
-/// counters went down, so a difference between the two numbers means nothing. The number can also go down on its own
-/// (the page says "since last reading/reset"): that leaves out this figure only.
+/// Radio errors that came between two looks. The speaker sets this number to zero every time the page is read ("since last
+/// reading/reset"), so the second number already is the count since the first look, and never a difference. Without a first
+/// look nobody knows since when it counts. `counters_restarted`: the speaker's counters went down, so it did not count
+/// all the time between the looks.
 pub fn phy_between(a: Option<u64>, b: Option<u64>, counters_restarted: bool) -> Counted<u64> {
     match (a, b) {
         (Some(_), Some(_)) if counters_restarted => Counted::Restarted,
-        (Some(a), Some(b)) if b >= a => Counted::Value(b - a),
-        (Some(_), Some(_)) => Counted::Restarted,
+        (Some(_), Some(b)) => Counted::Value(b),
         _ => Counted::Unknown,
     }
 }
@@ -461,6 +512,7 @@ impl Stats {
         match &self.losses {
             Counted::Value(l) if l.errors == 0 && l.dropped == 0 => out.push(msg!("nerds-losses-none")),
             Counted::Value(l) => out.push(msg!("nerds-losses", errors = n(l.errors), dropped = n(l.dropped))),
+            Counted::Unknown if self.totals.is_some_and(|t| t.bridge_only) => out.push(msg!("nerds-losses-not-counted")),
             _ => {}
         }
         if let Counted::Value(p) = &self.phy_errors {
@@ -468,7 +520,11 @@ impl Stats {
         }
         if let Some(t) = &self.totals {
             let gb = |bytes: u64| format!("{:.1}", bytes as f64 / 1e9);
-            out.push(msg!("nerds-totals", inbound = gb(t.rx_bytes), outbound = gb(t.tx_bytes), errors = n(t.errors), dropped = n(t.dropped)));
+            out.push(if t.losses_unknown() {
+                msg!("nerds-totals-traffic", inbound = gb(t.rx_bytes), outbound = gb(t.tx_bytes))
+            } else {
+                msg!("nerds-totals", inbound = gb(t.rx_bytes), outbound = gb(t.tx_bytes), errors = n(t.errors), dropped = n(t.dropped))
+            });
         }
         if self.restarted() {
             out.push(msg!("nerds-restarted"));
@@ -575,7 +631,69 @@ lo        Link encap:Local Loopback
     }
 
     fn c(rx: u64, tx: u64, rp: u64, tp: u64, e: u64, d: u64) -> Counters {
-        Counters { rx_bytes: rx, tx_bytes: tx, rx_packets: rp, tx_packets: tp, errors: e, dropped: d }
+        Counters { rx_bytes: rx, tx_bytes: tx, rx_packets: rp, tx_packets: tp, errors: e, dropped: d, bridge_only: false }
+    }
+
+    /// One block of the page, with the same number of packets and bytes in and out.
+    fn block(name: &str, count: u64, errors: u64, dropped: u64) -> String {
+        format!("{name}  Link encap:Ethernet\n  RX packets:{count} errors:{errors} dropped:{dropped} overruns:0 frame:0\n  TX packets:{count} errors:0 dropped:0 overruns:0 carrier:0\n  RX bytes:{count} (x)  TX bytes:{count} (x)\n\n")
+    }
+
+    #[test]
+    fn a_soundbar_with_another_make_of_radio_counts_its_own_links_and_not_the_bridge() {
+        // an Arc of the first generation: everything comes in over apcli0
+        let page = [block("apcli0", 64, 0, 1), block("ath0", 0, 0, 0), block("br0", 74, 0, 900), block("eth0", 0, 0, 0), block("ra0", 5, 313, 0), block("ra1", 7, 0, 2)].concat();
+        assert_eq!(parse_ifconfig(&page), Some(c(76, 76, 76, 76, 313, 3)));
+        // names that only look like those are not links
+        assert_eq!(parse_ifconfig(&block("radio", 9, 9, 9)), None);
+        assert_eq!(parse_ifconfig(&[block("ath0", 1, 0, 0), block("apclix", 9, 4, 0)].concat()), Some(c(1, 1, 1, 1, 4, 0)));
+    }
+
+    #[test]
+    fn a_speaker_whose_links_count_nothing_gives_the_traffic_of_the_bridge_and_no_word_on_errors() {
+        // a Sub Mini
+        let page = |count, errors| [block("ath0", 0, 0, 0), block("br0", count, 0, 900), block("eth0", 0, 0, 0), block("ra0", 0, errors, 0)].concat();
+        let a = parse_ifconfig(&page(100, 0)).unwrap();
+        let b = parse_ifconfig(&page(136, 0)).unwrap();
+        assert_eq!(a, Counters { bridge_only: true, ..c(100, 100, 100, 100, 0, 0) }, "and not the drops of the bridge");
+        assert_eq!(traffic_between(&a, &b, 10.0).value().map(|t| t.in_packets), Some(3.6));
+        assert_eq!(losses_between(&a, &b), Counted::Unknown);
+        assert!(b.losses_unknown());
+        // an error that a link does count is said
+        let hurt = parse_ifconfig(&page(136, 2)).unwrap();
+        assert_eq!(losses_between(&a, &hurt), Counted::Value(Losses { errors: 2, dropped: 0 }));
+        assert!(!hurt.losses_unknown());
+        // a restart is still one
+        assert_eq!((losses_between(&b, &a), traffic_between(&b, &a, 10.0)), (Counted::Restarted, Counted::Restarted));
+    }
+
+    #[test]
+    fn the_bridge_and_the_links_are_never_compared_with_each_other() {
+        let bridge = Counters { bridge_only: true, ..c(1000, 1000, 100, 100, 0, 0) };
+        // the links began to count: no rate from two different things, and what they counted is of this window
+        let links = c(10, 10, 1, 1, 0, 0);
+        assert!(!counting_restarted(&bridge, &links));
+        assert_eq!(traffic_between(&bridge, &links, 10.0), Counted::Unknown);
+        assert_eq!(losses_between(&bridge, &links), Counted::Value(Losses { errors: 0, dropped: 0 }));
+        assert!(counting_restarted(&Counters { errors: 3, ..bridge }, &links));
+        assert!(counting_restarted(&Counters { dropped: 3, ..bridge }, &links));
+        // links that had counted and now stand at zero started again, also when the bridge has the higher number
+        assert_eq!((traffic_between(&links, &bridge, 10.0), losses_between(&links, &bridge)), (Counted::Restarted, Counted::Restarted));
+        // nothing had counted yet at the first look: no restart, and no rate
+        let idle = c(0, 0, 0, 0, 0, 0);
+        assert!(!counting_restarted(&idle, &bridge));
+        assert_eq!((traffic_between(&idle, &bridge, 10.0), losses_between(&idle, &bridge)), (Counted::Unknown, Counted::Unknown));
+    }
+
+    #[test]
+    fn a_bridge_or_a_link_that_only_sends_or_only_receives_has_traffic() {
+        let one_way = |name: &str, rx: u64, tx: u64| format!("{name}  Link\n  RX packets:{rx} errors:0 dropped:0\n  TX packets:{tx} errors:0 dropped:0\n  RX bytes:{rx} (x)  TX bytes:{tx} (x)\n");
+        for (rx, tx) in [(5, 0), (0, 5)] {
+            let bridge = parse_ifconfig(&(one_way("ath0", 0, 0) + &one_way("br0", rx, tx))).unwrap();
+            assert_eq!(bridge, Counters { bridge_only: true, ..c(rx, tx, rx, tx, 0, 0) });
+            let link = parse_ifconfig(&(one_way("ath0", rx, tx) + &one_way("br0", 9, 9))).unwrap();
+            assert_eq!(link, c(rx, tx, rx, tx, 0, 0));
+        }
     }
 
     #[test]
@@ -595,10 +713,13 @@ lo        Link encap:Local Loopback
         assert_eq!(losses_between(&a, &c(1000, 1000, 10, 10, 4, 5)), Counted::Restarted);
         assert_eq!(losses_between(&a, &c(1000, 1000, 10, 10, 5, 4)), Counted::Restarted);
         assert_eq!(losses_between(&a, &c(1000, 1000, 10, 10, 7, 5)), Counted::Value(Losses { errors: 2, dropped: 0 }));
-        assert_eq!(phy_between(Some(9), Some(3), false), Counted::Restarted);
-        assert_eq!(phy_between(Some(3), Some(9), false), Counted::Value(6));
+        // the radio number starts from zero at every read: the second one is the count, higher or lower than the first
+        assert_eq!(phy_between(Some(252), Some(3), false), Counted::Value(3));
+        assert_eq!(phy_between(Some(3), Some(9), false), Counted::Value(9));
+        assert_eq!(phy_between(Some(252), Some(0), false), Counted::Value(0));
         assert_eq!(phy_between(None, Some(9), false), Counted::Unknown);
-        // when the counters restarted, a difference between the two radio numbers means nothing, even a rise
+        assert_eq!(phy_between(Some(9), None, false), Counted::Unknown);
+        // when the counters restarted, it did not count the whole time
         assert_eq!(phy_between(Some(3), Some(9), true), Counted::Restarted);
         assert_eq!(phy_between(None, Some(9), true), Counted::Unknown);
     }

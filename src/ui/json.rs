@@ -284,7 +284,8 @@ struct NerdsSpeaker {
     dropped: Option<u64>,
     /// Signals the radio heard and could not make out between the two looks. Not a fault on its own, so not in the verdict.
     phy_errors: Option<u64>,
-    /// Everything since the speaker started counting, over the radio and the cable. Null when there is no number.
+    /// Everything since the speaker started counting, over the radio and the cable. Null when there is no number. The two
+    /// about errors are also null when the links of the speaker count nothing and only its bridge has traffic.
     total_in_bytes: Option<u64>,
     total_out_bytes: Option<u64>,
     total_errors: Option<u64>,
@@ -352,8 +353,8 @@ pub fn nerds(r: &crate::domain::nerds::Report) -> String {
                 phy_errors: s.phy_errors.value().copied(),
                 total_in_bytes: s.totals.map(|t| t.rx_bytes),
                 total_out_bytes: s.totals.map(|t| t.tx_bytes),
-                total_errors: s.totals.map(|t| t.errors),
-                total_dropped: s.totals.map(|t| t.dropped),
+                total_errors: s.totals.filter(|t| !t.losses_unknown()).map(|t| t.errors),
+                total_dropped: s.totals.filter(|t| !t.losses_unknown()).map(|t| t.dropped),
                 counting_restarted: s.restarted(),
                 answers_asked: s.answers.asked,
                 answers_missed: s.answers.missed,
@@ -2889,7 +2890,7 @@ mod tests {
                 radio: Some(Radio { mode: Some(Mode::Station), channel: Some(36), own_channel: Some(136), noise_dbm: Some(-95), phy_errors: Some(70) }),
                 traffic: Counted::Value(Traffic { in_mbit: 0.123456, out_mbit: 7.896543, in_packets: 50.4, out_packets: 1060.126 }),
                 losses: Counted::Value(Losses { errors, dropped }),
-                totals: Some(Counters { rx_bytes: 2_000_000_000, tx_bytes: 284_000_000_000, rx_packets: 9, tx_packets: 9, errors: 11, dropped: 700 }),
+                totals: Some(Counters { rx_bytes: 2_000_000_000, tx_bytes: 284_000_000_000, rx_packets: 9, tx_packets: 9, errors: 11, dropped: 700, bridge_only: false }),
                 phy_errors: Counted::Value(63),
                 answers,
             }
