@@ -60,6 +60,7 @@ The window is rebuilt around a player that stays in view with tabs under it, and
 - **A fade in on music that already plays** no longer stays above a volume limit that is lowered at that moment.
 - **A restore** that stops after adding an alarm the speaker gave no number for removes that one alarm, or names it so you can remove it yourself. A scene you deleted after the preview is not brought back by the yes. Two sonostune programs that change the rules at once now take turns, and the history of the window and the service no longer loses entries.
 - **An NFC tag that is not blank is never formatted** in the Android test build. A tag with no message is used only when the app can see that it is empty, and otherwise the message says to use an NTAG.
+- **On Linux, a message from another program on the same computer** could cut sonostune off from the desktop (the tray, the media keys, screen readers) or use up its memory. The packages that had this fault (zbus and zvariant) are updated to the versions that fix it.
 
 ### Smaller changes
 
