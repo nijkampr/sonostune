@@ -197,7 +197,10 @@ pub fn parse_radio(page: &str) -> Option<Radio> {
             }
         } else if let Some(at) = line.find("IEEE channel:") {
             if let Some(Some(n)) = number_after(&line[at..], "IEEE channel:").map(|n| n.and_then(|n| u32::try_from(n).ok())) {
-                channels.push(n);
+                // a speaker without a second channel can say 0 for it, and no channel is 0
+                if n != 0 {
+                    channels.push(n);
+                }
             }
         } else if let Some(rest) = line.strip_prefix("Noise Floor:") {
             // unused chains say 0, and 0 dBm is not a noise floor
@@ -626,6 +629,13 @@ lo        Link encap:Local Loopback
         assert_eq!(r.phy_errors, Some(7));
         let sat = parse_radio("Mode: INFRA (satellite)\nIEEE channel: 136\nIEEE channel: 136\nNoise Floor:  0 dBm\n").unwrap();
         assert_eq!((sat.mode, sat.channel, sat.own_channel, sat.noise_dbm), (Some(Mode::Satellite), Some(136), None, None));
+        // an Arc of the first generation has no second channel and says 0 for it: 0 is not a channel
+        let arc = parse_radio("Mode: INFRA (station)\nOperating on channel 2412\n   IEEE channel: 1\nHome channel is 2412\n   IEEE channel: 1\nHT Channel is 0\n   IEEE channel: 0\nHT AP mode: on\n").unwrap();
+        assert_eq!((arc.mode, arc.channel, arc.own_channel), (Some(Mode::Station), Some(1), None));
+        // a 0 is passed over wherever it stands, and never hides a real channel
+        let zero_first = parse_radio("IEEE channel: 0\nIEEE channel: 36\nIEEE channel: 0\nIEEE channel: 136\n").unwrap();
+        assert_eq!((zero_first.channel, zero_first.own_channel), (Some(36), Some(136)));
+        assert_eq!(parse_radio("IEEE channel: 0\n"), None);
         assert_eq!(parse_radio("nothing we know\nRX Stats RSSI AVG 0\n"), None);
         assert_eq!(parse_radio(""), None);
     }
