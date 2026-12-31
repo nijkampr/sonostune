@@ -13,7 +13,7 @@ use super::ports::{Described, Searched, Survey, MediaServer, Servers, Probe, Web
 use crate::domain::auto::AutoFile;
 use crate::domain::musicserver::{Listing, Node, Server};
 use crate::domain::note::Note;
-use crate::domain::setting::MusicMode;
+use crate::domain::setting::{Distance, MusicMode};
 use crate::domain::tracklist::{QueueEntry, TrackInfo};
 use crate::domain::*;
 use crate::R;
@@ -299,7 +299,13 @@ impl FakeSpeaker {
             s.caps.sub = false;
             s.caps.surrounds = false;
             (s.surrounds_on, s.music_mode, s.music_surround) = (None, None, None);
+            (s.left_rear, s.right_rear) = (None, None);
         });
+        self
+    }
+    /// A bar whose rear speakers say how far they are from the seat (the plain fake does not, like a bar that refuses the question).
+    pub fn with_rear_distances(self, left: Distance, right: Distance) -> Self {
+        self.edit(|s| (s.left_rear, s.right_rear) = (Some(left), Some(right)));
         self
     }
     /// A speaker whose volume is set to fixed, like a Port or an Amp can be: it ignores every volume command.
@@ -1412,6 +1418,8 @@ impl Speaker for FakeSpeaker {
             (Setting::MusicSurround, Value::Level(v)) if st.music_surround.is_some() => st.music_surround = Some(v),
             (Setting::AudioDelay, Value::Level(v)) if st.audio_delay.is_some() => st.audio_delay = Some(v),
             (Setting::Crossover, Value::Level(v)) if st.crossover.is_some() => st.crossover = Some(v),
+            (Setting::LeftRearDistance, Value::Distance(d)) if st.left_rear.is_some() => st.left_rear = Some(d),
+            (Setting::RightRearDistance, Value::Distance(d)) if st.right_rear.is_some() => st.right_rear = Some(d),
             (Setting::Loudness, Value::On(b)) => st.loudness = b,
             (Setting::Night, Value::On(b)) => st.night = b,
             (Setting::Light, Value::On(b)) => st.light = Some(b),

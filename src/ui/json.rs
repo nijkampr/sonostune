@@ -906,6 +906,8 @@ struct Status {
     music_surround_mode: Option<&'static str>,
     music_surround: Option<i64>,
     audio_delay: Option<i64>,
+    left_rear_distance: Option<&'static str>,
+    right_rear_distance: Option<&'static str>,
     sub_crossover_hz: Option<i64>,
     status_light: Option<bool>,
     touch_lock: Option<bool>,
@@ -949,6 +951,8 @@ pub fn status(p: &Player, st: &State) -> String {
         music_surround_mode: st.music_mode.filter(|_| st.supports(Setting::MusicMode)).map(|m| m.word()),
         music_surround: st.music_surround.filter(|_| st.supports(Setting::MusicSurround)),
         audio_delay: st.audio_delay.filter(|_| st.supports(Setting::AudioDelay)),
+        left_rear_distance: st.left_rear.filter(|_| st.supports(Setting::LeftRearDistance)).map(|d| d.word()),
+        right_rear_distance: st.right_rear.filter(|_| st.supports(Setting::RightRearDistance)).map(|d| d.word()),
         sub_crossover_hz: st.crossover.filter(|_| st.supports(Setting::Crossover)),
         status_light: st.light,
         touch_lock: st.lock,
@@ -986,6 +990,8 @@ pub fn setting_name(s: Setting) -> &'static str {
         Setting::MusicSurround => "music_surround",
         Setting::AudioDelay => "audio_delay",
         Setting::Crossover => "sub_crossover_hz",
+        Setting::LeftRearDistance => "left_rear_distance",
+        Setting::RightRearDistance => "right_rear_distance",
     }
 }
 
@@ -1018,6 +1024,7 @@ pub fn setting(s: Setting, st: &State) -> String {
         Value::Speech(w) => Some(Shown::Word(w.word())),
         Value::TvVolume(n) => n.map(Shown::Number),
         Value::MusicMode(m) => Some(Shown::Word(m.word())),
+        Value::Distance(d) => Some(Shown::Word(d.word())),
     });
     let message = value.is_none().then(|| msg!("json-speaker-no-say"));
     line(OneSetting { setting: name, available: true, value, message })
@@ -2279,7 +2286,7 @@ mod tests {
         let sp = FakeSpeaker::new();
         assert_eq!(
             status(sp.player(), &sp.read().unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"atmos_why":null,"transport":"playing","now_playing":"TV"}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":12,"muted":false,"bass":1,"treble":0,"sub":4,"surround":0,"height":2,"loudness":true,"night_sound":false,"speech_enhancement":"off","surrounds_on":true,"music_surround_mode":"ambient","music_surround":0,"audio_delay":0,"left_rear_distance":null,"right_rear_distance":null,"sub_crossover_hz":null,"status_light":false,"touch_lock":false,"trueplay":"on","tv_input":{"code":0,"name":"No input connected","family":"silent"},"atmos_why":null,"transport":"playing","now_playing":"TV"}"#
         );
         sp.edit(|s| {
             s.caps = Capabilities { sub: false, surrounds: false, height: false, tv: false, line_in: true, fixed_volume: false };
@@ -2293,7 +2300,7 @@ mod tests {
         });
         assert_eq!(
             status(sp.player(), &sp.read().unwrap()),
-            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"surrounds_on":null,"music_surround_mode":null,"music_surround":null,"audio_delay":null,"sub_crossover_hz":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"atmos_why":null,"transport":null,"now_playing":null}"#
+            r#"{"version":1,"room":"Fake Room","address":"192.0.2.49","volume":0,"muted":true,"bass":1,"treble":0,"sub":null,"surround":null,"height":null,"loudness":true,"night_sound":null,"speech_enhancement":null,"surrounds_on":null,"music_surround_mode":null,"music_surround":null,"audio_delay":null,"left_rear_distance":null,"right_rear_distance":null,"sub_crossover_hz":null,"status_light":null,"touch_lock":null,"trueplay":"not_tuned","tv_input":null,"atmos_why":null,"transport":null,"now_playing":null}"#
         );
     }
 
@@ -2413,6 +2420,26 @@ mod tests {
         let v: serde_json::Value = serde_json::from_str(&status(plain.player(), &st)).unwrap();
         assert!(v["surrounds_on"].is_null() && v["music_surround"].is_null() && v["sub_crossover_hz"].is_null());
         assert_eq!(v["audio_delay"], 0, "it is still a soundbar with a TV input");
+    }
+
+    #[test]
+    fn the_rear_distances_are_words_and_null_when_the_bar_did_not_say() {
+        let sp = FakeSpeaker::new();
+        let st = sp.read().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &st)).unwrap();
+        assert!(v["left_rear_distance"].is_null() && v["right_rear_distance"].is_null());
+        let out: serde_json::Value = serde_json::from_str(&setting(Setting::LeftRearDistance, &st)).unwrap();
+        assert_eq!((&out["setting"], &out["available"], &out["value"]), (&"left_rear_distance".into(), &false.into(), &serde_json::Value::Null));
+        assert!(out["message"].as_str().unwrap().contains("did not give a usable value"), "{out}");
+        let sp = FakeSpeaker::new().with_rear_distances(crate::domain::setting::Distance::Far, crate::domain::setting::Distance::Near);
+        let st = sp.read().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &st)).unwrap();
+        assert_eq!((&v["left_rear_distance"], &v["right_rear_distance"]), (&"far".into(), &"near".into()));
+        assert_eq!(setting(Setting::RightRearDistance, &st), r#"{"version":1,"setting":"right_rear_distance","available":true,"value":"near","message":null}"#);
+        // a bar without rear speakers shows neither, even if a value is left in the state
+        sp.edit(|s| s.caps.surrounds = false);
+        let v: serde_json::Value = serde_json::from_str(&status(sp.player(), &sp.read().unwrap())).unwrap();
+        assert!(v["left_rear_distance"].is_null() && v["right_rear_distance"].is_null());
     }
 
     #[test]

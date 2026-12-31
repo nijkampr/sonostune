@@ -3081,6 +3081,17 @@ mod tests {
     }
 
     #[test]
+    fn the_rear_distances_are_kept_as_words_and_a_step_that_is_not_one_is_skipped() {
+        use crate::domain::setting::Distance;
+        let sound = vec![(Setting::LeftRearDistance, Value::Distance(Distance::Far)), (Setting::RightRearDistance, Value::Distance(Distance::Near))];
+        let txt = to_text(&sound);
+        assert_eq!(txt, "leftrear=far\nrightrear=near\n");
+        assert_eq!(from_text(&txt), sound);
+        assert_eq!(from_text("leftrear=1\nrightrear=middle\n"), vec![(Setting::LeftRearDistance, Value::Distance(Distance::Middle)), (Setting::RightRearDistance, Value::Distance(Distance::Middle))]);
+        assert_eq!(from_text("leftrear=3\nrightrear=-1\nleftrear=close\n"), vec![], "never pulled to a step");
+    }
+
+    #[test]
     fn the_folder_follows_each_platforms_custom() {
         let env = |pairs: &'static [(&'static str, &'static str)]| {
             move |k: &str| pairs.iter().find(|(n, _)| *n == k).map(|(_, v)| OsString::from(v))

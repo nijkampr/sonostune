@@ -30,6 +30,10 @@ pub enum Setting {
     AudioDelay,
     /// The frequency below which a Sonos Amp sends sound to the sub, in Hz.
     Crossover,
+    /// How far the left rear speaker is from where you sit: one of three steps.
+    LeftRearDistance,
+    /// The same for the right rear speaker.
+    RightRearDistance,
 }
 
 /// What kind of value a setting takes.
@@ -42,6 +46,8 @@ pub enum Kind {
     TvVolume,
     /// Surround for music: ambient or full.
     MusicMode,
+    /// How far a rear speaker is from where you sit: far, middle or near.
+    Distance,
 }
 
 /// Hardware a setting only makes sense with.
@@ -82,6 +88,19 @@ pub enum Value {
     Speech(Speech),
     TvVolume(Option<i64>),
     MusicMode(MusicMode),
+    Distance(Distance),
+}
+
+/// How far a rear speaker is from where you sit, the three steps of "Surround distance" in the Sonos app. It is a
+/// step, not a time: how much delay a step adds is not known.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Distance {
+    /// More than 3 m (10 ft).
+    Far,
+    /// 0.6 to 3 m (2 to 10 ft).
+    Middle,
+    /// Less than 0.6 m (2 ft).
+    Near,
 }
 
 /// How the surround speakers play music: quietly at the back, or as loud as the front.
@@ -92,7 +111,7 @@ pub enum MusicMode {
 }
 
 impl Setting {
-    pub const ALL: [Setting; 18] = [
+    pub const ALL: [Setting; 20] = [
         Setting::Volume,
         Setting::Bass,
         Setting::Treble,
@@ -111,6 +130,8 @@ impl Setting {
         Setting::MusicSurround,
         Setting::AudioDelay,
         Setting::Crossover,
+        Setting::LeftRearDistance,
+        Setting::RightRearDistance,
     ];
 
     /// The word used on the command line and in profile files.
@@ -134,6 +155,8 @@ impl Setting {
             Setting::MusicSurround => "musicsurround",
             Setting::AudioDelay => "delay",
             Setting::Crossover => "crossover",
+            Setting::LeftRearDistance => "leftrear",
+            Setting::RightRearDistance => "rightrear",
         }
     }
 
@@ -151,6 +174,7 @@ impl Setting {
             Setting::Crossover => Kind::Level { min: 50, max: 110 },
             Setting::Loudness | Setting::Night | Setting::Light | Setting::Lock | Setting::Trueplay | Setting::SurroundsOn => Kind::Switch,
             Setting::MusicMode => Kind::MusicMode,
+            Setting::LeftRearDistance | Setting::RightRearDistance => Kind::Distance,
             Setting::Speech => Kind::Speech,
             Setting::TvVolume => Kind::TvVolume,
         }
@@ -159,7 +183,7 @@ impl Setting {
     /// A setting only some speakers have, believed only when the speaker gave a value inside the range.
     /// Without a read of the speaker it is never written.
     pub fn is_extra(self) -> bool {
-        matches!(self, Setting::SurroundsOn | Setting::MusicMode | Setting::MusicSurround | Setting::AudioDelay | Setting::Crossover)
+        matches!(self, Setting::SurroundsOn | Setting::MusicMode | Setting::MusicSurround | Setting::AudioDelay | Setting::Crossover | Setting::LeftRearDistance | Setting::RightRearDistance)
     }
 
     /// Is `n` a number this setting can really have? A speaker may answer a call and still say something else.
@@ -167,6 +191,7 @@ impl Setting {
         match self.kind() {
             Kind::Level { min, max } => (min..=max).contains(&n),
             Kind::MusicMode => MusicMode::from_device(n).is_some(),
+            Kind::Distance => Distance::from_device(n).is_some(),
             Kind::Switch => n == 0 || n == 1,
             _ => true,
         }
@@ -175,7 +200,7 @@ impl Setting {
     pub fn needs(self) -> Needs {
         match self {
             Setting::Sub => Needs::Sub,
-            Setting::Surround | Setting::SurroundsOn | Setting::MusicMode | Setting::MusicSurround => Needs::Surrounds,
+            Setting::Surround | Setting::SurroundsOn | Setting::MusicMode | Setting::MusicSurround | Setting::LeftRearDistance | Setting::RightRearDistance => Needs::Surrounds,
             Setting::Height => Needs::Height,
             Setting::Night | Setting::Speech | Setting::TvVolume | Setting::AudioDelay => Needs::Tv,
             Setting::Crossover => Needs::Amp,
@@ -216,6 +241,7 @@ impl Setting {
                 .map(Value::Speech)
                 .ok_or_else(|| msg!("setting-speech-bad", raw = raw)),
             Kind::MusicMode => MusicMode::parse(&t).map(Value::MusicMode).ok_or_else(|| msg!("setting-mode-bad", raw = raw)),
+            Kind::Distance => Distance::parse(&t).map(Value::Distance).ok_or_else(|| msg!("setting-distance-bad", name = self.name(), raw = raw)),
             Kind::TvVolume => match t.as_str() {
                 "off" | "variable" | "none" => Ok(Value::TvVolume(None)),
                 _ => t
@@ -398,6 +424,45 @@ impl MusicMode {
     }
 }
 
+impl Distance {
+    pub const ALL: [Distance; 3] = [Distance::Far, Distance::Middle, Distance::Near];
+
+    /// The word typed on the command line and kept in files.
+    pub fn word(self) -> &'static str {
+        match self {
+            Distance::Far => "far",
+            Distance::Middle => "middle",
+            Distance::Near => "near",
+        }
+    }
+
+    /// The word, or the speaker's own number.
+    pub fn parse(t: &str) -> Option<Distance> {
+        match t {
+            "far" | "0" => Some(Distance::Far),
+            "middle" | "1" => Some(Distance::Middle),
+            "near" | "2" => Some(Distance::Near),
+            _ => None,
+        }
+    }
+
+    /// From the speaker's number: 0 is far, 1 is middle, 2 is near. Anything else is not something we know, and is
+    /// never pulled to the nearest step.
+    pub fn from_device(n: i64) -> Option<Distance> {
+        match n {
+            0 => Some(Distance::Far),
+            1 => Some(Distance::Middle),
+            2 => Some(Distance::Near),
+            _ => None,
+        }
+    }
+
+    /// The number to write: only ever 0, 1 or 2.
+    pub fn device(self) -> i64 {
+        self as i64
+    }
+}
+
 impl Value {
     /// Speech is off in both, and the speaker keeps another level than `was` had.
     pub fn level_differs(self, was: Value) -> bool {
@@ -433,6 +498,7 @@ impl Value {
             Value::TvVolume(None) => "off".to_string(),
             Value::TvVolume(Some(n)) => n.to_string(),
             Value::MusicMode(m) => m.word().to_string(),
+            Value::Distance(d) => d.word().to_string(),
         }
     }
 
@@ -453,6 +519,7 @@ impl Value {
             Value::Speech(s) => msg!("setting-value", value = s.word()),
             Value::TvVolume(None) => msg!("setting-value", value = "off"),
             Value::MusicMode(m) => msg!("setting-value", value = m.word()),
+            Value::Distance(d) => msg!("setting-value", value = d.word()),
             other => other.text(),
         }
     }
@@ -624,6 +691,39 @@ mod tests {
         }
         assert_eq!(MusicMode::from_device(2), None);
         assert_eq!(MusicMode::from_device(-1), None);
+    }
+
+    #[test]
+    fn a_distance_is_far_middle_or_near_and_nothing_else() {
+        for (word, number, d) in [("far", 0, Distance::Far), ("middle", 1, Distance::Middle), ("near", 2, Distance::Near)] {
+            for s in [Setting::LeftRearDistance, Setting::RightRearDistance] {
+                assert_eq!(s.parse(&format!(" {} ", word.to_uppercase())), Ok(Value::Distance(d)));
+                assert_eq!(s.parse(&number.to_string()), Ok(Value::Distance(d)), "the speaker's own number is read too");
+                assert_eq!(s.parse(&Value::Distance(d).text()), Ok(Value::Distance(d)));
+            }
+            assert_eq!(Distance::from_device(number), Some(d));
+            assert_eq!(d.device(), number);
+        }
+        // never pulled to the nearest step: a number or a word outside the three is refused, with the words that work
+        for bad in ["3", "-1", "9", "close", "1.5", "", "on"] {
+            let e = Setting::LeftRearDistance.parse(bad).unwrap_err();
+            assert!(e.contains("far") && e.contains("middle") && e.contains("near") && e.contains("left rear distance"), "{bad:?}: {e}");
+        }
+        assert_eq!((Distance::from_device(3), Distance::from_device(-1), Distance::from_device(i64::MAX)), (None, None, None));
+        assert!((0..=2).all(|n| Setting::LeftRearDistance.in_range(n)) && !Setting::RightRearDistance.in_range(3) && !Setting::RightRearDistance.in_range(-1));
+    }
+
+    #[test]
+    fn the_rear_distances_are_two_extra_settings_for_a_room_with_surrounds() {
+        for s in [Setting::LeftRearDistance, Setting::RightRearDistance] {
+            assert!(s.is_extra());
+            assert_eq!(s.needs(), Needs::Surrounds);
+            assert_eq!(Setting::from_key(s.key()), Some(s));
+        }
+        assert_eq!((Setting::LeftRearDistance.key(), Setting::RightRearDistance.key()), ("leftrear", "rightrear"));
+        assert_eq!(Setting::LeftRearDistance.describe(Value::Distance(Distance::Far)), "left rear distance -> more than 3 m");
+        assert_eq!(Value::Distance(Distance::Middle).shown(), "0.6 to 3 m");
+        assert_eq!(Value::Distance(Distance::Near).shown(), "less than 0.6 m");
     }
 
     #[test]
