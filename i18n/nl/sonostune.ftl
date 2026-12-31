@@ -7663,7 +7663,7 @@ nerds-traffic = Verkeer: { $inbound } Mbit/s binnen en { $outbound } Mbit/s erui
 # Said when a speaker counted no errors and no dropped packets.
 nerds-losses-none = Fouten en verlies: geen
 # Said when a speaker gives its traffic and no usable count of errors and dropped packets.
-nerds-losses-not-counted = Fouten en verlies: deze speaker telt ze niet
+nerds-losses-not-counted = Fouten en verlies: deze speaker geeft geen betrouwbare telling
 # { $errors } and { $dropped } are whole numbers that came between the two looks.
 nerds-losses = Fouten en verlies: { $errors ->
     [one] { $errors } fout
@@ -7673,7 +7673,7 @@ nerds-losses = Fouten en verlies: { $errors ->
 nerds-phy = Verminkte signalen: { $count }
 # The totals since the speaker started counting. { $inbound } and { $outbound } are gigabytes with one decimal, { $errors } and { $dropped } whole numbers.
 nerds-totals = Sinds het begin van de telling: { $inbound } GB binnen en { $outbound } GB eruit, fouten: { $errors }, weggegooid: { $dropped }
-# The same line for a speaker that does not count errors and dropped packets. { $inbound } and { $outbound } are gigabytes with one decimal.
+# The same line for a speaker that gives no reliable count of errors and dropped packets, and has none to show. { $inbound } and { $outbound } are gigabytes with one decimal.
 nerds-totals-traffic = Sinds het begin van de telling: { $inbound } GB binnen en { $outbound } GB eruit
 # Said when a speaker's counters went down between the two looks.
 nerds-restarted = Deze speaker begon tijdens het meten opnieuw te tellen, dus een deel van de cijfers ontbreekt. Meet nog een keer.

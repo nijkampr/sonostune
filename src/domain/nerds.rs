@@ -380,7 +380,8 @@ pub fn traffic_between(a: &Counters, b: &Counters, seconds: f64) -> Counted<Traf
 pub fn counting_restarted(a: &Counters, b: &Counters) -> bool {
     if a.bridge_only != b.bridge_only {
         // links that had counted and now stand at zero started again; the totals of a bridge and of links can't be compared
-        return b.bridge_only || b.errors < a.errors || b.dropped < a.dropped;
+        let had_counted = a.rx_packets > 0 || a.tx_packets > 0;
+        return (b.bridge_only && had_counted) || b.errors < a.errors || b.dropped < a.dropped;
     }
     b.rx_bytes < a.rx_bytes || b.tx_bytes < a.tx_bytes || b.rx_packets < a.rx_packets || b.tx_packets < a.tx_packets || b.errors < a.errors || b.dropped < a.dropped
 }
@@ -678,6 +679,21 @@ lo        Link encap:Local Loopback
         assert!(counting_restarted(&Counters { dropped: 3, ..bridge }, &links));
         // links that had counted and now stand at zero started again, also when the bridge has the higher number
         assert_eq!((traffic_between(&links, &bridge, 10.0), losses_between(&links, &bridge)), (Counted::Restarted, Counted::Restarted));
+        // nothing had counted yet at the first look: no restart, and no rate
+        let idle = c(0, 0, 0, 0, 0, 0);
+        assert!(!counting_restarted(&idle, &bridge));
+        assert_eq!((traffic_between(&idle, &bridge, 10.0), losses_between(&idle, &bridge)), (Counted::Unknown, Counted::Unknown));
+    }
+
+    #[test]
+    fn a_bridge_or_a_link_that_only_sends_or_only_receives_has_traffic() {
+        let one_way = |name: &str, rx: u64, tx: u64| format!("{name}  Link\n  RX packets:{rx} errors:0 dropped:0\n  TX packets:{tx} errors:0 dropped:0\n  RX bytes:{rx} (x)  TX bytes:{tx} (x)\n");
+        for (rx, tx) in [(5, 0), (0, 5)] {
+            let bridge = parse_ifconfig(&(one_way("ath0", 0, 0) + &one_way("br0", rx, tx))).unwrap();
+            assert_eq!(bridge, Counters { bridge_only: true, ..c(rx, tx, rx, tx, 0, 0) });
+            let link = parse_ifconfig(&(one_way("ath0", rx, tx) + &one_way("br0", 9, 9))).unwrap();
+            assert_eq!(link, c(rx, tx, rx, tx, 0, 0));
+        }
     }
 
     #[test]

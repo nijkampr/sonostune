@@ -348,7 +348,7 @@ mod tests {
         let text = r.text();
         let part = text.split(&format!("\n\n{sub}\n")).nth(1).unwrap().split("\n\n").next().unwrap().to_string();
         assert!(part.contains("1.00 Mbit/s in") && part.contains("36 packets a second in"), "{text}");
-        assert!(part.contains("Errors and drops: this speaker does not count them") && !part.contains("none") && !part.contains("errors: 0"), "{text}");
+        assert!(part.contains("Errors and drops: this speaker gives no reliable count") && !part.contains("none") && !part.contains("errors: 0"), "{text}");
         assert!(part.contains("Since it started counting: 1.0 GB in and 1.0 GB out\n"), "{text}");
         let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
         let j = &json["speakers"][1];
@@ -359,7 +359,15 @@ mod tests {
         let r = run(&wire, &FakePace::new());
         assert_eq!(first_line(&r), format!("Errors seen on {sub}."));
         let text = r.text();
-        assert!(text.contains("2 errors and 0 dropped") && text.contains("errors: 2, dropped: 0") && !text.contains("does not count them"), "{text}");
+        assert!(text.contains("2 errors and 0 dropped") && text.contains("errors: 2, dropped: 0") && !text.contains("no reliable count"), "{text}");
+        // errors from before that did not grow: still not "none", and the total does not contradict the line above it
+        let wire = quiet().looks_at(SUB, vec![bridge(gb, 100, 313), bridge(gb, 460, 313)]);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.verdict(), Verdict::Partly(vec![sub.into()]));
+        let text = r.text();
+        assert!(text.contains("this speaker gives no reliable count") && text.contains("errors: 313, dropped: 0"), "{text}");
+        let json: serde_json::Value = serde_json::from_str(&crate::ui::json::nerds(&r)).unwrap();
+        assert!(json["speakers"][1]["errors"].is_null() && json["speakers"][1]["total_errors"] == 313, "{json}");
     }
 
     #[test]

@@ -7584,7 +7584,7 @@ nerds-traffic = xx: Traffic: { $inbound } Mbit/s in and { $outbound } Mbit/s out
 # Said when a speaker counted no errors and no dropped packets.
 nerds-losses-none = xx: Errors and drops: none
 # Said when a speaker gives its traffic and no usable count of errors and dropped packets.
-nerds-losses-not-counted = xx: Errors and drops: this speaker does not count them
+nerds-losses-not-counted = xx: Errors and drops: this speaker gives no reliable count
 # { $errors } and { $dropped } are whole numbers that came between the two looks.
 nerds-losses = Errors and drops: { $errors ->
     [one] xx: { $errors } error
@@ -7594,7 +7594,7 @@ nerds-losses = Errors and drops: { $errors ->
 nerds-phy = xx: Garbled signals: { $count }
 # The totals since the speaker started counting. { $inbound } and { $outbound } are gigabytes with one decimal, { $errors } and { $dropped } whole numbers.
 nerds-totals = xx: Since it started counting: { $inbound } GB in and { $outbound } GB out, errors: { $errors }, dropped: { $dropped }
-# The same line for a speaker that does not count errors and dropped packets. { $inbound } and { $outbound } are gigabytes with one decimal.
+# The same line for a speaker that gives no reliable count of errors and dropped packets, and has none to show. { $inbound } and { $outbound } are gigabytes with one decimal.
 nerds-totals-traffic = xx: Since it started counting: { $inbound } GB in and { $outbound } GB out
 # Said when a speaker's counters went down between the two looks.
 nerds-restarted = xx: This speaker started counting again during the look, so some numbers are left out. Run it again.
