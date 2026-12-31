@@ -355,6 +355,9 @@ window-setting-crossover = scheidingsfrequentie Hz
 # Hover help for two of the sliders.
 window-setting-crossover-tip = Geluid onder deze toonhoogte gaat naar de sub.
 window-setting-delay-tip = Houdt het geluid iets terug zodat het gelijkloopt met het beeld. 0 is geen vertraging en 5 is het meest.
+window-setting-left-rear = afstand links achter
+window-setting-right-rear = afstand rechts achter
+window-setting-rear-tip = Hoe ver de speaker staat van waar je zit.
 window-section-modes = standen
 window-mode-loudness = loudness
 window-mode-loudness-tip = Voller geluid in bas en hoge tonen bij laag volume.
@@ -371,6 +374,10 @@ window-mode-music-tip = Ambient houdt de surroundspeakers zacht en op de achterg
 # The two ways the surround speakers play music.
 window-music-ambient = ambient
 window-music-full = full
+# The three distances of a rear speaker from where you sit.
+window-distance-far = meer dan 3 m
+window-distance-middle = 0,6 tot 3 m
+window-distance-near = minder dan 0,6 m
 # The strengths of the speech setting, from none to the strongest.
 window-speech-off = uit
 window-speech-low = laag
@@ -1050,6 +1057,8 @@ setting-name = { $setting ->
     [musicsurround] surroundniveau voor muziek
     [delay] tv-vertraging
     [crossover] scheidingsfrequentie van de sub (Hz)
+    [leftrear] afstand links achter
+    [rightrear] afstand rechts achter
    *[tvvol] vast tv-volume
   }
 # { $name } is the name of a setting. { $min } and { $max } are numbers. { $raw } is what was typed.
@@ -1059,6 +1068,8 @@ setting-switch-bad = { $name } is on of off, maar kreeg '{ $raw }'
 setting-speech-bad = spraakverbetering is off | low | med | high | max, maar kreeg '{ $raw }'
 # ambient and full are words the person types: keep them.
 setting-mode-bad = muziek achter is ambient of full, maar kreeg '{ $raw }'
+# far, middle and near are words the person types: keep them. { $name } is the name of the setting. { $raw } is what was typed.
+setting-distance-bad = { $name } is far (meer dan 3 m), middle (0,6 tot 3 m) of near (minder dan 0,6 m), maar kreeg '{ $raw }'
 setting-tvvolume-bad = vast tv-volume wil een getal van 0 tot 100, of off, maar kreeg '{ $raw }'
 # A one-line report of a change, for example "sub -> +4". { $name } is the name of a setting and { $value } its new value.
 setting-describe = { $name } -> { $value }
@@ -1079,7 +1090,7 @@ source-label-after = { $kind ->
    *[other] { $label }
   }
 
-# A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high or max. Keep the keys.
+# A value of a setting, shown to a person. { $value } is a key the program picks: on, off, low, med, high, max, ambient, full, far, middle or near. Keep the keys.
 setting-value = { $value ->
     [on] aan
     [low] laag
@@ -1088,6 +1099,9 @@ setting-value = { $value ->
     [max] max
     [ambient] ambient
     [full] full
+    [far] meer dan 3 m
+    [middle] 0,6 tot 3 m
+    [near] minder dan 0,6 m
    *[off] uit
   }
 
@@ -3423,13 +3437,15 @@ cli-get-unknown = { $setting }: de speaker zegt het niet
 # { $said } is a whole sentence. { $command } is a command to type. Keep it exactly as it is.
 cli-undo-hint = { $said }   ({ $command } zet het terug)
 
-# A short label on the left of the lines of the status and now screens. { $name } is a key the program picks: volume, bass, treble, sub, surround, height, surrounds, music-mode, music-surround, delay, crossover, loudness, night, speech, light, lock, trueplay, tv-input, playing, source, title, artist, album, time, state, controls or art. Keep the keys and translate only the text after them. Keep each label under 10 characters if you can.
+# A short label on the left of the lines of the status and now screens. { $name } is a key the program picks: volume, bass, treble, sub, surround, height, surrounds, music-mode, music-surround, delay, crossover, left-rear, right-rear, loudness, night, speech, light, lock, trueplay, tv-input, playing, source, title, artist, album, time, state, controls or art. Keep the keys and translate only the text after them. Keep each label under 10 characters if you can.
 cli-label = { $name ->
     [surrounds] surrounds
     [music-mode] m. achter
     [music-surround] m. niveau
     [delay] tv-vertr.
     [crossover] scheiding
+    [left-rear] l. achter
+    [right-rear] r. achter
     [volume] volume
     [bass] bas
     [treble] hoge tonen

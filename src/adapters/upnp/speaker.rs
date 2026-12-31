@@ -16,7 +16,7 @@ use crate::domain::library::Page;
 use crate::domain::tracklist::QueueEntry;
 use crate::domain::now::{clean_text, clock_for_speaker};
 use crate::domain::player::source_label;
-use crate::domain::setting::MusicMode;
+use crate::domain::setting::{Distance, MusicMode};
 use crate::domain::battery::{model_may_have_battery, parse_status, Reading};
 use crate::domain::sleep;
 use crate::domain::*;
@@ -322,6 +322,17 @@ impl UpnpSpeaker {
         }
     }
 
+    /// How far a rear speaker is from the seat, as the bar says it. Anything but 0, 1 or 2 is "not given": a refusal (the
+    /// rear speakers answer 803 themselves), a reply with no number or text in it, or another number. Only a connection that
+    /// fails is an error, so one odd answer never stops the whole read.
+    fn eq_distance(&self, eqtype: &str) -> R<Option<Distance>> {
+        match self.call(RENDER, "GetEQ", &format!("<InstanceID>0</InstanceID><EQType>{eqtype}</EQType>")) {
+            Ok(b) => Ok(tag(&b, "CurrentValue").and_then(|v| v.trim().parse().ok()).and_then(Distance::from_device)),
+            Err(e) if soap_error(e.as_ref()).is_some() => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+
     /// The layout is out of date once the group changes.
     fn forget_layout(&self) {
         *self.wired.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -615,6 +626,9 @@ impl Speaker for UpnpSpeaker {
             st.surrounds_on = self.eq_in_range("SurroundEnable", Setting::SurroundsOn)?.map(|n| n == 1);
             st.music_mode = self.eq_in_range("SurroundMode", Setting::MusicMode)?.and_then(MusicMode::from_device);
             st.music_surround = self.eq_in_range("MusicSurroundLevel", Setting::MusicSurround)?;
+            // asked of the bar; the rear speakers refuse it themselves. A refusal is "not there", like the other extras.
+            st.left_rear = self.eq_distance("AudioDelayLeftRear")?;
+            st.right_rear = self.eq_distance("AudioDelayRightRear")?;
         }
         if st.caps.tv {
             st.audio_delay = self.eq_in_range("AudioDelay", Setting::AudioDelay)?;
@@ -685,6 +699,8 @@ impl Speaker for UpnpSpeaker {
             (Setting::MusicMode, Value::MusicMode(m)) => self.set_eq("SurroundMode", m.device()),
             (Setting::MusicSurround, Value::Level(v)) => self.set_eq("MusicSurroundLevel", v),
             (Setting::AudioDelay, Value::Level(v)) => self.set_eq("AudioDelay", v),
+            (Setting::LeftRearDistance, Value::Distance(d)) => self.set_eq("AudioDelayLeftRear", d.device()),
+            (Setting::RightRearDistance, Value::Distance(d)) => self.set_eq("AudioDelayRightRear", d.device()),
             (Setting::Crossover, Value::Level(v)) => self.set_eq("SubCrossover", v),
             (Setting::Speech, Value::Speech(s)) => match s.dialog_level() {
                 None => {

@@ -78,6 +78,11 @@ pub(super) fn status_lines(st: &State) -> Vec<(String, String)> {
     if let Some(n) = st.audio_delay.filter(|_| st.supports(Setting::AudioDelay)) {
         v.push((label("delay"), n.to_string()));
     }
+    for (name, setting, d) in [("left-rear", Setting::LeftRearDistance, st.left_rear), ("right-rear", Setting::RightRearDistance, st.right_rear)] {
+        if let Some(d) = d.filter(|_| st.supports(setting)) {
+            v.push((label(name), crate::domain::Value::Distance(d).shown()));
+        }
+    }
     if let Some(n) = st.crossover.filter(|_| st.supports(Setting::Crossover)) {
         v.push((label("crossover"), format!("{n} Hz")));
     }

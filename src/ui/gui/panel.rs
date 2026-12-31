@@ -71,7 +71,7 @@ use crate::app::ports::Served;
 use crate::ui::backup::{new_file_in, read as read_backup, House};
 use crate::domain::strip::{show_read_problem, Status};
 use crate::domain::auto::{AutoFile, Trigger};
-use crate::domain::setting::MusicMode;
+use crate::domain::setting::{Distance, MusicMode};
 use crate::domain::{profile, Family, Kind, Player, Setting, Speech, State, Trueplay, Value};
 
 /// Minutes after midnight on the phone's (or computer's) own clock.
@@ -4896,6 +4896,26 @@ impl Session {
                 }
             }
         }
+        // how far each rear speaker is from where you sit: only when the bar said so
+        for setting in [Setting::LeftRearDistance, Setting::RightRearDistance] {
+            let now = match setting {
+                Setting::LeftRearDistance => self.mirror.left_rear,
+                _ => self.mirror.right_rear,
+            };
+            let Some(now) = now.filter(|_| self.mirror.supports(setting)) else { continue };
+            ui.add_space(6.0);
+            let labels: Vec<String> = Distance::ALL.iter().map(|o| distance_label(*o)).collect();
+            let at = Distance::ALL.iter().position(|o| *o == now).unwrap_or(0);
+            if let Some(i) = phone_widgets::choices_tip(ui, &setting_label(setting), &labels, at, &msg!("window-setting-rear-tip")) {
+                if Distance::ALL[i] != now {
+                    match setting {
+                        Setting::LeftRearDistance => self.mirror.left_rear = Some(Distance::ALL[i]),
+                        _ => self.mirror.right_rear = Some(Distance::ALL[i]),
+                    }
+                    self.edit(setting, Value::Distance(Distance::ALL[i]));
+                }
+            }
+        }
         if tv {
             ui.add_space(6.0);
             let labels: Vec<String> = Speech::ALL.iter().map(|o| speech_label(*o)).collect();
@@ -6365,6 +6385,8 @@ fn setting_label(s: Setting) -> String {
         Setting::MusicSurround => msg!("window-setting-music-surround"),
         Setting::AudioDelay => msg!("window-setting-delay"),
         Setting::Crossover => msg!("window-setting-crossover"),
+        Setting::LeftRearDistance => msg!("window-setting-left-rear"),
+        Setting::RightRearDistance => msg!("window-setting-right-rear"),
         // the window shows no slider for the others
         other => other.key().to_string(),
     }
@@ -6384,6 +6406,15 @@ fn music_mode_label(m: MusicMode) -> String {
     match m {
         MusicMode::Ambient => msg!("window-music-ambient"),
         MusicMode::Full => msg!("window-music-full"),
+    }
+}
+
+/// One step of how far a rear speaker is from where you sit.
+fn distance_label(d: Distance) -> String {
+    match d {
+        Distance::Far => msg!("window-distance-far"),
+        Distance::Middle => msg!("window-distance-middle"),
+        Distance::Near => msg!("window-distance-near"),
     }
 }
 
@@ -8018,6 +8049,9 @@ mod tests {
             for (s, word) in [(Setting::MusicSurround, "music surround level"), (Setting::AudioDelay, "TV delay"), (Setting::Crossover, "crossover Hz")] {
                 assert_eq!(setting_label(s), format!("xx: {word}"));
             }
+            assert_eq!((setting_label(Setting::LeftRearDistance), setting_label(Setting::RightRearDistance)), ("xx: left rear distance".to_string(), "xx: right rear distance".to_string()));
+            assert_eq!(Distance::ALL.map(distance_label), ["xx: more than 3 m", "xx: 0.6 to 3 m", "xx: less than 0.6 m"]);
+            assert_eq!(msg!("window-setting-rear-tip"), "xx: How far the speaker is from where you sit.");
             assert_eq!(setting_tip(Setting::Crossover).unwrap(), "xx: Sounds below this pitch go to the sub.");
             assert!(setting_tip(Setting::AudioDelay).unwrap().starts_with("xx: Holds the sound back"));
             assert_eq!(setting_tip(Setting::Sub), None);

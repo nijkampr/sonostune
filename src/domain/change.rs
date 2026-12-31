@@ -160,7 +160,7 @@ mod tests {
         let keys: Vec<&str> = measurable_settings().iter().map(|s| s.key()).collect();
         assert_eq!(keys, ["bass", "treble", "loudness", "sub", "surround", "height", "night", "trueplay", "surrounds", "musicsurround", "crossover"]);
         // music mode is a choice between two words and the TV delay changes no sound: neither is measured
-        for s in [Setting::Volume, Setting::Light, Setting::Lock, Setting::Speech, Setting::TvVolume, Setting::MusicMode, Setting::AudioDelay] {
+        for s in [Setting::Volume, Setting::Light, Setting::Lock, Setting::Speech, Setting::TvVolume, Setting::MusicMode, Setting::AudioDelay, Setting::LeftRearDistance, Setting::RightRearDistance] {
             assert!(!measurable(s), "{}", s.key());
         }
     }
@@ -213,7 +213,7 @@ mod tests {
 
     #[test]
     fn music_mode_and_the_tv_delay_are_refused_with_the_list_of_what_can_be_measured() {
-        for s in [Setting::MusicMode, Setting::AudioDelay] {
+        for s in [Setting::MusicMode, Setting::AudioDelay, Setting::LeftRearDistance, Setting::RightRearDistance] {
             let e = Change::parse(s, Some("0,1")).unwrap_err();
             assert!(e.contains("can't be measured") && e.contains("musicsurround") && e.contains("surrounds"), "{e}");
         }

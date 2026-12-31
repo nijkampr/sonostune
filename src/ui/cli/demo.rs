@@ -47,6 +47,8 @@ fn setting_of(cmd: &Cmd) -> Option<(Setting, Option<String>)> {
         Cmd::Sound(SoundCmd::MusicSurround { value }) => (Setting::MusicSurround, value.clone()),
         Cmd::Sound(SoundCmd::Delay { value }) => (Setting::AudioDelay, value.clone()),
         Cmd::Sound(SoundCmd::Crossover { value }) => (Setting::Crossover, value.clone()),
+        Cmd::Sound(SoundCmd::LeftRear { value }) => (Setting::LeftRearDistance, value.clone()),
+        Cmd::Sound(SoundCmd::RightRear { value }) => (Setting::RightRearDistance, value.clone()),
         Cmd::Sound(SoundCmd::Loudness { value }) => (Setting::Loudness, value.clone()),
         Cmd::Sound(SoundCmd::Night { value }) => (Setting::Night, value.clone()),
         Cmd::Sound(SoundCmd::Speech { value }) => (Setting::Speech, value.clone()),

@@ -316,6 +316,12 @@ pub(super) enum SoundCmd {
     },
     /// TV delay (dialog sync), 0 to 5: holds the sound back so it lines up with the picture (needs a soundbar)
     Delay { value: Option<String> },
+    /// How far the left rear speaker is from where you sit: far (more than 3 m), middle (0.6 to 3 m) or near (less than 0.6 m) (needs rear speakers)
+    #[command(name = "left-rear", alias = "leftrear")]
+    LeftRear { value: Option<String> },
+    /// How far the right rear speaker is from where you sit: far (more than 3 m), middle (0.6 to 3 m) or near (less than 0.6 m) (needs rear speakers)
+    #[command(name = "right-rear", alias = "rightrear")]
+    RightRear { value: Option<String> },
     /// Sub crossover in Hz, 50 to 110: sounds below this pitch go to the sub (a Sonos Amp only)
     Crossover { value: Option<String> },
     /// Loudness: on or off
