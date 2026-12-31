@@ -1365,6 +1365,25 @@ mod tests {
     }
 
     #[test]
+    fn a_backup_with_an_old_profile_that_holds_a_volume_restores_it_as_it_is_and_applying_it_writes_no_volume() {
+        let (l, k, store) = (living(), kitchen(), MemStore::default());
+        let old = vec![(Setting::Volume, Value::Level(80)), (Setting::Bass, Value::Level(2))];
+        store.save_profile("evening", &old).unwrap();
+        let taken = take(&[&l, &k], &l, &store, 1_000).unwrap();
+        let b = decode(&encode(&taken.backup)).unwrap();
+        let (l2, k2, fresh) = wrecked();
+        let rooms: [&dyn Speaker; 2] = [&l2, &k2];
+        let report = apply_now(&plan(&b, &rooms, &l2, &fresh), &rooms, &l2, &fresh);
+        assert!(report.is_ok(), "{}", report.text());
+        assert_eq!(fresh.load_profile("evening").unwrap(), Some(old), "the old file is not rewritten");
+        let volume = l2.state().volume;
+        let before = l2.writes().len();
+        crate::app::control::apply_profile(&l2, &fresh, "evening").unwrap();
+        assert_eq!(l2.state().volume, volume);
+        assert!(!l2.writes()[before..].contains(&Setting::Volume));
+    }
+
+    #[test]
     fn your_own_version_of_a_built_in_profile_is_kept_and_put_back_and_a_failed_restore_takes_a_new_one_away_again() {
         let (l, k, store) = (living(), kitchen(), MemStore::default());
         store.save_profile("Music", &vec![(Setting::Bass, Value::Level(4))]).unwrap();

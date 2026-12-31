@@ -131,7 +131,8 @@ pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<
     let room = &sp.player().uuid;
     let (sound, step): (Sound, Option<String>) = match sp.read() {
         Ok(st) => {
-            let step = keep_undo(store, room, Some(&st.sound()));
+            // the step holds only what the profile can change: undo never brings back a volume the profile did not touch
+            let step = keep_undo(store, room, Some(&only_settings_of(&st.sound(), &sound)));
             (sound.into_iter().filter(|(s, _)| st.supports(*s)).collect(), step)
         }
         Err(_) => {
@@ -148,6 +149,11 @@ pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<
         &failed,
     )?;
     Ok((said, step))
+}
+
+/// The part of `sound` for the settings that `profile` has: what a profile can change, and so all its undo step holds.
+pub(super) fn only_settings_of(sound: &Sound, profile: &Sound) -> Sound {
+    sound.iter().filter(|(s, _)| profile.iter().any(|(p, _)| p == s)).copied().collect()
 }
 
 /// What an error says in the window and on the phone: the same as the command line's, except where the command line names commands or
@@ -179,14 +185,19 @@ pub fn window_text(e: &(dyn std::error::Error + 'static)) -> String {
 /// when there is one, else the built-in sound; for any other name the saved profile. Everything that applies, holds, shares,
 /// checks or lists a profile asks here. An own version that is damaged is an error that says what to do: it never quietly
 /// becomes the built-in sound.
+///
+/// A profile is the sound settings, not the volume (nor the light or the lock): what a file saved by an older version holds
+/// of those is left out here, so nothing that applies a profile can write them.
 pub fn profile_sound(store: &dyn Store, name: &str) -> R<Sound> {
-    if let Some(key) = profile::built_in_key(name) {
-        return match store.load_profile(key)? {
-            Some(own) => Ok(own),
-            None => profile::built_in(key).ok_or_else(|| msg!("control-no-profile", name = name).into()),
-        };
-    }
-    Ok(store.load_profile(name)?.ok_or_else(|| msg!("control-no-profile", name = name))?)
+    let all = if let Some(key) = profile::built_in_key(name) {
+        match store.load_profile(key)? {
+            Some(own) => own,
+            None => profile::built_in(key).ok_or_else(|| msg!("control-no-profile", name = name))?,
+        }
+    } else {
+        store.load_profile(name)?.ok_or_else(|| msg!("control-no-profile", name = name))?
+    };
+    Ok(all.into_iter().filter(|(s, _)| crate::domain::share::is_shared(*s)).collect())
 }
 
 /// Does this name exist as a profile: one of the four, or a saved one? The sound is not read.
@@ -216,8 +227,8 @@ fn save_profile_for(sp: &dyn Speaker, store: &dyn Store, name: &str, window: boo
     let st = sp.read()?;
     // an own version that is there already (one that can't be read too) is replaced: the answer says so
     let was = if profile::built_in_key(name).is_some_and(|key| store.changed_built_ins().iter().any(|c| c == key)) { "replaced" } else { "first" };
-    // a profile says "speech off", not the level somebody left in the speaker
-    store.save_profile(name, &st.sound().into_iter().map(|(s, v)| (s, v.plain())).collect())?;
+    // a profile says "speech off", not the level somebody left in the speaker, and it holds no volume, light or lock
+    store.save_profile(name, &st.sound().into_iter().filter(|(s, _)| crate::domain::share::is_shared(*s)).map(|(s, v)| (s, v.plain())).collect())?;
     Ok(match profile::built_in_key(name) {
         Some(key) if window => msg!("control-saved-built-in-window", was = was, name = key, button = msg!("window-builtin-original-back")),
         Some(key) => msg!("control-saved-built-in", was = was, name = key, command = format!("sonostune remove {key}")),
@@ -498,17 +509,68 @@ mod tests {
         store.save_ceilings(&crate::domain::ceiling::with(&[], &p.uuid, &p.room, Some(level))).unwrap();
     }
 
+    /// What an older version saved: the volume, the light and the lock sit in the profile next to the sound.
+    fn old_profile(store: &MemStore, name: &str) {
+        store.save_profile(name, &vec![(Setting::Volume, Value::Level(60)), (Setting::Light, Value::On(true)), (Setting::Lock, Value::On(true)), (Setting::Sub, Value::Level(3))]).unwrap();
+    }
+
     #[test]
-    fn a_saved_profile_is_held_under_the_rooms_ceiling() {
+    fn a_profile_from_an_older_version_never_writes_the_volume_light_or_lock_whatever_the_ceiling() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         keep_ceiling(&store, &sp, 25);
-        store.save_profile("bed", &vec![(Setting::Volume, Value::Level(60).plain())]).unwrap();
-        apply_profile_step(&sp, &store, "bed").unwrap();
-        assert_eq!(sp.state().volume, 25);
-        // below the ceiling it is written as saved
-        store.save_profile("low", &vec![(Setting::Volume, Value::Level(10).plain())]).unwrap();
-        apply_profile_step(&sp, &store, "low").unwrap();
-        assert_eq!(sp.state().volume, 10);
+        old_profile(&store, "bed");
+        let before = sp.state();
+        let (said, _) = apply_profile_step(&sp, &store, "bed").unwrap();
+        assert_eq!(sp.writes(), [Setting::Sub], "only the sound is written");
+        let now = sp.state();
+        assert_eq!((now.volume, now.light, now.lock, now.sub), (before.volume, before.light, before.lock, 3));
+        assert!(said.contains('1'), "the count is what was written: {said}");
+        // the file on disk is not rewritten
+        assert_eq!(store.load_profile("bed").unwrap().unwrap().len(), 4);
+    }
+
+    #[test]
+    fn saving_a_profile_keeps_the_sound_and_no_volume_light_or_lock() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| (s.volume, s.sub, s.light, s.lock) = (47, 2, Some(true), Some(true)));
+        save_profile(&sp, &store, "evening").unwrap();
+        let saved = store.load_profile("evening").unwrap().unwrap();
+        assert!(saved.iter().any(|(s, v)| *s == Setting::Sub && *v == Value::Level(2)), "{saved:?}");
+        assert!(saved.iter().all(|(s, _)| !matches!(s, Setting::Volume | Setting::Light | Setting::Lock)), "{saved:?}");
+        // the same for one of the four built-in names, and from the window
+        save_profile_in_window(&sp, &store, "Music").unwrap();
+        assert!(store.load_profile("music").unwrap().unwrap().iter().all(|(s, _)| !matches!(s, Setting::Volume | Setting::Light | Setting::Lock)));
+    }
+
+    #[test]
+    fn a_profile_you_apply_again_after_saving_leaves_the_volume_where_it_is() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.volume = 20);
+        save_profile(&sp, &store, "mine").unwrap();
+        sp.edit(|s| s.volume = 55);
+        apply_profile(&sp, &store, "mine").unwrap();
+        assert_eq!(sp.state().volume, 55);
+        assert!(!sp.writes().contains(&Setting::Volume));
+    }
+
+    #[test]
+    fn undo_after_a_profile_holds_only_what_the_profile_changes() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| (s.volume, s.sub) = (33, 1));
+        old_profile(&store, "bed");
+        let (_, step) = apply_profile_step(&sp, &store, "bed").unwrap();
+        let kept = store.load_undo(&sp.player().uuid).unwrap().unwrap();
+        assert!(kept.iter().all(|(s, _)| *s == Setting::Sub), "{kept:?}");
+        // the volume is turned by hand afterwards without a step: undo must not bring the old one back
+        sp.edit(|s| s.volume = 50);
+        undo_step(&sp, &store, step.as_deref()).unwrap();
+        assert_eq!((sp.state().volume, sp.state().sub), (50, 1));
+        // the undo of a volume change itself keeps working
+        let sp = FakeSpeaker::new();
+        sp.edit(|s| s.volume = 33);
+        change(&sp, &store, Setting::Volume, Value::Level(40), true).unwrap();
+        undo(&sp, &store).unwrap();
+        assert_eq!(sp.state().volume, 33);
     }
 
     #[test]

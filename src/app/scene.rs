@@ -1692,6 +1692,20 @@ mod tests {
     }
 
     #[test]
+    fn a_scene_profile_from_an_older_version_leaves_its_volume_light_and_lock_out_and_the_scene_volume_stays() {
+        let h = House::new();
+        h.store.save_profile("Old", &vec![(Setting::Volume, Value::Level(90)), (Setting::Light, Value::On(true)), (Setting::Lock, Value::On(true)), (Setting::Sub, Value::Level(3))]).unwrap();
+        h.dinner(Some("Old"), None);
+        let r = h.run();
+        assert!(r.ok(), "{}", r.text());
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (20, 25), "the scene's own volumes");
+        assert_eq!(h.living.read().unwrap().sub, 3);
+        for room in [&h.sp, &h.living] {
+            assert!(!room.writes().contains(&Setting::Light) && !room.writes().contains(&Setting::Lock) && room.values_written(Setting::Volume).iter().all(|v| *v != Value::Level(90)), "{:?}", room.writes());
+        }
+    }
+
+    #[test]
     fn a_volume_that_cannot_be_set_stops_everything_and_nothing_plays() {
         let h = House::new();
         h.dinner(Some("Music"), Some("Jazz"));

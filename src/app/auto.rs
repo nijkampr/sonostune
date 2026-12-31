@@ -626,7 +626,8 @@ impl Auto {
         }
         // the sound from now is the undo step, and what we go back to if this is the first switch
         let snapshot = st.sound();
-        let _ = store.save_undo(&sp.player().uuid, &snapshot);
+        // the undo step holds only what the profile can change, never a volume it does not set
+        let _ = store.save_undo(&sp.player().uuid, &control::only_settings_of(&snapshot, &profile));
         // the note comes before the first write: if we are killed from here on, the next start knows what to put back
         // a note that can't be kept means no write: a change nobody could put back after a crash is not made, and it is tried again at the next look
         self.note_before_switch(sp, store, &snapshot, &profile).map_err(|why| recover::refuse_no_note(&why))?;
@@ -3805,7 +3806,7 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_on_a_fixed_volume_leaves_the_volume_out_sets_the_rest_and_says_so_once() {
+    fn a_profile_from_an_older_version_on_a_fixed_volume_sets_the_sound_and_says_nothing_about_the_volume() {
         let (sp, store) = rig();
         sp.edit(|s| {
             s.volume = 10;
@@ -3815,12 +3816,9 @@ mod tests {
         let r = rules(&["tv loud"]);
         let mut auto = Auto::default();
         let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().unwrap_or_default();
-        assert!(said.contains("volume of this room is fixed") && said.contains("Sonos app"), "{said}");
+        assert!(!said.contains("fixed"), "{said}");
         assert_eq!((sp.state().volume, sp.state().sub), (10, 2), "the sub was set, the volume was not");
         assert!(!sp.writes().contains(&Setting::Volume), "{:?}", sp.writes());
-        // the next look has nothing new to say
-        let again = auto.tick(&sp, &store, &r, MIN, at(5)).unwrap().unwrap_or_default();
-        assert!(!again.contains("fixed"), "{again}");
         auto.finish(&sp, &store).unwrap();
         assert_eq!((sp.state().volume, sp.state().sub), (10, 4), "the sub came back");
         assert!(!sp.writes().contains(&Setting::Volume));
@@ -3906,28 +3904,54 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_with_a_volume_is_held_under_the_ceiling_and_the_old_volume_comes_back_under_it_too() {
-        // the rule's own ceiling caps what the profile writes
+    fn a_profile_with_a_volume_from_an_older_version_never_writes_it_and_the_volume_stays_put() {
         let (sp, store) = rig();
         sp.edit(|s| s.volume = 10);
-        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(70))]).unwrap();
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(70)), (Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
         let r = rules(&["tv loud +ceiling 30"]);
         let mut auto = Auto::default();
         auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
-        assert_eq!(sp.state().volume, 30, "70 is held at 30");
+        assert_eq!((sp.state().volume, sp.state().sub), (10, 2));
         auto.finish(&sp, &store).unwrap();
-        assert_eq!(sp.state().volume, 10, "and the volume from before comes back");
-        // the room's ceiling caps the volume that comes back
+        assert_eq!(sp.state().volume, 10);
+        assert!(!sp.writes().contains(&Setting::Volume), "{:?}", sp.writes());
+        // a volume above the room's ceiling is not this profile's to turn down or put back
         let (sp, store) = rig();
         sp.edit(|s| s.volume = 50);
         ceiling_for_me(&store, 40);
         store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(70))]).unwrap();
         let mut auto = Auto::default();
         auto.tick(&sp, &store, &rules(&["tv loud"]), MIN, at(0)).unwrap();
-        assert_eq!(sp.state().volume, 40, "the profile is held under the room's ceiling");
         auto.finish(&sp, &store).unwrap();
-        assert_eq!(sp.state().volume, 40, "50 from before is above the ceiling, so it is not put back");
+        assert!(!sp.writes().contains(&Setting::Volume), "{:?}", sp.writes());
         assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_clock_rule_with_an_old_profile_never_writes_the_volume_light_or_lock() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.volume = 10);
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(70)), (Setting::Light, crate::domain::Value::On(true)), (Setting::Lock, crate::domain::Value::On(true)), (Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["any 12:00-13:00 loud"]), MIN, at(0)).unwrap();
+        assert_eq!(sp.writes(), [Setting::Sub], "{:?}", sp.writes());
+        // a rule's own light still goes on
+        let (sp, store) = rig();
+        store.save_profile("loud", &vec![(Setting::Light, crate::domain::Value::On(true)), (Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv loud +light off"]), MIN, at(0)).unwrap();
+        assert_eq!(sp.state().light, Some(false), "the rule's own light wins, the profile's is ignored");
+    }
+
+    #[test]
+    fn the_undo_step_a_rule_makes_holds_only_what_the_profile_changes() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.volume = 33);
+        store.save_profile("calm", &vec![(Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let mut auto = Auto::default();
+        auto.tick(&sp, &store, &rules(&["tv calm"]), MIN, at(0)).unwrap();
+        let kept = store.load_undo(ME).unwrap().unwrap();
+        assert!(kept.iter().all(|(s, _)| *s == Setting::Sub), "{kept:?}");
     }
 
     #[test]
@@ -3949,32 +3973,18 @@ mod tests {
     }
 
     #[test]
-    fn a_profile_with_a_volume_is_not_written_when_the_ceilings_cannot_be_read_and_the_volume_is_not_put_back() {
-        let (sp, store) = rig();
-        sp.edit(|s| s.volume = 10);
-        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(70))]).unwrap();
-        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
-        let mut auto = Auto::default();
-        let e = auto.tick(&sp, &store, &rules(&["tv loud"]), MIN, at(0)).unwrap_err().to_string();
-        assert!(e.contains("ceilings.txt"), "{e}");
-        assert_eq!(sp.state().volume, 10, "nothing was written");
-        assert!(!auto.switched() && store.note_count() == 0);
-        // a profile without a volume does not need the file
-        store.save_profile("calm", &vec![(Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
-        let mut auto = Auto::default();
-        auto.tick(&sp, &store, &rules(&["tv calm"]), MIN, at(0)).unwrap();
-        assert_eq!(sp.state().sub, 2);
-        // the way back: the volume is left where it is when the file can't be read, and it is said
+    fn a_profile_with_an_old_volume_does_not_need_the_ceilings_file_and_the_volume_is_not_put_back() {
         let (sp, store) = rig();
         sp.edit(|s| s.volume = 10);
         store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(30)), (Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
         let mut auto = Auto::default();
         auto.tick(&sp, &store, &rules(&["tv loud"]), MIN, at(0)).unwrap();
-        assert_eq!((sp.state().volume, sp.state().sub), (30, 2));
-        store.fail_ceiling_loads.store(true, Ordering::SeqCst);
+        assert_eq!((sp.state().volume, sp.state().sub), (10, 2), "the volume is not the profile's");
         let said = auto.finish(&sp, &store).unwrap();
-        assert_eq!((sp.state().volume, sp.state().sub), (30, 4), "the sub came back, the volume stayed where it is");
-        assert!(said.contains("volume stays as it is") && said.contains("ceilings.txt"), "{said}");
+        assert_eq!((sp.state().volume, sp.state().sub), (10, 4), "the sub came back");
+        assert!(!said.contains("volume stays as it is"), "{said}");
+        assert!(!sp.writes().contains(&Setting::Volume));
     }
 
     // ---------------------------------------------------------- the ceilings without the rules, and loops that make room for jobs
