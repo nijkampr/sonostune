@@ -17,6 +17,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 - **On an Android phone the stats end with the phone's own microphones.** For each one: how sensitive it is, the quietest and loudest sound it can take, and how it hears low and high tones. The numbers come from the maker of the phone, and some phones leave them out. Nothing is recorded, and no permission is asked.
 
 - **It works on more speakers.** The traffic and errors of a first generation Arc are counted, and a Sub Mini shows its traffic. A Sub Mini keeps no usable count of errors and drops, so the report says that and does not say "none". The number of garbled signals is the speaker's own count since the first look, and a lower number is no longer called a restart. A microphone sensitivity above 0 dBFS can't be right and is left out, and a microphone without any numbers is no longer called plugged in. The button under the stats is now called **copy stats**. Reported by @wildheathen in #387.
+- **A speaker without a second channel no longer shows "Second link: channel 0".** A first generation Arc says 0 when it has none, and that line is now left out.
 
 ### Delete a Sonos playlist
 
