@@ -819,6 +819,8 @@ alarm-days-own-schedule-with = Volgens zijn eigen schema ({ $what })
 alarm-plays-chime = de Sonos-beltoon
 alarm-plays-unnamed = iets wat we niet bij naam kennen
 alarm-plays-chosen = iets anders dan de beltoon
+# What plays while an alarm rings or is snoozed (the speaker holds its chime as an address, which is no text for a person).
+now-alarm-chime = De wekker (de Sonos-beltoon)
 
 # Automatic profile rules (src/domain/auto.rs). tv, atmos, surround, stereo, music, line-in and any are words the person types: keep them as they are.
 # { $text } is what was typed.
@@ -1232,6 +1234,8 @@ control-profile-applied = { $count ->
    *[other] profiel '{ $name }' toegepast ({ $count } instellingen)
   }
 control-profile-partly = Profiel '{ $name }' is maar gedeeltelijk toegepast
+# { $name } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
+control-profile-unused = Profiel '{ $name }' bevat niets meer wat gebruikt wordt: een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. Er is niets veranderd.
 control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het geluid terug te zetten.
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
@@ -1682,8 +1686,13 @@ favourite-added-uncounted = "{ $title }" is { $place ->
   }. De speaker zegt niet hoeveel nummers dat zijn. Er is niets gestart of gestopt.
 # Said after favourite-added when "play next" was asked and { $room } isn't playing from its queue.
 favourite-added-not-playing = { $room } speelt niet vanuit de wachtrij (radio of de tv, bijvoorbeeld), dus er is geen volgend nummer. Het staat achteraan en wordt pas gespeeld als je de wachtrij afspeelt.
-# Said after favourite-added when shuffle is on.
-favourite-added-shuffled = Shuffle staat aan, dus de wachtrij wordt niet op volgorde gespeeld en deze nummers komen misschien niet direct na dit nummer.
+# Said when "play next" was asked and shuffle is on. { $count } is a whole number of tracks. No place is named: the speaker decides where they go.
+favourite-added-shuffled = "{ $title }" is in de wachtrij in { $room } gezet: { $count ->
+    [one] 1 nummer
+   *[other] { $count } nummers
+  }. Shuffle staat aan, dus ze kunnen op elk moment komen. Er is niets gestart of gestopt.
+# The same when the queue could not be counted again afterwards.
+favourite-added-shuffled-uncounted = "{ $title }" is in de wachtrij in { $room } gezet. Shuffle staat aan, dus de nummers kunnen op elk moment komen. De speaker zegt niet hoeveel nummers dat zijn. Er is niets gestart of gestopt.
 # { $why } is a whole sentence about what went wrong.
 favourite-add-nothing = "{ $title }" kwam niet in de wachtrij in { $room }: { $why } De wachtrij is zoals hij was, dus je kunt het opnieuw proberen.
 # { $count } is a whole number of tracks the queue holds more than before.
@@ -3120,7 +3129,7 @@ cli-timing-queue = --timing werkt alleen met één nummer dat op zichzelf wordt 
 # Options are kept as they are.
 cli-yes-needs = --yes hoort bij --queue, --favourite of --playlist, om de wachtrij te vervangen zonder te vragen. Voeg er een van toe, of laat --yes weg.
 # --next is an option, keep it as it is. { $example } is a command to type, keep it exactly. { $add } is an option.
-cli-next-needs = { $flag } hoort bij --favourite of --playlist, om er een direct na het nummer dat nu speelt te zetten. Bijvoorbeeld: { $example }. Voor een bestand of een map zet { $add } het achteraan de wachtrij.
+cli-next-needs = { $flag } hoort bij --favourite of --playlist, om er een als volgende in de wachtrij te zetten. Bijvoorbeeld: { $example }. Voor een bestand of een map zet { $add } het achteraan de wachtrij.
 
 # Options are kept as they are.
 cli-timing-one = --timing werkt alleen met één nummer. Laat --timing weg, of geef één bestand.
@@ -4305,8 +4314,6 @@ window-volume-fixed = Het volume van deze kamer staat vast, dus er is geen schui
 
 # Said when a change of the volume is asked for and the volume of the room is fixed.
 volume-fixed = Het volume van deze kamer staat vast, dus het kan niet worden veranderd. Open in de Sonos-app de instellingen van deze kamer, zet het volume op variabel en probeer het opnieuw.
-# Said once when a profile or a rule has a volume and the volume of the room is fixed. The rest of the profile is still set.
-auto-volume-fixed = Het volume van deze kamer staat vast, dus het volume van het profiel is weggelaten. Wil je het gebruiken, zet het volume dan op variabel in de Sonos-app.
 # Said in the window instead of the sliders of a group when the volume of every room in it is fixed.
 window-volume-fixed-group = Het volume van elke kamer in deze groep staat vast, dus er zijn geen schuiven. Wil je dat veranderen, open dan de Sonos-app en kijk in de instellingen van de kamers.
 # Said in the window next to a room of a group whose volume is fixed, in place of its slider.
@@ -4573,6 +4580,9 @@ backup-detail-rules-from = Regels uit de back-up:
 backup-detail-sets-now = Nu heeft het: { $sets }.
 # { $sets } is a list of settings with their values, from the backup.
 backup-detail-sets = Uit de back-up: { $sets }.
+# A profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. A profile no longer uses those.
+backup-detail-sets-now-unused = Nu heeft het: niets wat nog gebruikt wordt.
+backup-detail-sets-unused = Er zit niets in wat nog gebruikt wordt (een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in).
 backup-join-may-skip = Een kamer wordt niet aangesloten bij een kamer die speelt als je ja zegt, omdat aansluiten daar geluid zou starten. Daarna wordt hij genoemd, met wat je typt om hem zelf aan te sluiten.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-nothing-restorable = Geen enkele kamer in deze back-up is bruikbaar, dus er is niets teruggezet, ook de profielen en regels niet. Zet de speakers aan en controleer of ze op dit netwerk zitten (voer { $command } uit om ze te zien) en voer restore dan opnieuw uit.
@@ -5972,10 +5982,10 @@ window-phone-favourite-play-about = Speel { $title } af
 window-play-next = hierna afspelen
 window-add-to-queue = aan de wachtrij toevoegen
 # { $title } is the name of a favourite.
-window-play-next-tip = Zet { $title } in de wachtrij, direct na het nummer dat nu speelt. Er wordt niets gestart of gestopt.
+window-play-next-tip = Zet { $title } in de wachtrij om hierna af te spelen. Met shuffle aan bepaalt de speaker wanneer. Er wordt niets gestart of gestopt.
 window-add-to-queue-tip = Zet { $title } achteraan de wachtrij. Er wordt niets gestart of gestopt.
 # What a screen reader hears for the small actions beside a favourite. { $title } is the name of the favourite.
-window-phone-favourite-next-about = Speel { $title } hierna af, na het nummer dat nu speelt
+window-phone-favourite-next-about = Speel { $title } hierna af
 window-phone-favourite-add-about = Zet { $title } achteraan de wachtrij
 
 # The quiet word beside Play on a favourite that can wait in the queue. It opens play next and add to the queue under the favourite. One short word.

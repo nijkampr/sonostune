@@ -819,6 +819,8 @@ alarm-days-own-schedule-with = xx: On its own schedule ({ $what })
 alarm-plays-chime = xx: the Sonos chime
 alarm-plays-unnamed = xx: nothing we can name
 alarm-plays-chosen = xx: something other than the chime
+# What plays while an alarm rings or is snoozed (the speaker holds its chime as an address, which is no text for a person).
+now-alarm-chime = xx: The alarm (the Sonos chime)
 
 # Automatic profile rules (src/domain/auto.rs). tv, atmos, surround, stereo, music, line-in and any are words the person types: keep them as they are.
 # { $text } is what was typed.
@@ -1232,6 +1234,8 @@ control-profile-applied = { $count ->
    *[other] xx: profile '{ $name }' applied ({ $count } settings)
   }
 control-profile-partly = xx: Profile '{ $name }' was only partly applied
+# { $name } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
+control-profile-unused = xx: Profile '{ $name }' holds nothing that is used any more: a profile no longer sets the volume, the status light or the touch lock. Nothing was changed.
 control-profile-then = xx: Run it again, or run sonostune undo to put the sound back.
 control-no-profile = xx: there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = xx: saved the current sound as '{ $name }'
@@ -1682,8 +1686,13 @@ favourite-added-uncounted = xx: Added "{ $title }" to { $place ->
   }. The speaker didn't say how many tracks that is. Nothing was started or stopped.
 # Said after favourite-added when "play next" was asked and { $room } isn't playing from its queue.
 favourite-added-not-playing = xx: { $room } isn't playing from its queue (radio or the TV, say), so no track is next. It went to the end and won't play until you play the queue.
-# Said after favourite-added when shuffle is on.
-favourite-added-shuffled = xx: Shuffle is on, so the queue isn't played in order and these tracks may not come right after this one.
+# Said when "play next" was asked and shuffle is on. { $count } is a whole number of tracks. No place is named: the speaker decides where they go.
+favourite-added-shuffled = xx: Added "{ $title }" to the queue in { $room }: { $count ->
+    [one] 1 track
+   *[other] { $count } tracks
+  }. Shuffle is on, so they can come at any moment. Nothing was started or stopped.
+# The same when the queue could not be counted again afterwards.
+favourite-added-shuffled-uncounted = xx: Added "{ $title }" to the queue in { $room }. Shuffle is on, so the tracks can come at any moment. The speaker didn't say how many tracks that is. Nothing was started or stopped.
 # { $why } is a whole sentence about what went wrong.
 favourite-add-nothing = xx: "{ $title }" didn't go into the queue in { $room }: { $why } The queue is as it was, so you can try again.
 # { $count } is a whole number of tracks the queue holds more than before.
@@ -3123,7 +3132,7 @@ cli-timing-queue = xx: --timing only works with one song played on its own. Drop
 # Options are kept as they are.
 cli-yes-needs = xx: --yes goes with --queue, --favourite or --playlist, to replace the queue without asking. Add one of those, or drop --yes.
 # --next is an option, keep it as it is. { $example } is a command to type, keep it exactly. { $add } is an option.
-cli-next-needs = xx: { $flag } goes with --favourite or --playlist, to put one of them right after the track that plays now. For example: { $example }. For a file or a folder, { $add } puts it at the end of the queue.
+cli-next-needs = xx: { $flag } goes with --favourite or --playlist, to put one of them in the queue to play next. For example: { $example }. For a file or a folder, { $add } puts it at the end of the queue.
 
 # Options are kept as they are.
 cli-timing-one = xx: --timing only works with one song. Drop --timing, or give a single file.
@@ -4300,8 +4309,6 @@ window-volume-fixed = xx: The volume of this room is fixed, so there is no slide
 
 # Said when a change of the volume is asked for and the volume of the room is fixed.
 volume-fixed = xx: The volume of this room is fixed, so it can't be changed. In the Sonos app, open the settings of this room and set its volume to variable, then try again.
-# Said once when a profile or a rule has a volume and the volume of the room is fixed. The rest of the profile is still set.
-auto-volume-fixed = xx: The volume of this room is fixed, so the volume of the profile was left out. To use it, set the volume to variable in the Sonos app.
 # Said in the window instead of the sliders of a group when the volume of every room in it is fixed.
 window-volume-fixed-group = xx: The volume of every room in this group is fixed, so there is no slider. To change that, open the Sonos app and look in the settings of the rooms.
 # Said in the window next to a room of a group whose volume is fixed, in place of its slider.
@@ -4567,6 +4574,9 @@ backup-detail-rules-from = xx: Rules from the backup:
 backup-detail-sets-now = xx: It has now: { $sets }.
 # { $sets } is a list of settings with their values, from the backup.
 backup-detail-sets = xx: From the backup: { $sets }.
+# A profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. A profile no longer uses those.
+backup-detail-sets-now-unused = xx: It has now: nothing that is used any more.
+backup-detail-sets-unused = xx: Nothing in it is used any more (a profile no longer sets the volume, the status light or the touch lock).
 backup-join-may-skip = xx: A room is not joined to a room that is playing when you say yes, because joining would start sound there. It is named afterwards, with what to type to join it yourself.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-nothing-restorable = xx: None of the rooms in this backup can be used, so nothing was put back, not even the profiles and rules. Switch the speakers on and check that they are on this network (run { $command } to see them), then run restore again.
@@ -5892,10 +5902,10 @@ window-phone-favourite-play-about = xx: Play { $title }
 window-play-next = xx: play next
 window-add-to-queue = xx: add to the queue
 # { $title } is the name of a favourite.
-window-play-next-tip = xx: Puts { $title } in the queue right after the track that plays now. Nothing is started or stopped.
+window-play-next-tip = xx: Puts { $title } in the queue to play next. With shuffle on, the speaker decides when. Nothing is started or stopped.
 window-add-to-queue-tip = xx: Puts { $title } at the end of the queue. Nothing is started or stopped.
 # What a screen reader hears for the small actions beside a favourite. { $title } is the name of the favourite.
-window-phone-favourite-next-about = xx: Play { $title } next, after the track that plays now
+window-phone-favourite-next-about = xx: Play { $title } next
 window-phone-favourite-add-about = xx: Add { $title } to the end of the queue
 
 # The quiet word beside Play on a favourite that can wait in the queue. It opens play next and add to the queue under the favourite. One short word.

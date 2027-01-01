@@ -74,7 +74,12 @@ fn profile_now(json: bool, sp: &DemoSpeaker, store: &MemoryStore, name: &str, ho
     if hold.for_a_while.is_some() {
         return Err(crate::app::ports::SaidNo(msg!("demo-no-hold")).into());
     }
-    changed(json, &control::apply_profile(sp, store, name)?);
+    let done = control::apply_profile_step(sp, store, name)?;
+    if json {
+        changed(json, &done.said);
+    } else {
+        println!("{}", super::settings_cmd::profile_line(&done));
+    }
     Ok(())
 }
 

@@ -643,18 +643,19 @@ mod tests {
 
     #[test]
     fn every_room_gets_its_full_time_counted_from_when_the_questions_go_out() {
-        // the layout took most of its limit; the rooms still have all of theirs
+        // the layout took most of its limit; the rooms still have all of theirs. Layout 0.6 s + room 1.1 s is over the room limit of 1.5 s
+        // if the count began with the layout, and every wait is 0.4 s or more short of its limit, so a slow runner does not tip it
         let began = Instant::now();
-        let look = Look { limit: Duration::from_millis(600), ..Look::new() };
+        let look = Look { limit: Duration::from_millis(1500), ..Look::new() };
         let slow: Opener = Arc::new(|player| {
-            std::thread::sleep(Duration::from_millis(450));
+            std::thread::sleep(Duration::from_millis(1100));
             let s = FakeSpeaker::with_player(player);
             s.edit(|s| s.transport = "PLAYING".into());
             Box::new(s)
         });
         let seen = look_at_the_house(
             || {
-                std::thread::sleep(Duration::from_millis(400));
+                std::thread::sleep(Duration::from_millis(600));
                 ok_layout()
             },
             Duration::from_millis(1000),

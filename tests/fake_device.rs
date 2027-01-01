@@ -3043,7 +3043,7 @@ fn a_playlist_added_next_is_sent_with_the_number_after_the_playing_track_and_not
     assert_eq!(inner(&sent, "EnqueuedURI").map(|u| unescape(&u)).as_deref(), Some(SPOTIFY));
     assert_eq!(inner(&sent, "EnqueuedURIMetaData").map(|m| unescape(&m)).as_deref(), Some(list[1].meta.as_str()));
     assert!(sent.contains("<DesiredFirstTrackNumberEnqueued>3</DesiredFirstTrackNumberEnqueued>") && sent.contains("<EnqueueAsNext>0</EnqueueAsNext>"), "{sent}");
-    assert_eq!(a.numbers, Some((3, 3)));
+    assert_eq!((a.numbers, a.count), (None, Some(1)), "shuffle is on: no place is claimed");
     assert!(a.shuffled);
     assert_eq!(fake.get("cleared"), "", "the queue is never emptied");
     assert_eq!(fake.get("TransportState"), "PLAYING");

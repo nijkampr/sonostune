@@ -287,12 +287,16 @@ impl Step {
     fn detail(&self) -> Vec<String> {
         match self {
             Step::Profile { sound, old, .. } => {
-                let list = |sound: &Sound| list_comma(&sound.iter().map(|(s, v)| s.describe(*v)).collect::<Vec<_>>());
+                // a profile made before 0.6.0 may hold a volume, the status light or the touch lock: applying it ignores them, so the
+                // preview does not list them as if they change
+                let used = |sound: &Sound| sound.iter().filter(|(s, _)| crate::domain::share::is_shared(*s)).map(|(s, v)| s.describe(*v)).collect::<Vec<_>>();
                 let mut lines = Vec::new();
                 if let Some(old) = old {
-                    lines.push(msg!("backup-detail-sets-now", sets = list(old)));
+                    let now = used(old);
+                    lines.push(if now.is_empty() { msg!("backup-detail-sets-now-unused") } else { msg!("backup-detail-sets-now", sets = list_comma(&now)) });
                 }
-                lines.push(msg!("backup-detail-sets", sets = list(sound)));
+                let from = used(sound);
+                lines.push(if from.is_empty() { msg!("backup-detail-sets-unused") } else { msg!("backup-detail-sets", sets = list_comma(&from)) });
                 lines
             }
             Step::Rules { to, old } => {
@@ -1844,6 +1848,19 @@ mod tests {
         let text = plan(&b, &[&l, &k], &l, &store).text();
         assert!(text.contains("      tv 22:00-07:00 late"), "{text}");
         assert!(text.contains("From the backup:") && text.contains("bass") && text.contains("+2"), "{text}");
+    }
+
+    #[test]
+    fn the_preview_leaves_out_what_an_old_profile_holds_and_no_profile_uses_any_more() {
+        let old = vec![(Setting::Volume, Value::Level(80)), (Setting::Bass, Value::Level(2)), (Setting::Light, Value::On(false)), (Setting::Lock, Value::On(true))];
+        let step = Step::Profile { name: "evening".into(), sound: old.clone(), old: Some(old.clone()) };
+        let text = step.detail().join("\n");
+        assert!(text.contains("bass") && !text.contains("volume") && !text.contains("80"), "{text}");
+        // nothing left: it says so, and does not print an empty list
+        let only_volume = vec![(Setting::Volume, Value::Level(80))];
+        let step = Step::Profile { name: "evening".into(), sound: only_volume.clone(), old: None };
+        let text = step.detail().join("\n");
+        assert!(text.contains("Nothing in it is used any more") && !text.contains("80") && !text.contains("From the backup"), "{text}");
     }
 
     #[test]
