@@ -45,7 +45,7 @@ Rooms are kept by their unit id, with the name kept for people. Rename a room in
 Then it changes, in this order:
 
 1. **The volumes.** If one volume cannot be set, or the speaker says yes and stays where it was, everything after it is skipped: no sound change, no grouping, no music. The answer says what was done and what was not.
-2. **The sound profile.** A room that fails is named, and the others carry on.
+2. **The sound profile.** A room that fails is named, and the others carry on. A profile saved before 0.6.0 with only a volume, the status light or the touch lock holds nothing that is used any more: `scene save --profile` refuses it, and a scene that already has one leaves the sound alone and says so once (in `--dry-run` too), while the groups, volumes and favourite still happen. A room whose speaker has none of the profile's settings is named in that same line, and the other rooms get the sound. This is a note in `left`, not a failure: the exit code and `ok` in `--json` do not change.
 3. **The group.** The first room leads. A room that fails to join is named, and the others carry on.
 4. **The favourite.** It is found by its whole title. When it is no longer in your Sonos favourites, or two of them have that title, the scene says so and changes nothing. It starts only when the volumes were set and every room joined. A favourite that would replace the speaker's queue waits for `--yes`, and the answer says so.
 

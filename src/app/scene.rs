@@ -263,7 +263,11 @@ pub fn save_in(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, keep
     }
     let profile = match (&keep.profile, keep.sound) {
         (Some(p), _) => {
-            control::profile_sound(store, p)?;
+            // a profile saved before 0.6.0 with only a volume, the light or the lock sets nothing any more: a scene with it would never change the sound
+            if control::profile_sound(store, p)?.is_empty() {
+                let profile = p.trim();
+                return Err(Worded::boxed(Code::Failed, msg!("scene-save-profile-unused", profile = profile, option = "--profile"), msg!("window-scene-save-profile-unused", profile = profile)));
+            }
             Some(p.trim().to_string())
         }
         (None, true) => {
@@ -343,6 +347,15 @@ struct Member {
     sound: Sound,
 }
 
+/// Why the sound of a profile is not changed in some rooms.
+#[derive(Clone, Debug, PartialEq)]
+enum Unused {
+    /// The profile holds only a volume, the light or the lock, which a profile no longer sets.
+    Empty,
+    /// The speakers of these rooms have none of its settings.
+    Rooms(Vec<Player>),
+}
+
 /// What a scene is going to do, found out before anything is changed.
 pub struct Plan {
     scene: Scene,
@@ -353,6 +366,8 @@ pub struct Plan {
     favourite: Option<Entry>,
     /// What the rooms were: the profile text, for the lines.
     profile: Option<String>,
+    /// The profile sets no sound: it holds nothing that is used any more, or these rooms have none of its settings.
+    unused: Option<Unused>,
     /// Who the words are for.
     voice: Voice,
     /// Rooms that show the TV and join a group (only a plan made with "anyway" holds them: without it the plan stops).
@@ -399,6 +414,15 @@ impl Plan {
         !self.lead_leaves && self.favourite.is_none() && self.members.iter().all(|m| !m.joins && matches!(m.volume, Vol::Fixed | Vol::Keep) && m.sound.is_empty())
     }
 
+    /// The sentence that says the scene leaves the sound as it is (for a profile that sets nothing, or in rooms that have none of its settings).
+    fn unused_line(&self) -> Option<String> {
+        let profile = self.profile.as_deref()?;
+        Some(match self.unused.as_ref()? {
+            Unused::Empty => msg!("scene-profile-unused", profile = profile),
+            Unused::Rooms(rooms) => msg!("scene-profile-unsupported", profile = profile, count = (rooms.len() as i64), rooms = say_rooms(rooms)),
+        })
+    }
+
     /// What the scene would do, one sentence per line.
     pub fn text(&self) -> String {
         let mut lines = vec![msg!("scene-plan-head", name = self.scene.name.as_str())];
@@ -425,6 +449,7 @@ impl Plan {
                 lines.push(msg!("scene-plan-profile", profile = p.as_str(), rooms = say_rooms(&rooms)));
             }
         }
+        lines.extend(self.unused_line());
         let lead = clean_text(&self.lead().player.room);
         if self.lead_leaves {
             lines.push(msg!("scene-plan-leaves", room = lead.as_str()));
@@ -472,6 +497,7 @@ pub fn plan_as(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyw
         Some(p) => Some(control::profile_sound(store, p)?.into_iter().filter(|(s, _)| *s != Setting::Volume).collect::<Sound>()),
         None => None,
     };
+    let profile_empty = sound.as_ref().is_some_and(|s| s.is_empty());
     let coordinator = |uuid: &str| sp.coordinator_of(uuid).map_err(|_| cant_see());
     let lead_uuid = found[0].uuid.clone();
     let in_scene = |uuid: &str| found.iter().any(|p| p.uuid == uuid);
@@ -569,7 +595,13 @@ pub fn plan_as(sp: &dyn Speaker, open: Open, store: &dyn Store, name: &str, anyw
         None => None,
     };
     let profile = made.profile.clone();
-    Ok(Plan { scene: made, members, lead_leaves, lead_followed, favourite, profile, voice, tv_rooms, tv_lead })
+    let unused = if profile_empty {
+        Some(Unused::Empty)
+    } else {
+        let lacking: Vec<Player> = members.iter().filter(|m| profile.is_some() && m.sound.is_empty()).map(|m| m.player.clone()).collect();
+        (!lacking.is_empty()).then_some(Unused::Rooms(lacking))
+    };
+    Ok(Plan { scene: made, members, lead_leaves, lead_followed, favourite, profile, unused, voice, tv_rooms, tv_lead })
 }
 
 /// What running a scene came to, room by room.
@@ -973,6 +1005,7 @@ fn apply(sp: &dyn Speaker, plan: &Plan, agreed: Agreed, back: &str, r: &mut Repo
         return;
     }
     // 2. the sound: a room that fails is named, and the rest carries on
+    r.left.extend(plan.unused_line());
     if let Some(p) = &plan.profile {
         for m in plan.members.iter().filter(|m| !m.sound.is_empty()) {
             let room = clean_text(&m.player.room);
@@ -1703,6 +1736,100 @@ mod tests {
         for room in [&h.sp, &h.living] {
             assert!(!room.writes().contains(&Setting::Light) && !room.writes().contains(&Setting::Lock) && room.values_written(Setting::Volume).iter().all(|v| *v != Value::Level(90)), "{:?}", room.writes());
         }
+    }
+
+    fn old_profile(h: &House) {
+        h.store.save_profile("Old", &vec![(Setting::Volume, Value::Level(90)), (Setting::Light, Value::On(true)), (Setting::Lock, Value::On(true))]).unwrap();
+    }
+
+    #[test]
+    fn saving_with_a_profile_that_holds_nothing_used_any_more_is_refused_and_nothing_is_kept() {
+        let h = House::new();
+        old_profile(&h);
+        let keep = Keep { profile: Some("Old".into()), ..Keep::default() };
+        let e = save(&h.sp, &h.open(), &h.store, "Dinner", &keep).unwrap_err();
+        assert_eq!(code_of(&*e), Code::Failed);
+        assert_eq!(e.to_string(), msg!("scene-save-profile-unused", profile = "Old", option = "--profile"));
+        let e = save_in(&h.sp, &h.open(), &h.store, "Dinner", &keep, Voice::Window).unwrap_err();
+        assert_eq!(control::window_text(&*e), msg!("window-scene-save-profile-unused", profile = "Old"));
+        assert!(!control::window_text(&*e).contains("--profile"));
+        assert!(h.store.load_scenes().unwrap().is_empty());
+        // the room's own sound is untouched by this
+        save(&h.sp, &h.open(), &h.store, "Dinner", &Keep { sound: true, ..Keep::default() }).unwrap();
+    }
+
+    #[test]
+    fn a_scene_with_an_empty_profile_does_the_rest_and_says_once_the_sound_was_not_changed() {
+        let h = House::new();
+        old_profile(&h);
+        h.dinner(Some("Old"), None);
+        let said = msg!("scene-profile-unused", profile = "Old");
+        let plan = h.plan(false).unwrap();
+        assert_eq!(plan.text().matches(&said).count(), 1, "{}", plan.text());
+        assert!(!plan.text().contains("is applied to"));
+        let r = h.run();
+        assert!(r.ok(), "{}", r.text());
+        assert!(r.failed.is_empty() && r.not_done.is_empty());
+        assert_eq!(r.left, vec![said.clone()]);
+        assert_eq!(r.text().matches(&said).count(), 1);
+        assert_eq!(r.window_text().matches(&said).count(), 1);
+        assert!(!r.done.iter().any(|l| l.contains("sound profile")), "{:?}", r.done);
+        assert_eq!((h.sp.volume_of("RINCON_K"), h.sp.volume_of("RINCON_L")), (20, 25));
+        assert_eq!(h.lead_of(&h.l), "RINCON_K");
+        assert!(r.undoable());
+        assert!(finish(&r).is_ok());
+    }
+
+    #[test]
+    fn a_profile_that_a_room_has_no_setting_for_names_that_room_and_the_others_get_it() {
+        let mut h = House::new();
+        h.living = Arc::new(FakeSpeaker::with_player(h.l.clone()).without_height());
+        h.living.plays_session("x-rincon-queue:RINCON_L#0");
+        h.store.save_profile("Tall", &vec![(Setting::Height, Value::Level(5))]).unwrap();
+        h.dinner(Some("Tall"), None);
+        let said = msg!("scene-profile-unsupported", profile = "Tall", count = 1_i64, rooms = "Living Room");
+        assert_eq!(h.plan(false).unwrap().text().matches(&said).count(), 1);
+        let r = h.run();
+        assert!(r.ok(), "{}", r.text());
+        assert_eq!(r.left, vec![said]);
+        assert_eq!(r.done.iter().filter(|l| l.contains("sound profile")).count(), 1, "{:?}", r.done);
+        assert!(r.done.iter().any(|l| l.contains("Kitchen") && l.contains("sound profile")));
+    }
+
+    #[test]
+    fn a_profile_every_room_lacks_names_them_all_and_the_run_changes_no_sound() {
+        let mut h = House::new();
+        h.sp = Arc::new(FakeSpeaker::with_player(h.k.clone()).without_height());
+        h.sp.plays_session("x-rincon-queue:RINCON_K#0");
+        h.sp.set_layout_rooms(vec![h.k.clone(), h.l.clone(), h.o.clone()]);
+        h.living = Arc::new(FakeSpeaker::with_player(h.l.clone()).without_height());
+        h.living.plays_session("x-rincon-queue:RINCON_L#0");
+        h.store.save_profile("Tall", &vec![(Setting::Height, Value::Level(5))]).unwrap();
+        h.dinner(Some("Tall"), None);
+        let said = msg!("scene-profile-unsupported", profile = "Tall", count = 2_i64, rooms = "Kitchen and Living Room");
+        let text = h.plan(false).unwrap().text();
+        assert!(text.contains(&said), "{text}");
+        let r = h.run();
+        assert!(r.left.contains(&said), "{:?}", r.left);
+        assert!(r.ok() && !r.done.iter().any(|l| l.contains("sound profile")));
+    }
+
+    #[test]
+    fn a_scene_that_changes_nothing_but_has_an_empty_profile_keeps_the_step_and_offers_no_undo() {
+        let h = House::new();
+        old_profile(&h);
+        h.dinner(None, None);
+        assert!(h.run().ok());
+        let mut all = h.store.load_scenes().unwrap();
+        all.push(Scene { name: "Same".into(), rooms: vec![SceneRoom { uuid: "RINCON_K".into(), room: "Kitchen".into(), volume: Some(20) }], profile: Some("Old".into()), favourite: None });
+        h.store.save_scenes(&all).unwrap();
+        let r = run_named(&h.sp, &h.open(), &h.store, "Same", false, false).unwrap();
+        assert!(r.ok() && !r.undoable(), "{}", r.text());
+        assert_eq!(r.left, vec![msg!("scene-profile-unused", profile = "Old")]);
+        assert!(!r.text().contains("undo") && !r.window_text().contains(&msg!("window-scene-undo-hint")));
+        assert_eq!(h.store.load_scene_undo().unwrap().unwrap().name, "Dinner");
+        h.undo().unwrap();
+        assert_eq!(h.sp.volume_of("RINCON_K"), 10);
     }
 
     #[test]

@@ -6788,6 +6788,9 @@ scene-sound-name = Het profiel dat { $sound } opslaat zou '{ $name }' heten, en 
 # { $name } is the scene's name. { $sound } and { $profile } are options to type: keep them exactly as they are.
 scene-sound-exists = Er is al een profiel met de naam '{ $name }', en { $sound } zou het vervangen. Gebruik { $profile } om dat profiel te gebruiken, of kies een andere naam voor de scene.
 
+# { $profile } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. { $option } is an option to type: keep it exactly as it is.
+scene-save-profile-unused = Het profiel '{ $profile }' bevat niets meer wat gebruikt wordt: een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. De scene is niet bewaard. Bewaar het profiel opnieuw, of laat { $option } weg.
+
 # { $why } is the reason from the speaker.
 scene-cant-read-favourites = Kon de favorieten niet lezen ({ $why }). Controleer of de kamer aanstaat en op hetzelfde wifi zit en probeer het opnieuw.
 
@@ -6817,6 +6820,15 @@ scene-fixed = { $room } heeft een vast volume, dus het volume blijft zoals het i
 
 # { $profile } is the name of a sound profile. { $rooms } is a list of room names.
 scene-plan-profile = Het geluidsprofiel { $profile } wordt gebruikt voor { $rooms }.
+
+# { $profile } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. Said in the plan and in the answer of a run.
+scene-profile-unused = Het geluidsprofiel '{ $profile }' bevat niets meer wat gebruikt wordt, dus de scene laat het geluid zoals het is: een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. Bewaar het profiel opnieuw om het in deze scene te gebruiken.
+
+# { $profile } is the name of a sound profile. { $count } is how many rooms. { $rooms } is a list of room names whose speakers have none of the settings in it.
+scene-profile-unsupported = { $count ->
+    [one] { $rooms } heeft geen van de instellingen in het geluidsprofiel '{ $profile }', dus de scene laat het geluid daar zoals het is.
+   *[other] { $rooms } hebben geen van de instellingen in het geluidsprofiel '{ $profile }', dus de scene laat het geluid daar zoals het is.
+  }
 
 # { $room } is a room name.
 scene-plan-leaves = { $room } verlaat de groep waarin het nu speelt.
@@ -7063,6 +7075,9 @@ window-scene-sound-name = Het geluid van deze kamer kan niet onder de naam '{ $n
 
 # Window: a profile with the scene's name is already there. { $name } is the scene's name.
 window-scene-sound-exists = Er is al een profiel met de naam '{ $name }', en het geluid van deze kamer bewaren zou het vervangen. Kies een andere naam voor de scene, of kies dat profiel.
+
+# Window: same, for a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. { $profile } is the profile's name.
+window-scene-save-profile-unused = Het profiel '{ $profile }' bevat niets meer wat gebruikt wordt: een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. De scene is niet bewaard. Bewaar het profiel opnieuw, of kies geen profiel voor de scene.
 
 # Window: the list of scenes is full. { $most } is how many scenes can be kept.
 window-scene-too-many = Er zijn al { $most } scenes. Verwijder eerst een scene die je niet gebruikt.

@@ -6709,6 +6709,9 @@ scene-sound-name = xx: The profile that { $sound } saves would be called '{ $nam
 # { $name } is the scene's name. { $sound } and { $profile } are options to type: keep them exactly as they are.
 scene-sound-exists = xx: There is already a profile called '{ $name }', and { $sound } would replace it. Use { $profile } to use that profile, or pick another name for the scene.
 
+# { $profile } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. { $option } is an option to type: keep it exactly as it is.
+scene-save-profile-unused = xx: The profile '{ $profile }' holds nothing that is used any more: a profile no longer sets the volume, the status light or the touch lock. The scene was not saved. Save the profile again, or leave { $option } out.
+
 # { $why } is the reason from the speaker.
 scene-cant-read-favourites = xx: Couldn't read the favourites ({ $why }). Check that the room is on and on the same Wi-Fi, then try again.
 
@@ -6738,6 +6741,15 @@ scene-fixed = xx: { $room } has a fixed volume, so its volume is left alone.
 
 # { $profile } is the name of a sound profile. { $rooms } is a list of room names.
 scene-plan-profile = xx: The sound profile { $profile } is applied to { $rooms }.
+
+# { $profile } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. Said in the plan and in the answer of a run.
+scene-profile-unused = xx: The sound profile '{ $profile }' holds nothing that is used any more, so the scene leaves the sound as it is: a profile no longer sets the volume, the status light or the touch lock. Save the profile again to use it in this scene.
+
+# { $profile } is the name of a sound profile. { $count } is how many rooms. { $rooms } is a list of room names whose speakers have none of the settings in it.
+scene-profile-unsupported = { $count ->
+    [one] xx: { $rooms } has none of the settings in the sound profile '{ $profile }', so the scene leaves its sound as it is.
+   *[other] xx: { $rooms } have none of the settings in the sound profile '{ $profile }', so the scene leaves their sound as it is.
+  }
 
 # { $room } is a room name.
 scene-plan-leaves = xx: { $room } leaves the group it plays in now.
@@ -6984,6 +6996,9 @@ window-scene-sound-name = xx: This room's sound can't be saved under the name '{
 
 # Window: a profile with the scene's name is already there. { $name } is the scene's name.
 window-scene-sound-exists = xx: There is already a profile called '{ $name }', and saving this room's sound would replace it. Pick another name for the scene, or choose that profile.
+
+# Window: same, for a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. { $profile } is the profile's name.
+window-scene-save-profile-unused = xx: The profile '{ $profile }' holds nothing that is used any more: a profile no longer sets the volume, the status light or the touch lock. The scene was not saved. Save the profile again, or choose no profile for the scene.
 
 # Window: the list of scenes is full. { $most } is how many scenes can be kept.
 window-scene-too-many = xx: There are already { $most } scenes. Remove one you don't use first.

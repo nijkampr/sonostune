@@ -4,6 +4,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+- **A scene with a profile that sets nothing now says so.** A profile saved before 0.6.0 with only a volume, the status light or the touch lock (or one whose settings a room's speaker does not have) used to be applied in silence: the scene ran and the sound did not change. Now `scene run`, `scene run --dry-run`, the window and the phone say once that the scene leaves the sound as it is, and name the rooms whose speaker has none of the settings. The groups, volumes and favourite still happen, the undo step stays when nothing changed, and the exit code does not change. `scene save --profile` refuses a profile like that and says to save it again.
 - **Adding a playlist or favourite "next" while shuffle is on no longer names a place.** One Arc Ultra with shuffle on put the tracks at the end of the queue, not after the track that plays, and others may do the same. Now the message says how many tracks went in and that they can come at any moment, and `--json` leaves `position` empty (`tracks` still says how many).
 - **When the speaker holds the alarm chime as what plays, every screen says "The alarm (the Sonos chime)"** instead of showing the address `x-rincon-buzzer:0`. It does that while an alarm rings or is snoozed.
 - **The restore preview no longer lists the volume, the status light or the touch lock of an old profile as if they change.** A profile stopped using them in 0.6.0. A profile with only those says so.
