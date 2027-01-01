@@ -257,6 +257,18 @@ mod tests {
         );
     }
 
+    #[test]
+    fn added_next_with_shuffle_on_gives_the_count_and_no_position() {
+        let sp = FakeSpeaker::new();
+        sp.fill_queue(2);
+        sp.play_from_queue_at(1);
+        sp.set_play_mode(&crate::domain::playmode::Mode::Known { shuffle: true, repeat: crate::domain::playmode::Repeat::Off }).unwrap();
+        let added = favourites::add(&sp, &playlist(), favourites::Place::Next).unwrap();
+        let v = json_of(&added_as_placed(&added), &[]);
+        assert_eq!((v["title"].clone(), v["tracks"].clone(), v["position"].clone()), ("Focus".into(), 1.into(), serde_json::Value::Null), "{v}");
+        assert!(v.as_object().unwrap().contains_key("position"), "null, not missing: {v}");
+    }
+
     fn album(songs: usize) -> music::Playable {
         let track = |n: usize| Track { id: n.to_string(), title: format!("Song {n}"), uri: format!("http://nas.example/{n}.flac"), ..Default::default() };
         music::Playable { title: "Kind of Blue".into(), tracks: (1..=songs).map(track).collect(), one: songs == 1, left_out: 0, more: false, from: "NAS".into(), elsewhere: None, whole: None }

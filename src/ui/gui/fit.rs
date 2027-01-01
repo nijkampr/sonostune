@@ -6873,6 +6873,37 @@ mod desk {
     }
 
     #[test]
+    fn a_profile_with_nothing_that_is_used_never_says_the_sound_changed() {
+        in_a_copy_of_the_program("desk::a_profile_with_nothing_that_is_used_never_says_the_sound_changed", || {
+            use crate::domain::{Setting, Value};
+            let ctx = egui::Context::default();
+            let mut app = demo_app(&ctx);
+            let (window, points) = window_for((1000.0, 720.0, 1.0));
+            super::super::store().save_profile("loud", &vec![(Setting::Volume, Value::Level(80))]).unwrap();
+            super::super::store().save_profile("warm", &vec![(Setting::Bass, Value::Level(3))]).unwrap();
+            // tap a profile and draw until its answer is there
+            let mut tap = |name: &str, answer: &str| {
+                session_of(&mut app).profile_for_test(name);
+                let until = Instant::now() + Duration::from_secs(30);
+                loop {
+                    let frame = draw(&window, &mut app, points, vec![]);
+                    let there = session_of(&mut app).status_for_test().is_some_and(|(said, problem)| !problem && said == answer);
+                    if there || Instant::now() > until {
+                        assert!(there, "{name}: {:?}", session_of(&mut app).status_for_test());
+                        return (session_of(&mut app).notice_up(), frame.text);
+                    }
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+            };
+            let (notice, text) = tap("loud", &msg!("control-profile-unused", name = "loud"));
+            assert!(!notice && !text.contains(&msg!("window-profile-changed", name = "loud")), "{text}");
+            // one that does something still has its notice
+            let (notice, _) = tap("warm", &msg!("control-profile-applied", name = "warm", count = 1));
+            assert!(notice);
+        });
+    }
+
+    #[test]
     fn what_must_be_seen_stays_over_every_tab() {
         in_a_copy_of_the_program("desk::what_must_be_seen_stays_over_every_tab", || {
             let ctx = egui::Context::default();

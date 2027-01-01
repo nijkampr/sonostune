@@ -122,15 +122,27 @@ pub fn undo_step(sp: &dyn Speaker, store: &dyn Store, step: Option<&str>) -> R<S
 /// Apply a built-in or saved profile. Undoable; settings for hardware the
 /// speaker lacks are skipped.
 pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
-    apply_profile_step(sp, store, name).map(|(said, _)| said)
+    apply_profile_step(sp, store, name).map(|done| done.said)
 }
 
-/// The same, and the identity of the undo step it made (None when it made none: the speaker could not be read).
-pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<(String, Option<String>)> {
+/// What applying a profile did.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ProfileDone {
+    /// What to tell the person.
+    pub said: String,
+    /// The identity of the undo step it made. None when it made none: the speaker could not be read, or nothing was applied.
+    pub step: Option<String>,
+    /// Was the profile applied? False when it holds nothing that is used any more: nothing was written, so no screen may say the
+    /// sound changed.
+    pub applied: bool,
+}
+
+/// The same, and what it did as values.
+pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<ProfileDone> {
     let sound = profile_sound(store, name)?;
     if sound.is_empty() {
         // an old file with only a volume, the light or the lock: nothing to write and nothing to undo, so the undo step stays as it is
-        return Ok((msg!("control-profile-unused", name = name), None));
+        return Ok(ProfileDone { said: msg!("control-profile-unused", name = name), step: None, applied: false });
     }
     let sound = held_under_ceiling(sp, store, sound)?;
     let room = &sp.player().uuid;
@@ -153,7 +165,7 @@ pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<
         msg!("control-profile-then"),
         &failed,
     )?;
-    Ok((said, step))
+    Ok(ProfileDone { said, step, applied: true })
 }
 
 /// The part of `sound` for the settings that `profile` has: what a profile can change, and so all its undo step holds.
@@ -525,7 +537,7 @@ mod tests {
         keep_ceiling(&store, &sp, 25);
         old_profile(&store, "bed");
         let before = sp.state();
-        let (said, _) = apply_profile_step(&sp, &store, "bed").unwrap();
+        let ProfileDone { said, .. } = apply_profile_step(&sp, &store, "bed").unwrap();
         assert_eq!(sp.writes(), [Setting::Sub], "only the sound is written");
         let now = sp.state();
         assert_eq!((now.volume, now.light, now.lock, now.sub), (before.volume, before.light, before.lock, 3));
@@ -569,7 +581,8 @@ mod tests {
         store.save_profile("loud", &vec![(Setting::Volume, Value::Level(80)), (Setting::Light, Value::On(false)), (Setting::Lock, Value::On(true))]).unwrap();
         let before = sp.state();
         let writes = sp.writes().len();
-        let (said, step) = apply_profile_step(&sp, &store, "loud").unwrap();
+        let ProfileDone { said, step, applied } = apply_profile_step(&sp, &store, "loud").unwrap();
+        assert!(!applied, "no screen may say the sound changed");
         assert!(said.contains("'loud'") && said.contains("Nothing was changed") && !said.contains("0 settings"), "{said}");
         assert_eq!(step, None);
         assert_eq!(sp.writes().len(), writes, "nothing is written");
@@ -578,7 +591,7 @@ mod tests {
         assert_eq!(store.load_profile("loud").unwrap().unwrap().len(), 3, "the file is not rewritten");
         // a profile with anything that is used still works as before
         old_profile(&store, "bed");
-        assert!(apply_profile_step(&sp, &store, "bed").unwrap().0.contains("applied"));
+        assert!(apply_profile_step(&sp, &store, "bed").unwrap().applied);
     }
 
     #[test]
@@ -586,7 +599,7 @@ mod tests {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| (s.volume, s.sub) = (33, 1));
         old_profile(&store, "bed");
-        let (_, step) = apply_profile_step(&sp, &store, "bed").unwrap();
+        let ProfileDone { step, .. } = apply_profile_step(&sp, &store, "bed").unwrap();
         let kept = store.load_undo(&sp.player().uuid).unwrap().unwrap();
         assert!(kept.iter().all(|(s, _)| *s == Setting::Sub), "{kept:?}");
         // the volume is turned by hand afterwards without a step: undo must not bring the old one back
@@ -706,7 +719,7 @@ mod tests {
     /// What a tap on a profile leaves: the speaker as the profile made it, and the identity of the step.
     fn profile_made_step(sp: &FakeSpeaker, store: &MemStore) -> (Sound, String) {
         let before = sp.state().sound();
-        let (_, step) = apply_profile_step(sp, store, "party").unwrap();
+        let ProfileDone { step, .. } = apply_profile_step(sp, store, "party").unwrap();
         (before, step.expect("a profile that was applied has a step"))
     }
 
@@ -784,7 +797,7 @@ mod tests {
         assert!(ids.iter().all(|i| i.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')), "{ids:?}");
         // a profile with no read of the speaker leaves no step, and so no identity
         sp.fail_reads(true);
-        let (_, step) = apply_profile_step(&sp, &store, "party").unwrap();
+        let ProfileDone { step, .. } = apply_profile_step(&sp, &store, "party").unwrap();
         assert_eq!(step, None);
         assert_eq!(store.undo_id(&room), None);
     }

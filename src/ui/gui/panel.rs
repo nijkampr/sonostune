@@ -1729,7 +1729,7 @@ impl Session {
                         }
                         continue;
                     };
-                    let applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
+                    let mut applied = if let Cmd::Profile(n) = &cmd { Some(n.clone()) } else { None };
                     let rooms_key = rooms_key_of(&cmd);
                     // a command on other rooms counts as running until it is over, so the window waits for it instead of ending the program in the middle
                     let _rooms_work = rooms_key.as_ref().map(|_| busy.move_done());
@@ -1812,9 +1812,13 @@ impl Session {
                         Cmd::Mute => settle.once_settled(VOLUME_WAIT, || mute::set(&*sp, &*store, true, volume::Way::Group)),
                         Cmd::Profile(n) => {
                             settle.once_settled(VOLUME_WAIT, || {
-                                control::apply_profile_step(&*sp, &*store, &n).map(|(said, step)| {
-                                    step_made = step;
-                                    said
+                                control::apply_profile_step(&*sp, &*store, &n).map(|done| {
+                                    step_made = done.step;
+                                    // nothing in it is used any more: what was said is an ordinary line, and no notice says the sound changed
+                                    if !done.applied {
+                                        applied = None;
+                                    }
+                                    done.said
                                 })
                             })
                         }
