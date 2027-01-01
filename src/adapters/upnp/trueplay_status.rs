@@ -29,7 +29,7 @@ const API_KEY: &str = "123e4567-e89b-12d3-a456-426655440000";
 const PORT: u16 = 1443;
 /// The one path we ask.
 const PATH: &str = "/api/v1/players/local/trueplay/status";
-/// All of it, connecting included. The read runs beside the other looks of the report, so it never adds to the wait.
+/// All of it, connecting included. The read runs beside the first look of the report, so this is also the most it can add to the run.
 const WITHIN: Duration = Duration::from_secs(2);
 
 /// The tuning of the speaker at `address`. None when the speaker does not say, and when this run may not connect (the demo,
@@ -43,14 +43,9 @@ fn read_via(address: &str, refused: bool, port: u16, within: Duration) -> Option
     if refused {
         return None;
     }
-    let (host, _) = endpoint(address);
+    let host = home_host(address)?;
     // in a test, only this computer
     crate::adapters::demo::refuse_off_computer(host).ok()?;
-    let ip: std::net::IpAddr = host.parse().ok()?;
-    // an address we found on the home network, never a name and never the internet
-    if !is_local_ip(ip) {
-        return None;
-    }
     let url = format!("https://{}{PATH}", host_port(host, port));
     let mut answer = agent(within).get(&url).header("X-Sonos-Api-Key", API_KEY).call().ok()?;
     if answer.status().as_u16() != 200 {
@@ -59,6 +54,13 @@ fn read_via(address: &str, refused: bool, port: u16, within: Duration) -> Option
     // over the limit is an error, and so not known
     let body = answer.body_mut().with_config().limit(MOST_STATUS as u64).read_to_string().ok()?;
     parse_tuning(&body)
+}
+
+/// The host of `address`, only when it is the IP address of something on the home network: never a name, never the internet.
+fn home_host(address: &str) -> Option<&str> {
+    let (host, _) = endpoint(address);
+    let ip: std::net::IpAddr = host.parse().ok()?;
+    is_local_ip(ip).then_some(host)
 }
 
 /// The agent of this one call: https only, no redirect, no proxy, and it takes the speaker's own certificate (see above).
@@ -103,6 +105,8 @@ gdSrvh3ZtKdl6UJ6rBttwVFSUPMTgNQ/47GKKze2p8+XGhi7rLz4Z3Ep
     #[derive(Clone)]
     enum Reply {
         Answer { status: u16, body: String },
+        /// Sends the client on to another address.
+        Redirect { to: String },
         /// Takes the request and never answers.
         Silent,
     }
@@ -147,6 +151,11 @@ gdSrvh3ZtKdl6UJ6rBttwVFSUPMTgNQ/47GKKze2p8+XGhi7rLz4Z3Ep
                     seen.lock().unwrap().push(String::from_utf8_lossy(&got).into_owned());
                     match reply {
                         Reply::Silent => std::thread::sleep(Duration::from_secs(5)),
+                        Reply::Redirect { to } => {
+                            let _ = tls.write_all(format!("HTTP/1.1 302 Found\r\nLocation: {to}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").as_bytes());
+                            tls.conn.send_close_notify();
+                            let _ = tls.flush();
+                        }
                         Reply::Answer { status, body } => {
                             let head = format!("HTTP/1.1 {status} X\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n", body.len());
                             let _ = tls.write_all(head.as_bytes());
@@ -176,7 +185,7 @@ gdSrvh3ZtKdl6UJ6rBttwVFSUPMTgNQ/47GKKze2p8+XGhi7rLz4Z3Ep
 
     #[test]
     fn the_three_states_seen_on_real_speakers() {
-        for (word, want) in [("ENABLED_AVAILABLE", Tuned::On), ("DISABLED_AVAILABLE", Tuned::Off), ("DISABLED_UNAVAILABLE", Tuned::None)] {
+        for (word, want) in [("ENABLED_AVAILABLE", Tuned::On), ("DISABLED_AVAILABLE", Tuned::Off), ("DISABLED_UNAVAILABLE", Tuned::Unavailable)] {
             assert_eq!(ask(&speaker(answer(&state(word)))), Some(want), "{word}");
         }
     }
@@ -253,6 +262,33 @@ gdSrvh3ZtKdl6UJ6rBttwVFSUPMTgNQ/47GKKze2p8+XGhi7rLz4Z3Ep
         for address in ["localhost", "speaker.example.com", "8.8.8.8", "[2001:db8::1]", "192.168.1.5; x"] {
             assert_eq!(read_via(address, false, 1, Duration::from_millis(200)), None, "{address}");
         }
+    }
+
+    #[test]
+    fn the_address_check_itself_lets_only_the_home_network_through() {
+        // `read_via` also has the guard for tests, which would hide a missing check: so this asks the check alone
+        for address in ["192.168.1.5", "192.168.1.5:1400", "10.0.0.7:1400", "172.16.3.4", "169.254.1.1", "[fe80::1]:1400"] {
+            assert!(home_host(address).is_some(), "{address}");
+        }
+        for address in ["8.8.8.8", "8.8.8.8:1400", "172.32.0.1", "[2001:db8::1]:1400", "[::ffff:8.8.8.8]:1400", "localhost", "speaker.example.com:1400", "192.168.1.5.example.com", ""] {
+            assert_eq!(home_host(address), None, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_redirect_is_not_followed() {
+        let other = speaker(answer(&state("ENABLED_AVAILABLE")));
+        let f = speaker(Reply::Redirect { to: format!("https://127.0.0.1:{}{PATH}", other.port) });
+        assert_eq!(ask(&f), None);
+        assert_eq!((f.requests.lock().unwrap().len(), *other.connections.lock().unwrap()), (1, 0));
+    }
+
+    #[test]
+    fn the_agent_is_https_only_without_redirects_or_a_proxy_and_has_a_time_limit() {
+        let agent = agent(WITHIN);
+        let config = agent.config();
+        assert!(config.https_only() && config.proxy().is_none());
+        assert_eq!((config.max_redirects(), config.timeouts().global), (0, Some(WITHIN)));
     }
 
     #[test]

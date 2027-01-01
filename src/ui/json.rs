@@ -299,7 +299,7 @@ struct NerdsSpeaker {
     answer_ms_lowest: Option<u64>,
     answer_ms_middle: Option<u64>,
     answer_ms_highest: Option<u64>,
-    /// Its Trueplay tuning: "on" (it has one and it is on), "off" (it has one, switched off) or "none"; null when the speaker did not say.
+    /// Its Trueplay tuning: "on" (it has one and it is on), "off" (it has one, switched off) or "unavailable" (it says there is none it can use); null when the speaker did not say.
     trueplay_tuning: Option<&'static str>,
 }
 
@@ -2981,14 +2981,14 @@ mod tests {
         #[test]
         fn the_tuning_of_each_speaker_is_a_fixed_word_or_null_and_a_mixed_set_is_named() {
             let with = |t: Option<Tuned>, role: Role| Stats { role, tuning: t, ..bar(0, 0, 0) };
-            for (t, word) in [(Some(Tuned::On), json!("on")), (Some(Tuned::Off), json!("off")), (Some(Tuned::None), json!("none")), (None, Value::Null)] {
+            for (t, word) in [(Some(Tuned::On), json!("on")), (Some(Tuned::Off), json!("off")), (Some(Tuned::Unavailable), json!("unavailable")), (None, Value::Null)] {
                 assert_eq!(json(vec![with(t, Role::Main)], false, 0)["speakers"][0]["trueplay_tuning"], word);
             }
-            let v = json(vec![with(Some(Tuned::On), Role::Main), with(Some(Tuned::None), Role::Sub)], false, 0);
+            let v = json(vec![with(Some(Tuned::On), Role::Main), with(Some(Tuned::Unavailable), Role::Sub)], false, 0);
             assert_eq!(v["rooms_partly_tuned"], json!(["Living Room"]));
-            assert!(v["text"].as_str().unwrap().contains("Living Room: Sub (Sonos Arc Ultra) has no Trueplay tuning"), "{}", v["text"]);
+            assert!(v["text"].as_str().unwrap().contains("Living Room: Sub (Sonos Arc Ultra) says it has no Trueplay tuning it can use"), "{}", v["text"]);
             // every speaker tuned, none tuned, or the others did not say: no room is named
-            for set in [vec![Some(Tuned::On), Some(Tuned::Off)], vec![Some(Tuned::None), Some(Tuned::None)], vec![Some(Tuned::None), None], vec![None, None]] {
+            for set in [vec![Some(Tuned::On), Some(Tuned::Off)], vec![Some(Tuned::Unavailable), Some(Tuned::Unavailable)], vec![Some(Tuned::Unavailable), None], vec![None, None]] {
                 let speakers = set.into_iter().zip([Role::Main, Role::Sub]).map(|(t, r)| with(t, r)).collect();
                 assert_eq!(json(speakers, false, 0)["rooms_partly_tuned"], json!([]));
             }

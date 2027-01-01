@@ -4,7 +4,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
-- **Stats for nerds shows the Trueplay tuning of every speaker.** `sonostune check --nerds`, its `--json` (`trueplay_tuning` for each speaker, `rooms_partly_tuned` for the report), the window and the phone page now say for each speaker of the room, a Sub and rear speakers too, whether it has a tuning and whether it is on. When some speakers of a set have one and others do not, it says so in one line: one set was seen where Trueplay only switched on once every speaker had a tuning. It is one read of the speaker's Trueplay status, beside the other numbers, and changes nothing. A speaker that does not say gets no line. Thanks to @wildheathen, who found the read in #271.
+- **Stats for nerds shows the Trueplay tuning of every speaker.** `sonostune check --nerds`, its `--json` (`trueplay_tuning` for each speaker, `rooms_partly_tuned` for the report), the window and the phone page now say for each speaker of the room, a Sub and rear speakers too, whether it has a tuning it can use and whether it is on. When some speakers of a set have one and others say they do not, it says so in one line: on one set the soundbar could not use its tuning until every speaker had one. It is one read of the speaker's Trueplay status, beside the other numbers, and changes nothing. A speaker that does not say gets no line. Thanks to @wildheathen, who found the read in #271.
 
 ## 0.6.0 (2026-12-31)
 

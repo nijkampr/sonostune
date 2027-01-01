@@ -279,8 +279,9 @@ pub enum Tuned {
     On,
     /// Has a tuning and it is off.
     Off,
-    /// Has no tuning.
-    None,
+    /// Says there is none it can use. Mostly that is a speaker without a tuning, but not always: a bar that had taken one kept
+    /// saying this until every speaker of its set had one (#271). So it is never called "has no tuning".
+    Unavailable,
 }
 
 impl Tuned {
@@ -289,13 +290,13 @@ impl Tuned {
         match self {
             Tuned::On => "on",
             Tuned::Off => "off",
-            Tuned::None => "none",
+            Tuned::Unavailable => "unavailable",
         }
     }
 
-    /// Does the speaker have a tuning, on or off?
+    /// Does the speaker say it has a tuning, on or off?
     pub fn has_tuning(self) -> bool {
-        self != Tuned::None
+        self != Tuned::Unavailable
     }
 }
 
@@ -313,7 +314,7 @@ pub fn parse_tuning(answer: &str) -> Option<Tuned> {
     match v.get("sonarState")?.as_str()? {
         "ENABLED_AVAILABLE" => Some(Tuned::On),
         "DISABLED_AVAILABLE" => Some(Tuned::Off),
-        "DISABLED_UNAVAILABLE" => Some(Tuned::None),
+        "DISABLED_UNAVAILABLE" => Some(Tuned::Unavailable),
         _ => None,
     }
 }
@@ -482,9 +483,9 @@ impl Report {
         self.speakers.iter().filter(|s| s.losses.value().is_none()).map(Stats::label).collect()
     }
 
-    /// The rooms where some speakers have a Trueplay tuning and others have none, each with the speakers that have none. One
+    /// The rooms where some speakers have a Trueplay tuning and others say there is none they can use, each with those others. One
     /// set was seen whose bar only switched a tuning on when every speaker had one. A speaker that did not say counts for
-    /// neither side, and a room is not named unless one speaker is known to have a tuning and another to have none.
+    /// neither side, and a room is not named unless one speaker is known to have a tuning and another to say it has none to use.
     pub fn partly_tuned(&self) -> Vec<(String, Vec<&Stats>)> {
         let mut rooms: Vec<&str> = Vec::new();
         for s in &self.speakers {
@@ -496,7 +497,7 @@ impl Report {
             .into_iter()
             .filter_map(|room| {
                 let here: Vec<&Stats> = self.speakers.iter().filter(|s| s.room == room).collect();
-                let without: Vec<&Stats> = here.iter().copied().filter(|s| s.tuning == Some(Tuned::None)).collect();
+                let without: Vec<&Stats> = here.iter().copied().filter(|s| s.tuning == Some(Tuned::Unavailable)).collect();
                 let has_one = here.iter().any(|s| s.tuning.is_some_and(Tuned::has_tuning));
                 (has_one && !without.is_empty()).then(|| (room.to_string(), without))
             })
@@ -564,7 +565,7 @@ fn two(v: f64) -> String {
 
 impl Stats {
     fn lines(&self) -> Vec<String> {
-        let tuning = self.tuning.map(|t| msg!("nerds-tuning", state = match t { Tuned::On => "is-on", Tuned::Off => "is-off", Tuned::None => "is-none" }));
+        let tuning = self.tuning.map(|t| msg!("nerds-tuning", state = match t { Tuned::On => "is-on", Tuned::Off => "is-off", Tuned::Unavailable => "is-unavailable" }));
         if !self.read() {
             return tuning.into_iter().chain([msg!("nerds-no-numbers"), self.answer_line()]).collect();
         }
@@ -846,8 +847,8 @@ lo        Link encap:Local Loopback
         let word = |w: &str| format!(r#"{{"_objectType":"trueplayStatus","orientation":"HORIZONTAL","sonarState":"{w}"}}"#);
         assert_eq!(parse_tuning(&word("ENABLED_AVAILABLE")), Some(Tuned::On));
         assert_eq!(parse_tuning(&word("DISABLED_AVAILABLE")), Some(Tuned::Off));
-        assert_eq!(parse_tuning(&word("DISABLED_UNAVAILABLE")), Some(Tuned::None));
-        // anything else is not known, and never "none"
+        assert_eq!(parse_tuning(&word("DISABLED_UNAVAILABLE")), Some(Tuned::Unavailable));
+        // anything else is not known, and never "unavailable"
         for odd in ["ENABLED_UNAVAILABLE", "UNKNOWN", "", "enabled_available", " ENABLED_AVAILABLE"] {
             assert_eq!(parse_tuning(&word(odd)), None, "{odd:?}");
         }

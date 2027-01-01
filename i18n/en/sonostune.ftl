@@ -7623,17 +7623,17 @@ nerds-restarted = This speaker started counting again during the look, so some n
 nerds-answers = Answers: { $heard } of { $asked } came; fastest { $low } ms, middle { $mid } ms, slowest { $high } ms
 # { $asked } is a whole number of questions.
 nerds-answers-none = Answers: none of { $asked } came
-# { $state } is one of the fixed keys is-on (a Trueplay tuning, and it is on), is-off (there is one, but it is off) or is-none (no tuning).
+# { $state } is one of the fixed keys is-on (a Trueplay tuning, and it is on), is-off (there is one, but it is off) or is-unavailable (it says there is none it can use, which is not proof that it has none).
 nerds-tuning = Trueplay tuning: { $state ->
     [is-on] on
     [is-off] there is one, but it is off
-   *[is-none] none
+   *[is-unavailable] none that it can use
   }
-# Said once for a set of speakers where some have a Trueplay tuning and others do not. { $room } is a room name. { $list } is a list of the speakers without one, each named by room, job and model. { $count } is how many they are.
+# Said once for a set of speakers where some have a Trueplay tuning and others say there is none they can use. { $room } is a room name. { $list } is a list of those others, each named by room, job and model. { $count } is how many they are.
 nerds-tuning-mixed = { $count ->
-    [one] { $list } has no Trueplay tuning, while the other speakers of { $room } do.
-   *[other] { $list } have no Trueplay tuning, while the other speakers of { $room } do.
-  } Trueplay may not switch on for the whole set. One set was seen where it only switched on when every speaker had a tuning. Tuning the room again in the Sonos app may help.
+    [one] { $list } says it has no Trueplay tuning it can use, while another speaker of { $room } has one.
+   *[other] { $list } say they have no Trueplay tuning they can use, while another speaker of { $room } has one.
+  } Trueplay may not switch on for the whole set. On one set the soundbar kept saying this until every speaker had a tuning. Tuning the room again in the Sonos app may help.
 # The heading above the short list at the end that explains the numbers.
 nerds-legend-title = What the numbers mean
 # A line of that list. The words before the colon are the ones used in the report.
