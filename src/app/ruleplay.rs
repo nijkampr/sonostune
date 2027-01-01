@@ -227,6 +227,16 @@ mod tests {
     }
 
     #[test]
+    fn a_rule_with_an_empty_profile_still_starts_its_music() {
+        let (sp, store) = rig();
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(80))]).unwrap();
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &rules(&["any 07:00-09:00 loud +play \"Morning radio\" +volume 15"]), SEVEN, at(0)).unwrap().unwrap();
+        assert!(said.contains("'loud' holds nothing that is used any more") && said.contains("Started Morning radio"), "{said}");
+        assert_eq!(plays(&sp), 1);
+    }
+
+    #[test]
     fn a_speaker_that_is_back_too_late_gets_no_music_that_day() {
         let (sp, store) = rig();
         let (mut auto, r) = (Auto::default(), rules(&[LINE]));

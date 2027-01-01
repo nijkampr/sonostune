@@ -133,7 +133,7 @@ pub struct ProfileDone {
     pub said: String,
     /// The identity of the undo step it made. None when it made none: the speaker could not be read, or nothing was applied.
     pub step: Option<String>,
-    /// Was the profile applied? False when it holds nothing that is used any more: nothing was written, so no screen may say the
+    /// Was the profile applied? False when it holds nothing that is used any more, or nothing this speaker has: nothing was written, so no screen may say the
     /// sound changed.
     pub applied: bool,
 }
@@ -149,9 +149,14 @@ pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<
     let room = &sp.player().uuid;
     let (sound, step): (Sound, Option<String>) = match sp.read() {
         Ok(st) => {
+            let sound: Sound = sound.into_iter().filter(|(s, _)| st.supports(*s)).collect();
+            if sound.is_empty() {
+                // this speaker has none of the settings in it: nothing to write, so the undo step stays as it is
+                return Ok(ProfileDone { said: msg!("control-profile-unsupported", name = name), step: None, applied: false });
+            }
             // the step holds only what the profile can change: undo never brings back a volume the profile did not touch
             let step = keep_undo(store, room, Some(&only_settings_of(&st.sound(), &sound)));
-            (sound.into_iter().filter(|(s, _)| st.supports(*s)).collect(), step)
+            (sound, step)
         }
         Err(_) => {
             let step = keep_undo(store, room, None);
@@ -593,6 +598,21 @@ mod tests {
         // a profile with anything that is used still works as before
         old_profile(&store, "bed");
         assert!(apply_profile_step(&sp, &store, "bed").unwrap().applied);
+    }
+
+    #[test]
+    fn a_profile_with_nothing_this_speaker_takes_says_so_and_leaves_the_undo_step_alone() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.caps.sub = false);
+        let step = vec![(Setting::Sub, Value::Level(9))];
+        store.save_undo(&sp.player().uuid, &step).unwrap();
+        store.save_profile("bass", &vec![(Setting::Sub, Value::Level(2))]).unwrap();
+        let ProfileDone { said, step: made, applied } = apply_profile_step(&sp, &store, "bass").unwrap();
+        assert!(!applied);
+        assert!(said.contains("'bass'") && said.contains("none of the settings") && !said.contains("0 settings"), "{said}");
+        assert_eq!(made, None);
+        assert!(sp.writes().is_empty());
+        assert_eq!(store.load_undo(&sp.player().uuid).unwrap(), Some(step), "the undo step is the one from before");
     }
 
     #[test]

@@ -310,6 +310,29 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_that_sets_nothing_is_refused_before_anything_is_written_or_kept() {
+        let rig = Rig::new();
+        // an earlier change left an undo step
+        let step = vec![(Setting::Sub, Value::Level(9))];
+        rig.store.save_undo(&rig.sp.player().uuid, &step).unwrap();
+        rig.store.save_profile("loud", &vec![(Setting::Volume, Value::Level(80)), (Setting::Light, Value::On(true)), (Setting::Lock, Value::On(true))]).unwrap();
+        let (res, said) = rig.hold("loud", TWO_HOURS, |_| panic!("it must not start waiting"));
+        let e = res.unwrap_err().to_string();
+        assert!(e.contains("Can't switch to 'loud'") && e.contains("holds nothing that is used any more") && e.contains("Save the profile again"), "{e}");
+        assert!(said.is_empty(), "nothing was on: {}", texts(&said));
+        assert!(rig.sp.writes().is_empty());
+        assert_eq!(rig.store.load_undo(&rig.sp.player().uuid).unwrap(), Some(step), "the undo step stays");
+        assert_eq!((rig.store.note_count(), rig.before()), (0, (4, false)));
+        // the same when this speaker has none of the settings in it
+        rig.sp.edit(|s| s.caps.sub = false);
+        rig.store.save_profile("bass", &vec![(Setting::Sub, Value::Level(2))]).unwrap();
+        let (res, said) = rig.hold("bass", TWO_HOURS, |_| panic!("it must not start waiting"));
+        let e = res.unwrap_err().to_string();
+        assert!(e.contains("Can't switch to 'bass'") && e.contains("none of the settings"), "{e}");
+        assert!(said.is_empty() && rig.sp.writes().is_empty() && rig.store.note_count() == 0);
+    }
+
+    #[test]
     fn a_bug_in_the_wait_still_puts_the_sound_back() {
         let rig = Rig::new();
         let (res, said) = rig.hold("late", TWO_HOURS, |look| {

@@ -18,6 +18,8 @@ sonostune auto                            follow the rules; Ctrl-C ends it
 
 A rule is a source (`tv`, `atmos`, `surround`, `stereo`, `music`, `line-in` or `any`), an optional time window and a profile (built in, or one you saved), or one of the group actions below. Times are 24-hour on this computer's clock. The start counts and the end doesn't, and `22:00-07:00` runs past midnight. **The first rule that fits wins**, so put the narrow ones first.
 
+**A profile that sets nothing.** A profile saved before 0.6.0 may hold only a volume, the status light or the touch lock, which a profile no longer sets. A rule that names it does not switch to it: it says so once, changes nothing and leaves the undo step as it is. If the rule has its own `+light` or `+lock`, those are still set, and the sentence does not say the profile was switched. A rule's `+play`, `+volume` and `+ceiling` still work. The same goes for a profile whose settings this speaker does not have. `sonostune auto add` refuses a rule that names such a profile unless the rule does something else as well (light, lock, music, ceiling or `+regroup`), and a profile held with `--for` is refused before anything changes. Save the profile again to fix it.
+
 **Rules that group rooms.** A rule can also put rooms together instead of switching a profile. `+join` makes this room join another room's group, and `+lead` makes this room the leader that other rooms join. Separate several rooms with commas.
 
 ```bash

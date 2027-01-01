@@ -179,7 +179,7 @@ fn removing_a_profile_says_everything_in_the_language() {
     in_language("xx", || {
         let store = MemStore::default();
         store.save_profile("mine", &vec![]).unwrap();
-        store.save_profile("used", &vec![]).unwrap();
+        store.save_profile("used", &vec![(crate::domain::Setting::Sub, crate::domain::Value::Level(1))]).unwrap();
         crate::app::auto::add(&store, &["tv", "used"]).unwrap();
         for name in ["nothing", "used"] {
             assert!(marked(&remove_profile(&store, name).unwrap_err().to_string()), "{name}");
