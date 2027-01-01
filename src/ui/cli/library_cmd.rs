@@ -341,8 +341,12 @@ fn add_entry(net: &dyn Network, picked: UpnpSpeaker, favourite: bool, query: &st
 /// What an added favourite or playlist did, as a `Placed`: the tracks it got in the queue and the place of the first.
 pub(super) fn added_as_placed(added: &favourites::Added) -> Placed {
     let placed = Placed::new(&added.room, added.words()).title(&added.title);
+    let placed = match added.count {
+        Some(count) => placed.tracks(count),
+        None => placed,
+    };
     match added.numbers {
-        Some((first, last)) => placed.tracks(last - first + 1).position(first),
+        Some((first, _)) => placed.position(first),
         None => placed,
     }
 }

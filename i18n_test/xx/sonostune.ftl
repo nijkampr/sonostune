@@ -1682,8 +1682,13 @@ favourite-added-uncounted = xx: Added "{ $title }" to { $place ->
   }. The speaker didn't say how many tracks that is. Nothing was started or stopped.
 # Said after favourite-added when "play next" was asked and { $room } isn't playing from its queue.
 favourite-added-not-playing = xx: { $room } isn't playing from its queue (radio or the TV, say), so no track is next. It went to the end and won't play until you play the queue.
-# Said after favourite-added when shuffle is on.
-favourite-added-shuffled = xx: Shuffle is on, so the queue isn't played in order and these tracks may not come right after this one.
+# Said when "play next" was asked and shuffle is on. { $count } is a whole number of tracks. No place is named: the speaker decides where they go.
+favourite-added-shuffled = xx: Added "{ $title }" to the queue in { $room }: { $count ->
+    [one] 1 track
+   *[other] { $count } tracks
+  }. Shuffle is on, so they can come at any moment. Nothing was started or stopped.
+# The same when the queue could not be counted again afterwards.
+favourite-added-shuffled-uncounted = xx: Added "{ $title }" to the queue in { $room }. Shuffle is on, so the tracks can come at any moment. The speaker didn't say how many tracks that is. Nothing was started or stopped.
 # { $why } is a whole sentence about what went wrong.
 favourite-add-nothing = xx: "{ $title }" didn't go into the queue in { $room }: { $why } The queue is as it was, so you can try again.
 # { $count } is a whole number of tracks the queue holds more than before.

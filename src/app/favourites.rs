@@ -185,8 +185,11 @@ impl std::error::Error for NoTrackNumber {}
 pub struct Added {
     pub room: String,
     pub title: String,
-    /// The track numbers it got in the queue, first and last. None when the queue could not be counted again afterwards.
+    /// The track numbers it got in the queue, first and last. None when the queue could not be counted again afterwards, and
+    /// when shuffle is on with "next": the speaker then chooses where the tracks go, so no place is claimed (`count` still is).
     pub numbers: Option<(usize, usize)>,
+    /// How many tracks went in. None when the queue could not be counted again afterwards.
+    pub count: Option<usize>,
     /// How it was placed: right after what plays, at the end, or at the end because nothing from the queue plays.
     pub placed: Placed,
     /// Shuffle is on, so the queue isn't played in order.
@@ -209,15 +212,18 @@ impl Added {
             Placed::AfterCurrent => "next",
             Placed::End | Placed::EndNotPlaying => "end",
         };
+        if self.shuffled && self.placed == Placed::AfterCurrent {
+            return match self.count {
+                Some(count) => msg!("favourite-added-shuffled", title = title, room = room, count = (count as i64)),
+                None => msg!("favourite-added-shuffled-uncounted", title = title, room = room),
+            };
+        }
         let mut s = match self.numbers {
             Some((first, last)) => msg!("favourite-added", title = title, room = room, place = place, count = ((last - first + 1) as i64), first = (first as i64), last = (last as i64)),
             None => msg!("favourite-added-uncounted", title = title, room = room, place = place),
         };
         if self.placed == Placed::EndNotPlaying {
             s += &format!(" {}", msg!("favourite-added-not-playing", room = room));
-        }
-        if self.shuffled && self.placed == Placed::AfterCurrent {
-            s += &format!(" {}", msg!("favourite-added-shuffled"));
         }
         s
     }
@@ -272,12 +278,16 @@ pub fn add(sp: &dyn QueueSpeaker, entry: &Entry, place: Place) -> R<Added> {
         }
         .into());
     }
-    let numbers = match sp.queue_size() {
-        Ok(now) if now > before => Some((first, first + (now - before) - 1)),
+    let count = match sp.queue_size() {
+        Ok(now) if now > before => Some(now - before),
         Ok(now) => return Err(msg!("favourite-add-unseen", title = title, room = room.as_str(), count = (now as i64)).into()),
         Err(_) => None,
     };
-    Ok(Added { room, title: entry.title.clone(), numbers, placed, shuffled })
+    // With shuffle on, the speaker put the tracks at the end of the queue's own order, not after the track that plays (seen on an
+    // Arc Ultra), so "next" claims no numbers: only how many went in
+    let claims_place = !(shuffled && placed == Placed::AfterCurrent);
+    let numbers = count.filter(|_| claims_place).map(|n| (first, first + n - 1));
+    Ok(Added { room, title: entry.title.clone(), numbers, count, placed, shuffled })
 }
 
 #[cfg(test)]
@@ -605,19 +615,22 @@ mod tests {
     }
 
     #[test]
-    fn with_shuffle_on_next_goes_after_the_track_in_queue_order_and_says_it_may_not_come_next() {
+    fn with_shuffle_on_next_says_how_many_went_in_and_claims_no_place() {
         use crate::domain::playmode::{Mode, Repeat};
         let sp = playing_queue(5, 2, 2);
         sp.set_play_mode(&Mode::Known { shuffle: true, repeat: Repeat::Off }).unwrap();
         let before = sp.actions();
         let a = add(&sp, &playlist(), Place::Next).unwrap();
-        assert!(a.shuffled && a.words().contains("Shuffle is on"), "{}", a.words());
+        let words = a.words();
+        assert!(a.shuffled && a.numbers.is_none() && a.count == Some(2), "{a:?}");
+        assert!(words.contains("2 tracks") && words.contains("Shuffle is on") && words.contains("any moment"), "{words}");
+        assert!(!words.contains("right after") && !words.contains("numbers") && !words.contains("track number"), "{words}");
         assert_eq!(sp.queue_log().last().unwrap(), &format!("insert {} at 3", playlist().uri));
         assert_eq!(sp.actions(), before, "shuffle is left on");
         assert_eq!(sp.play_modes().unwrap().mode.shuffle(), Some(true));
         // the end has no such note: it is the end whatever the order
         let b = add(&sp, &playlist(), Place::End).unwrap();
-        assert!(!b.words().contains("Shuffle"), "{}", b.words());
+        assert!(!b.words().contains("Shuffle") && b.numbers.is_some(), "{}", b.words());
     }
 
     #[test]

@@ -93,7 +93,7 @@ These commands finish at once, and each answers with one line of JSON: `play --f
 | `note` | What else the plain command says: whose queue was used, where the songs are fetched from, how to stop a web stream. Null when there is nothing |
 | `title` | What was played, added, saved or deleted. Null for `queue remove`, `move` and `clear` |
 | `tracks` | How many tracks went in, came out or were played. Null when it isn't known (a favourite that plays at once, or a whole folder the speaker opens itself) |
-| `position` | The place in the queue: the track that plays, the first track removed, the new place of a moved track, or the first track an added favourite got. Null when it has none |
+| `position` | The place in the queue: the track that plays, the first track removed, the new place of a moved track, or the first track an added favourite got. Null when it has none, and for a favourite added with `--next` while shuffle is on: the speaker decides where those tracks go, so no place is named (`tracks` still says how many) |
 
 ```
 $ sonostune --room Kitchen --json play --playlist Focus --yes

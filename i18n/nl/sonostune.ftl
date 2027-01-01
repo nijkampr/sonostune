@@ -1682,8 +1682,13 @@ favourite-added-uncounted = "{ $title }" is { $place ->
   }. De speaker zegt niet hoeveel nummers dat zijn. Er is niets gestart of gestopt.
 # Said after favourite-added when "play next" was asked and { $room } isn't playing from its queue.
 favourite-added-not-playing = { $room } speelt niet vanuit de wachtrij (radio of de tv, bijvoorbeeld), dus er is geen volgend nummer. Het staat achteraan en wordt pas gespeeld als je de wachtrij afspeelt.
-# Said after favourite-added when shuffle is on.
-favourite-added-shuffled = Shuffle staat aan, dus de wachtrij wordt niet op volgorde gespeeld en deze nummers komen misschien niet direct na dit nummer.
+# Said when "play next" was asked and shuffle is on. { $count } is a whole number of tracks. No place is named: the speaker decides where they go.
+favourite-added-shuffled = "{ $title }" is in de wachtrij in { $room } gezet: { $count ->
+    [one] 1 nummer
+   *[other] { $count } nummers
+  }. Shuffle staat aan, dus ze kunnen op elk moment komen. Er is niets gestart of gestopt.
+# The same when the queue could not be counted again afterwards.
+favourite-added-shuffled-uncounted = "{ $title }" is in de wachtrij in { $room } gezet. Shuffle staat aan, dus de nummers kunnen op elk moment komen. De speaker zegt niet hoeveel nummers dat zijn. Er is niets gestart of gestopt.
 # { $why } is a whole sentence about what went wrong.
 favourite-add-nothing = "{ $title }" kwam niet in de wachtrij in { $room }: { $why } De wachtrij is zoals hij was, dus je kunt het opnieuw proberen.
 # { $count } is a whole number of tracks the queue holds more than before.
