@@ -188,9 +188,18 @@ pub(super) fn hold_profile(room: Option<&str>, store: &FileStore, name: &str, le
 }
 
 pub(super) fn apply(room: Option<&str>, store: &FileStore, name: &str) -> R<()> {
-    let said = control::apply_profile(&speaker(room)?, store, name)?;
-    println!("{}", msg!("cli-undo-hint", said = said, command = "sonostune undo"));
+    println!("{}", profile_line(&control::apply_profile_step(&speaker(room)?, store, name)?));
     Ok(())
+}
+
+/// What a profile says on the command line. The way to undo it only when it was applied: a profile with nothing left in it
+/// changed nothing, and `undo` would put back an older change.
+pub(super) fn profile_line(done: &control::ProfileDone) -> String {
+    if done.applied {
+        msg!("cli-undo-hint", said = done.said.as_str(), command = "sonostune undo")
+    } else {
+        done.said.clone()
+    }
 }
 
 pub(super) fn name_of(file: &Path) -> String {
@@ -283,6 +292,17 @@ pub(super) fn sleep_fading(room: Option<&str>, time: Option<&str>, fade: &str, s
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_profile_that_changed_nothing_does_not_offer_undo() {
+        let (sp, store) = (crate::app::fakes::FakeSpeaker::new(), crate::app::fakes::MemStore::default());
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(80))]).unwrap();
+        store.save_profile("bass", &vec![(Setting::Bass, crate::domain::Value::Level(3).plain())]).unwrap();
+        let none = profile_line(&control::apply_profile_step(&sp, &store, "loud").unwrap());
+        assert!(none.contains("Nothing was changed") && !none.contains("undo puts it back"), "{none}");
+        let some = profile_line(&control::apply_profile_step(&sp, &store, "bass").unwrap());
+        assert!(some.contains("sonostune undo puts it back"), "{some}");
+    }
 
     #[test]
     fn the_recover_command_for_a_room_has_no_control_characters() {

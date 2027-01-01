@@ -120,7 +120,8 @@ pub fn undo_step(sp: &dyn Speaker, store: &dyn Store, step: Option<&str>) -> R<S
 }
 
 /// Apply a built-in or saved profile. Undoable; settings for hardware the
-/// speaker lacks are skipped.
+/// speaker lacks are skipped. Says only the sentence: a screen that shows more than the sentence (an undo hint) uses
+/// `apply_profile_step` and checks `applied`.
 pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<String> {
     apply_profile_step(sp, store, name).map(|done| done.said)
 }

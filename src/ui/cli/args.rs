@@ -761,7 +761,7 @@ pub(super) enum MoreCmd {
         /// Put the songs, or with --favourite or --playlist that one, at the end of the speaker's queue instead, and leave what plays alone
         #[arg(long)]
         add: bool,
-        /// With --favourite or --playlist: put it in the queue right after the track that plays now, and leave what plays alone
+        /// With --favourite or --playlist: put it in the queue right after the track that plays now, and leave what plays alone. With shuffle on, the speaker may put it elsewhere, and the answer names no place
         #[arg(long, conflicts_with_all = ["queue", "add", "yes", "shuffle", "timing"])]
         next: bool,
         /// Play a Sonos favourite, by its number or its name (see: sonostune favourites)
