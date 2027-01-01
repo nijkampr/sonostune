@@ -2163,6 +2163,8 @@ fn sound_removes() {
         problems.push(format!("Remove left {:?}", store.saved_profiles()));
     }
     // a profile a rule uses is not asked about, and the refusal names the rule, under its row
+    // a rule is only made for a profile that sets something
+    store.save_profile("Own 1", &vec![(crate::domain::Setting::Sub, crate::domain::Value::Level(1))]).unwrap();
     crate::app::auto::add(&*store, &["music", "Own 1"]).unwrap();
     let refusal = crate::app::control::can_remove_profile(&*store, "Own 1").unwrap_err().to_string();
     let ask1 = msg!("window-profile-remove-tip", name = "Own 1");

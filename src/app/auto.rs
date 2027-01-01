@@ -588,14 +588,32 @@ impl Auto {
             Some(name) => control::profile_sound(store, name).map_err(|why| CantSwitch { profile: name.to_string(), why, hold: self.holding }),
             None => Ok(Vec::new()),
         };
+        // a profile that sets nothing here: an old file that held only a volume, the light or the lock, or one whose settings this speaker lacks
+        let mut unused: Option<Unused> = None;
         let mut profile: Sound = match profile {
-            Ok(p) => p.into_iter().filter(|(s, _)| st.supports(*s)).collect(),
+            Ok(p) => {
+                let had = !p.is_empty();
+                let kept: Sound = p.into_iter().filter(|(s, _)| st.supports(*s)).collect();
+                if kept.is_empty() && name.is_some() {
+                    unused = Some(if had { Unused::Unsupported } else { Unused::Empty });
+                }
+                kept
+            }
             Err(e) => {
                 // say so once: with the rule recorded, the next look doesn't try again
                 self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
                 return Err(e.into());
             }
         };
+        if let (Some(why), Some(name), true) = (unused, name, self.holding) {
+            // a hold that would change nothing never starts: nothing is written or kept
+            self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
+            let why = match why {
+                Unused::Empty => msg!("auto-hold-unused"),
+                Unused::Unsupported => msg!("auto-hold-unsupported"),
+            };
+            return Err(CantSwitch { profile: name.to_string(), why: why.into(), hold: true }.into());
+        }
         // the light and the lock go last, and win over the profile; a speaker that doesn't report them gets neither
         for (s, v) in rule.switches() {
             if st.supports(s) && st.value(s).is_some() {
@@ -603,26 +621,23 @@ impl Auto {
                 profile.push((s, v));
             }
         }
-        // a profile never takes the volume above a ceiling: this room's own, or one a rule that fits sets. A ceilings file
-        // that can't be read is not "no ceiling": nothing is written, and the person is told what to do (said once)
-        if profile.iter().any(|(s, _)| *s == Setting::Volume) {
-            match ceiling::standing(store, &sp.player().uuid) {
-                Ok(own) => ceiling::cap_sound(&mut profile, crate::domain::ceiling::lowest(own, crate::domain::ceiling::lowest(rule.ceiling, self.rule_ceiling))),
-                Err(e) => {
-                    self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
-                    return Err(e);
-                }
-            }
+        // the profile is never a volume (`profile_sound` leaves it out, and a rule sets only the light and the lock), so no ceiling applies here
+        let told = |unused: Unused| match unused {
+            Unused::Empty => msg!("auto-profile-unused", profile = name.unwrap_or_default()),
+            Unused::Unsupported => msg!("auto-profile-unsupported", profile = name.unwrap_or_default()),
+        };
+        if let (Some(why), true) = (unused, profile.is_empty()) {
+            // nothing of the profile and nothing of the rule's own to set: said once, then not tried again until the rule changes
+            self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
+            return Ok(Some(told(why)));
         }
         if name.is_none() && profile.is_empty() {
             // nothing to set here: said once, then not tried again until the rule changes
             self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
             return Ok(Some(msg!("auto-nothing-to-set")));
         }
-        // the sound from now is the undo step, and what we go back to if this is the first switch
+        // the sound from now is the undo step (kept once a write went through), and what we go back to if this is the first switch
         let snapshot = st.sound();
-        // the undo step holds only what the profile can change, never a volume it does not set
-        let _ = store.save_undo(&sp.player().uuid, &control::only_settings_of(&snapshot, &profile));
         // the note comes before the first write: if we are killed from here on, the next start knows what to put back
         // a note that can't be kept means no write: a change nobody could put back after a crash is not made, and it is tried again at the next look
         self.note_before_switch(sp, store, &snapshot, &profile).map_err(|why| recover::refuse_no_note(&why))?;
@@ -637,12 +652,16 @@ impl Auto {
             // nothing changed, so nothing to put back; said once, then not tried again until the rule changes
             self.sync_note(sp, store);
             self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
-            return Err(match name {
-                Some(name) => msg!("auto-switch-failed", profile = name),
-                None => msg!("auto-set-failed"),
+            return Err(match (name, unused) {
+                (Some(name), None) => msg!("auto-switch-failed", profile = name),
+                // it was the rule's own light or lock that failed: the profile had nothing to write
+                (Some(_), Some(why)) => format!("{} {}", msg!("auto-set-failed"), told(why)),
+                (None, _) => msg!("auto-set-failed"),
             }
             .into());
         }
+        // the undo step holds only what the profile can change, never a volume it does not set
+        let _ = store.save_undo(&sp.player().uuid, &control::only_settings_of(&snapshot, &profile));
         // a first write went through: from here the old sound is ours to bring back
         let before = self.before.get_or_insert_with(|| Before { sound: snapshot, touched: Vec::new(), wrote: Vec::new() });
         for (s, _) in &written {
@@ -665,10 +684,12 @@ impl Auto {
         let warned = self.sync_note(sp, store);
         let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
-        let said = match name {
-            Some(_) if self.holding => String::new(),
-            Some(name) => msg!("auto-switched", profile = name, because = rule.because()),
-            None => msg!("auto-set-switches", list = capital(&list_and(&done)), because = rule.because()),
+        let said = match (name, unused) {
+            (Some(_), None) if self.holding => String::new(),
+            (Some(name), None) => msg!("auto-switched", profile = name, because = rule.because()),
+            // only the rule's own light or lock was set: the sentence does not claim the profile
+            (Some(_), Some(why)) => format!("{} {}", msg!("auto-set-switches", list = capital(&list_and(&done)), because = rule.because()), told(why)),
+            (None, _) => msg!("auto-set-switches", list = capital(&list_and(&done)), because = rule.because()),
         };
         Ok(Some(format!("{said}{problem}{no_note}")))
     }
@@ -1100,9 +1121,11 @@ fn capital(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// Does this rule change nothing on this speaker? It sets only the status light or the button lock, and the speaker has neither.
-pub fn changes_nothing(rule: &Rule, st: &State) -> bool {
-    rule.profile().is_none() && !rule.groups() && !rule.regroup && rule.play.is_none() && rule.switches().iter().all(|&(s, _)| !(st.supports(s) && st.value(s).is_some()))
+/// Does this rule change nothing on this speaker? It has no status light or button lock the speaker takes, and no profile, or one
+/// that sets nothing here. A profile that can't be read is not "nothing": that is told when the rule is applied.
+pub fn changes_nothing(rule: &Rule, st: &State, store: &dyn Store) -> bool {
+    let no_profile = rule.profile().is_none_or(|name| control::profile_sound(store, name).is_ok_and(|p| !p.iter().any(|(s, _)| st.supports(*s))));
+    no_profile && !rule.groups() && !rule.regroup && rule.play.is_none() && rule.switches().iter().all(|&(s, _)| !(st.supports(s) && st.value(s).is_some()))
 }
 
 /// "sub, height": the names of the settings.
@@ -1115,6 +1138,15 @@ fn names_of(old: &Sound) -> String {
 fn set_by_hand(old: &Sound) -> String {
     let each: Vec<String> = old.iter().map(|&(s, v)| s.set_to(v)).collect();
     msg!("auto-set-by-hand", list = list_comma(&each))
+}
+
+/// Why a profile sets nothing on this speaker.
+#[derive(Clone, Copy)]
+enum Unused {
+    /// An old file that held only a volume, the status light or the touch lock.
+    Empty,
+    /// The speaker has none of the settings in it.
+    Unsupported,
 }
 
 /// A rule names a profile that can't be used. Kept as a type so the window can say the reason in its own words (`control::window_text`).
@@ -1625,7 +1657,11 @@ fn change_rules<T>(store: &dyn Store, change: impl FnMut(&mut AutoFile) -> R<(T,
 pub fn add(store: &dyn Store, words: &[&str]) -> R<String> {
     let rule = Rule::parse(words)?;
     if let Action::Profile(name) = &rule.action {
-        control::profile_sound(store, name)?;
+        // a rule that switches to a profile with nothing in it, and does nothing else, could never change anything
+        let alone = rule.switches().is_empty() && rule.play.is_none() && rule.ceiling.is_none() && !rule.regroup;
+        if control::profile_sound(store, name)?.is_empty() && alone {
+            return Err(msg!("auto-add-unused", profile = name.as_str()).into());
+        }
     }
     let number = change_rules(store, |file| {
         if file.rules.contains(&rule) {
@@ -3916,7 +3952,8 @@ mod tests {
         store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(70))]).unwrap();
         let mut auto = Auto::default();
         auto.tick(&sp, &store, &rules(&["tv loud"]), MIN, at(0)).unwrap();
-        auto.finish(&sp, &store).unwrap();
+        // the profile holds nothing that is used: nothing was switched, so nothing is put back
+        assert!(auto.finish(&sp, &store).is_none());
         assert!(!sp.writes().contains(&Setting::Volume), "{:?}", sp.writes());
         assert_eq!(store.note_count(), 0);
     }
@@ -4361,5 +4398,203 @@ mod tests {
         wait_until(|| late.switched());
         assert!(!late.refused());
         drop(late);
+    }
+
+    // ---------------------------------------------------------- a profile that sets nothing (0.6.0 left old files empty)
+
+    fn old_volume_only(store: &MemStore) {
+        store.save_profile("loud", &vec![(Setting::Volume, crate::domain::Value::Level(80)), (Setting::Light, crate::domain::Value::On(true)), (Setting::Lock, crate::domain::Value::On(true))]).unwrap();
+    }
+
+    /// Something that leaves the undo step of an earlier change in the store.
+    fn earlier_step(store: &MemStore) -> Sound {
+        let step = vec![(Setting::Sub, crate::domain::Value::Level(9))];
+        store.save_undo(ME, &step).unwrap();
+        step
+    }
+
+    #[test]
+    fn a_rule_with_an_empty_profile_writes_nothing_keeps_the_undo_step_and_says_so_once() {
+        let (sp, store) = rig();
+        old_volume_only(&store);
+        let step = earlier_step(&store);
+        let r = rules(&["tv loud"]);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().expect("it says so");
+        assert!(said.contains("'loud' holds nothing that is used any more") && said.contains("did not switch to it") && said.contains("remove the rule"), "{said}");
+        assert!(!said.contains("Switched") && !said.contains("Undo puts"), "{said}");
+        assert!(sp.writes().is_empty(), "{:?}", sp.writes());
+        assert_eq!(store.load_undo(ME).unwrap(), Some(step), "the undo step stays");
+        assert_eq!(store.note_count(), 0, "no note for a switch that never happened");
+        assert!(!auto.switched());
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(1)).unwrap(), None, "said once");
+        auto.finish(&sp, &store);
+        assert!(sp.writes().is_empty());
+    }
+
+    #[test]
+    fn a_rule_with_an_empty_profile_still_sets_a_ceiling() {
+        let (sp, store) = rig();
+        old_volume_only(&store);
+        sp.edit(|s| s.volume = 80);
+        let r = rules(&["tv loud +ceiling 30"]);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().unwrap();
+        assert!(!said.contains("changed nothing") && !said.contains("Nothing was changed"), "{said}");
+        assert_eq!(auto.rule_ceiling(), Some(30));
+        ceiling::Guard::default().look(&sp, &store, auto.rule_ceiling());
+        assert_eq!(sp.state().volume, 30);
+    }
+
+    #[test]
+    fn a_rule_with_an_empty_profile_and_its_own_light_sets_the_light_and_does_not_claim_the_profile() {
+        for way in ["finish", "no rule fits", "the rule is taken out"] {
+            let (sp, store) = rig();
+            old_volume_only(&store);
+            let r = rules(&["tv loud +light on"]);
+            let mut auto = Auto::default();
+            let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().unwrap();
+            assert!(said.starts_with("Turned the status light on by itself: the TV is on."), "{way}: {said}");
+            assert!(said.contains("'loud' holds nothing that is used any more") && !said.contains("Switched to"), "{way}: {said}");
+            assert!(said.ends_with(&format!(". {}", msg!("auto-profile-unused", profile = "loud"))), "{way}: {said}");
+            assert_eq!(sp.state().light, Some(true), "{way}");
+            assert_eq!(store.load_undo(ME).unwrap().unwrap(), [(Setting::Light, crate::domain::Value::On(false))], "{way}: undo holds the light");
+            assert_eq!(store.note_count(), 1, "{way}");
+            match way {
+                "no rule fits" => {
+                    tv_off(&sp);
+                    auto.tick(&sp, &store, &r, MIN, at(1)).unwrap();
+                    auto.tick(&sp, &store, &r, MIN, at(1) + GRACE).unwrap();
+                }
+                "the rule is taken out" => {
+                    auto.tick(&sp, &store, &[], MIN, at(5)).unwrap();
+                }
+                _ => {
+                    auto.finish(&sp, &store);
+                }
+            }
+            assert_eq!(sp.state().light, Some(false), "{way}: put back");
+            assert_eq!(store.note_count(), 0, "{way}");
+        }
+    }
+
+    #[test]
+    fn a_rule_whose_profile_has_nothing_this_speaker_takes_writes_nothing_and_says_so() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.caps.sub = false);
+        store.save_profile("bass", &vec![(Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let step = earlier_step(&store);
+        let r = rules(&["tv bass"]);
+        let mut auto = Auto::default();
+        let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().expect("it says so");
+        assert!(said.contains("none of the settings in 'bass'") && said.contains("did not switch to it") && said.contains("remove the rule"), "{said}");
+        assert!(!said.contains("Switched") && !said.contains("Undo puts"), "{said}");
+        assert!(sp.writes().is_empty(), "{:?}", sp.writes());
+        assert_eq!(store.load_undo(ME).unwrap(), Some(step), "the undo step stays");
+        assert_eq!((store.note_count(), auto.switched()), (0, false));
+        assert_eq!(auto.tick(&sp, &store, &r, MIN, at(1)).unwrap(), None, "said once");
+        // with its own light the light is still set, and the sentence does not claim the profile
+        let (sp, store) = rig();
+        sp.edit(|s| s.caps.sub = false);
+        store.save_profile("bass", &vec![(Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let said = Auto::default().tick(&sp, &store, &rules(&["tv bass +light on"]), MIN, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Turned the status light on by itself") && said.contains("none of the settings in 'bass'") && !said.contains("Switched to"), "{said}");
+        assert_eq!(sp.state().light, Some(true));
+    }
+
+    #[test]
+    fn a_light_that_fails_beside_an_empty_profile_keeps_the_undo_step_and_never_names_a_switch_that_failed() {
+        let (sp, store) = rig();
+        old_volume_only(&store);
+        let step = earlier_step(&store);
+        sp.fail_writes_of(Setting::Light);
+        let mut auto = Auto::default();
+        let e = auto.tick(&sp, &store, &rules(&["tv loud +light on"]), MIN, at(0)).unwrap_err().to_string();
+        assert_eq!(e, format!("{} {}", msg!("auto-set-failed"), msg!("auto-profile-unused", profile = "loud")));
+        assert_eq!(store.load_undo(ME).unwrap(), Some(step), "nothing was written, so the undo step stays");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_profile_the_speaker_refuses_keeps_the_undo_step() {
+        let (sp, store) = rig();
+        store.save_profile("bass", &vec![(Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let step = earlier_step(&store);
+        sp.fail_writes_of(Setting::Sub);
+        let mut auto = Auto::default();
+        let e = auto.tick(&sp, &store, &rules(&["tv bass"]), MIN, at(0)).unwrap_err().to_string();
+        assert_eq!(e, msg!("auto-switch-failed", profile = "bass"));
+        assert_eq!(store.load_undo(ME).unwrap(), Some(step), "nothing was written, so the undo step stays");
+    }
+
+    #[test]
+    fn a_profile_that_is_used_still_switches_when_the_speaker_takes_some_of_it() {
+        let (sp, store) = rig();
+        sp.edit(|s| s.caps.sub = false);
+        store.save_profile("mix", &vec![(Setting::Sub, crate::domain::Value::Level(2)), (Setting::Bass, crate::domain::Value::Level(3))]).unwrap();
+        let said = Auto::default().tick(&sp, &store, &rules(&["tv mix"]), MIN, at(0)).unwrap().unwrap();
+        assert!(said.starts_with("Switched to 'mix' by itself"), "{said}");
+        assert_eq!(sp.writes(), [Setting::Bass]);
+    }
+
+    #[test]
+    fn an_empty_profile_after_another_rule_switched_leaves_the_sound_from_before_to_come_back() {
+        for way in ["finish", "no rule fits", "the rule is taken out"] {
+            let (sp, store) = rig();
+            old_volume_only(&store);
+            let r = rules(&["tv film", "music loud"]);
+            let mut auto = Auto::default();
+            auto.tick(&sp, &store, &r, MIN, at(0)).unwrap();
+            assert_eq!(sp.state().sub, 5, "the first rule switched");
+            let step = store.load_undo(ME).unwrap();
+            assert!(step.as_ref().is_some_and(|s| s.contains(&(Setting::Sub, crate::domain::Value::Level(4)))), "{way}");
+            // the next rule in charge has a profile that sets nothing
+            tv_off(&sp);
+            music(&sp);
+            let writes = sp.writes().len();
+            let said = auto.tick(&sp, &store, &r, MIN, at(1)).unwrap().unwrap();
+            assert!(said.contains("'loud' holds nothing"), "{way}: {said}");
+            assert_eq!(sp.writes().len(), writes, "{way}: nothing written");
+            assert_eq!(store.load_undo(ME).unwrap(), step, "{way}: the undo step is the first rule's");
+            assert_eq!(store.note_count(), 1, "{way}: the note for the first switch stays");
+            assert!(auto.switched(), "{way}");
+            match way {
+                "no rule fits" => {
+                    sp.set_now(NowPlaying { state: Play::Stopped, ..Default::default() });
+                    auto.tick(&sp, &store, &r, MIN, at(2)).unwrap();
+                    auto.tick(&sp, &store, &r, MIN, at(2) + GRACE).unwrap();
+                }
+                "the rule is taken out" => {
+                    auto.tick(&sp, &store, &[], MIN, at(5)).unwrap();
+                }
+                _ => {
+                    auto.finish(&sp, &store);
+                }
+            }
+            assert_eq!((sp.state().sub, sp.state().night), (4, false), "{way}: the sound from before is back");
+            assert_eq!(store.note_count(), 0, "{way}");
+        }
+    }
+
+    #[test]
+    fn a_rule_naming_an_empty_profile_is_refused_unless_it_does_something_else() {
+        let store = MemStore::default();
+        old_volume_only(&store);
+        let e = add(&store, &["tv", "loud"]).unwrap_err().to_string();
+        assert!(e.contains("'loud' holds nothing that is used any more") && e.contains("Save"), "{e}");
+        assert!(store.load_auto().unwrap().rules.is_empty(), "no rule was made");
+        for extra in [&["+light", "on"][..], &["+lock", "off"], &["+ceiling", "30"], &["+regroup"]] {
+            let mut words = vec!["tv", "loud"];
+            words.extend(extra);
+            add(&store, &words).unwrap_or_else(|e| panic!("{extra:?}: {e}"));
+        }
+        add(&store, &["any", "07:00-09:00", "loud", "+play", "Radio"]).unwrap();
+        // the same through the form
+        let e = add_from_form(&store, Trigger::Any, "", "", "loud").unwrap_err().to_string();
+        assert!(e.contains("holds nothing"), "{e}");
+        // a profile that is used, and one that is not there, are as before
+        store.save_profile("bed", &vec![(Setting::Sub, crate::domain::Value::Level(1))]).unwrap();
+        add(&store, &["music", "bed"]).unwrap();
+        assert!(add(&store, &["music", "nope"]).unwrap_err().to_string().contains("nope"));
     }
 }

@@ -1125,6 +1125,15 @@ auto-switched = xx: Switched to '{ $profile }' by itself: { $because }. Undo put
 # { $list } is what was done, made by the rule-did messages, for example "Turned the status light off and locked the buttons". { $because } is why the rule is in charge, made by the rule-because messages.
 auto-set-switches = xx: { $list } by itself: { $because }. Undo puts it back.
 auto-nothing-to-set = xx: This speaker has no status light or button lock the rule can set, so it changed nothing.
+# { $profile } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
+auto-profile-unused = xx: '{ $profile }' holds nothing that is used any more, so the rule did not switch to it: a profile no longer sets the volume, the status light or the touch lock. Save the profile again, or remove the rule.
+# { $profile } is the name of a profile whose settings this speaker does not have.
+auto-profile-unsupported = xx: This speaker has none of the settings in '{ $profile }', so the rule did not switch to it. Save the profile again on this speaker, or remove the rule.
+# The next two are the reason after "Can't switch to '...':" when a profile is held for a while.
+auto-hold-unused = xx: it holds nothing that is used any more: a profile no longer sets the volume, the status light or the touch lock. Save the profile again, then hold it.
+auto-hold-unsupported = xx: this speaker has none of the settings in it. Hold a profile that has settings this speaker has.
+# { $profile } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
+auto-add-unused = xx: Can't make that rule: '{ $profile }' holds nothing that is used any more, so switching to it would do nothing. A profile no longer sets the volume, the status light or the touch lock. Save the profile again first, or let the rule do something else as well, like the light or the lock.
 # { $list } is the names of the settings that could not be set.
 auto-couldnt-set = xx: Couldn't set { $list }.
 # { $why } is the reason from the computer.
@@ -1236,6 +1245,8 @@ control-profile-applied = { $count ->
 control-profile-partly = xx: Profile '{ $name }' was only partly applied
 # { $name } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
 control-profile-unused = xx: Profile '{ $name }' holds nothing that is used any more: a profile no longer sets the volume, the status light or the touch lock. Nothing was changed.
+# { $name } is the name of a profile whose settings this speaker does not have.
+control-profile-unsupported = xx: This speaker has none of the settings in profile '{ $name }'. Nothing was changed.
 control-profile-then = xx: Run it again, or run sonostune undo to put the sound back.
 control-no-profile = xx: there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = xx: saved the current sound as '{ $name }'

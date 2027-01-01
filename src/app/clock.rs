@@ -146,7 +146,7 @@ fn go(sp: &dyn Speaker, store: &dyn Store, minute: u16, now: u64, ending_only: b
         Some(rule) => {
             let fresh = |n: &crate::domain::note::Note| n.age(now).is_ok_and(|a| a <= STALE_AFTER);
             // a rule that changes nothing here has no note, and was said once when it started: it is not applied again
-            let nothing = super::auto::changes_nothing(&rule, &seen);
+            let nothing = super::auto::changes_nothing(&rule, &seen, store);
             if held.as_ref().is_some_and(|h| h.rule == rule) && (nothing || matches!(&note, Ok(Some(n)) if fresh(n))) {
                 // still the same rule: nothing is written to the speaker, but its end is worked out again, so a day
                 // whose end was missed cannot leave the old end behind for the retries to count from
@@ -396,6 +396,36 @@ mod tests {
         }
         assert!(sp.writes().is_empty());
         assert!(matches!(apply_due(&sp, &store, at(7, 0), now()), Outcome::PutBack(_)));
+    }
+
+    #[test]
+    fn a_held_rule_whose_profile_sets_nothing_is_said_once_and_not_on_every_wake() {
+        use crate::domain::{Setting, Value};
+        for (old, says) in [(vec![(Setting::Volume, Value::Level(80))], "holds nothing that is used any more"), (vec![(Setting::Sub, Value::Level(2))], "none of the settings")] {
+            let (sp, store) = rig(&["any 22:00-07:00 loud"]);
+            sp.edit(|s| s.caps.sub = false);
+            store.save_profile("loud", &old).unwrap();
+            let out = apply_due(&sp, &store, at(22, 0), now());
+            assert!(matches!(&out, Outcome::Switched(m) if m.contains(says)), "{out:?}");
+            for minute in [at(22, 15), at(22, 30), at(3, 0)] {
+                assert!(matches!(apply_due(&sp, &store, minute, now()), Outcome::Nothing), "said again at {minute}");
+            }
+            assert!(sp.writes().is_empty());
+            assert!(matches!(apply_due(&sp, &store, at(7, 0), now()), Outcome::PutBack(_)));
+        }
+    }
+
+    #[test]
+    fn a_profile_saved_again_while_its_rule_is_held_is_used_at_the_next_wake() {
+        use crate::domain::{Setting, Value};
+        let (sp, store) = rig(&["any 22:00-07:00 loud"]);
+        store.save_profile("loud", &vec![(Setting::Volume, Value::Level(80))]).unwrap();
+        apply_due(&sp, &store, at(22, 0), now());
+        store.save_profile("loud", &vec![(Setting::Sub, Value::Level(2))]).unwrap();
+        assert!(matches!(apply_due(&sp, &store, at(22, 15), now()), Outcome::Switched(_)));
+        assert_eq!(sp.state().sub, 2);
+        apply_due(&sp, &store, at(7, 0), now());
+        assert_eq!(sp.state().sub, 4, "and put back");
     }
 
     #[test]

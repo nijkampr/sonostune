@@ -1125,6 +1125,15 @@ auto-switched = Uit zichzelf gewisseld naar '{ $profile }' omdat { $because }. O
 # { $list } is what was done, made by the rule-did messages, for example "Turned the status light off and locked the buttons". { $because } is why the rule is in charge, made by the rule-because messages.
 auto-set-switches = { $list } omdat { $because }. sonostune deed dit zelf. Ongedaan maken zet het terug.
 auto-nothing-to-set = Deze speaker heeft geen statuslampje of aanraakslot dat de regel kan instellen, dus er is niets veranderd.
+# { $profile } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
+auto-profile-unused = '{ $profile }' bevat niets meer wat gebruikt wordt, dus de regel wisselde er niet naar: een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. Bewaar het profiel opnieuw of verwijder de regel.
+# { $profile } is the name of a profile whose settings this speaker does not have.
+auto-profile-unsupported = Deze speaker heeft geen van de instellingen in '{ $profile }', dus de regel wisselde er niet naar. Bewaar het profiel opnieuw op deze speaker of verwijder de regel.
+# The next two are the reason after "Can't switch to '...':" when a profile is held for a while.
+auto-hold-unused = het bevat niets meer wat gebruikt wordt: een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. Bewaar het profiel opnieuw en zet het dan voor een tijd aan.
+auto-hold-unsupported = deze speaker heeft geen van de instellingen erin. Kies een profiel met instellingen die deze speaker heeft.
+# { $profile } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
+auto-add-unused = Die regel kan niet: '{ $profile }' bevat niets meer wat gebruikt wordt, dus wisselen ernaar zou niets doen. Een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. Bewaar het profiel eerst opnieuw, of laat de regel ook iets anders doen, zoals het lampje of het slot.
 # { $list } is the names of the settings that could not be set.
 auto-couldnt-set = Kon { $list } niet instellen.
 # { $why } is the reason from the computer.
@@ -1236,6 +1245,8 @@ control-profile-applied = { $count ->
 control-profile-partly = Profiel '{ $name }' is maar gedeeltelijk toegepast
 # { $name } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
 control-profile-unused = Profiel '{ $name }' bevat niets meer wat gebruikt wordt: een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. Er is niets veranderd.
+# { $name } is the name of a profile whose settings this speaker does not have.
+control-profile-unsupported = Deze speaker heeft geen van de instellingen in profiel '{ $name }'. Er is niets veranderd.
 control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het geluid terug te zetten.
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
