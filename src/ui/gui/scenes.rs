@@ -665,7 +665,7 @@ impl Scenes {
         self.options_asked = true;
         self.place = Place::Row("Evening".into());
         if has("ran") {
-            self.shown = Some(Shown { text: format!("{}\n  {}\n  {}\n{}", msg!("scene-on", name = "Evening"), msg!("scene-plan-volume", room = "Room number 1", level = 20), msg!("scene-plan-together", lead = "Room number 1"), msg!("window-scene-undo-hint")), ok: true, undoable: true });
+            self.shown = Some(Shown { text: format!("{}\n  {}\n  {}\n  {}\n  {}\n{}", msg!("scene-on", name = "Evening"), msg!("scene-plan-volume", room = "Room number 1", level = 20), msg!("scene-profile-unused", profile = "Sunday morning slow songs"), msg!("scene-profile-unsupported", profile = "Music", count = 2_i64, rooms = "Room number 1 and Room number 2"), msg!("scene-plan-together", lead = "Room number 1"), msg!("window-scene-undo-hint")), ok: true, undoable: true });
         }
         if has("partly") {
             self.shown = Some(Shown { text: format!("{}\n  {}\n  {}", msg!("scene-partly-on", name = "Evening"), msg!("scene-plan-volume", room = "Room number 1", level = 20), msg!("window-scene-undo-failed-group", room = "Room number 2", why = "no answer")), ok: false, undoable: true });
