@@ -13,6 +13,11 @@ use std::fmt;
 
 /// The Sonos chime: what a new alarm plays.
 pub const CHIME: &str = "x-rincon-buzzer:0";
+
+/// Is this address the speaker's own alarm chime (it plays while an alarm rings or is snoozed)?
+pub fn is_chime_uri(uri: &str) -> bool {
+    uri.trim().to_ascii_lowercase().starts_with("x-rincon-buzzer:")
+}
 /// The volume of a new alarm.
 pub const DEFAULT_VOLUME: u8 = 20;
 /// How long a new alarm rings before it stops by itself.
@@ -535,7 +540,7 @@ impl Alarm {
     /// `unnamed` (no address at all) or `chosen` (something picked, with no name we can read).
     pub fn source_key(&self) -> &'static str {
         let uri = self.program_uri.trim();
-        if uri.to_ascii_lowercase().starts_with("x-rincon-buzzer:") {
+        if is_chime_uri(uri) {
             "chime"
         } else if !clean_text(&didl_title(&self.program_meta)).is_empty() {
             "named"
@@ -549,7 +554,7 @@ impl Alarm {
     /// What it plays: the chime, the name the Sonos app gave it, or what the address says.
     pub fn plays(&self) -> String {
         let uri = self.program_uri.trim();
-        if uri.to_ascii_lowercase().starts_with("x-rincon-buzzer:") {
+        if is_chime_uri(uri) {
             return msg!("alarm-plays-chime");
         }
         let title = clean_text(&didl_title(&self.program_meta));

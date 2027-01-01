@@ -821,6 +821,8 @@ alarm-days-own-schedule-with = On its own schedule ({ $what })
 alarm-plays-chime = the Sonos chime
 alarm-plays-unnamed = nothing we can name
 alarm-plays-chosen = something other than the chime
+# What plays while an alarm rings or is snoozed (the speaker holds its chime as an address, which is no text for a person).
+now-alarm-chime = The alarm (the Sonos chime)
 
 # Automatic profile rules (src/domain/auto.rs). tv, atmos, surround, stereo, music, line-in and any are words the person types: keep them as they are.
 # { $text } is what was typed.

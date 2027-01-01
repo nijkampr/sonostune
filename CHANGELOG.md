@@ -5,6 +5,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 ## Unreleased
 
 - **Adding a playlist or favourite "next" while shuffle is on no longer names a place.** A speaker with shuffle on put the tracks at the end of the queue, not after the track that plays. Now the message says how many tracks went in and that they can come at any moment, and `--json` leaves `position` empty (`tracks` still says how many).
+- **While an alarm rings or is snoozed, every screen says "The alarm (the Sonos chime)"** instead of showing the address `x-rincon-buzzer:0` as what plays.
 
 ## 0.6.0 (2026-12-31)
 

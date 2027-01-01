@@ -39,6 +39,12 @@ pub fn now_playing(position: &str, transport: &str, media: &str, base: &str) -> 
         // a station's name is held with what was loaded, not with the track
         title = field(&tag(media, "CurrentURIMetaData").unwrap_or_default(), "dc:title");
     }
+    // while an alarm rings or is snoozed the speaker holds its chime: its address is no text for a person
+    if crate::domain::alarm::is_chime_uri(&track_uri) || crate::domain::alarm::is_chime_uri(&current_uri) {
+        if title.is_empty() || crate::domain::alarm::is_chime_uri(&title) {
+            title = msg!("now-alarm-chime");
+        }
+    }
     let mut artist = field(&meta, "dc:creator");
     if artist.is_empty() {
         artist = field(&meta, "r:streamContent");
@@ -198,6 +204,26 @@ mod tests {
         assert_eq!(n.source, Source::Tv);
         assert_eq!((n.title.as_str(), n.art.clone(), n.position, n.duration), ("", None, None, None));
         assert_eq!(n.controls, Source::Tv.controls());
+    }
+
+    #[test]
+    fn an_alarm_chime_is_named_not_shown_as_its_address() {
+        let uri = "x-rincon-buzzer:0";
+        for didl in [item("<dc:title>x-rincon-buzzer:0</dc:title>"), item(""), String::new()] {
+            let p = position(uri, &didl, "0:00:05", "NOT_IMPLEMENTED");
+            let n = now_playing(&p, "PLAYING", &media(uri, ""), BASE);
+            assert_eq!(n.title, "The alarm (the Sonos chime)");
+            assert!(!n.title.contains("buzzer"));
+        }
+        // the address is only on the transport
+        let n = now_playing(&position("", "", "NOT_IMPLEMENTED", "NOT_IMPLEMENTED"), "PLAYING", &media("X-Rincon-Buzzer:0", ""), BASE);
+        assert_eq!(n.title, "The alarm (the Sonos chime)");
+        // a title the speaker really gave stays, and another address is left alone
+        let named = item("<dc:title>Wake up</dc:title>");
+        let n = now_playing(&position(uri, &named, "0:00:05", "NOT_IMPLEMENTED"), "PLAYING", &media(uri, ""), BASE);
+        assert_eq!(n.title, "Wake up");
+        let n = now_playing(&position("x-sonosapi-stream:s1", "", "0:00:05", "NOT_IMPLEMENTED"), "PLAYING", &media("x-sonosapi-stream:s1", ""), BASE);
+        assert_eq!(n.title, "");
     }
 
     #[test]
