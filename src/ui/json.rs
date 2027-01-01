@@ -299,6 +299,8 @@ struct NerdsSpeaker {
     answer_ms_lowest: Option<u64>,
     answer_ms_middle: Option<u64>,
     answer_ms_highest: Option<u64>,
+    /// Its Trueplay tuning: "on" (it has one and it is on), "off" (it has one, switched off) or "unavailable" (it says there is none it can use); null when the speaker did not say.
+    trueplay_tuning: Option<&'static str>,
 }
 
 #[derive(Serialize)]
@@ -312,6 +314,8 @@ struct Nerds {
     not_checked: Vec<String>,
     /// How many of the rooms asked for could not be read at all. They are not in `speakers`, and the verdict is never "clean" then.
     rooms_not_read: usize,
+    /// The rooms (by name) where some speakers have a Trueplay tuning and others have none. Trueplay may not switch on for such a set.
+    rooms_partly_tuned: Vec<String>,
     /// How many seconds apart the two looks were.
     seconds: u64,
     speakers: Vec<NerdsSpeaker>,
@@ -361,12 +365,13 @@ pub fn nerds(r: &crate::domain::nerds::Report) -> String {
                 answer_ms_lowest: s.answers.lowest_ms,
                 answer_ms_middle: s.answers.middle_ms,
                 answer_ms_highest: s.answers.highest_ms,
+                trueplay_tuning: s.tuning.map(|t| t.key()),
             }
         })
         .collect();
     let verdict = r.verdict();
     let errors_on = verdict.errors_on(&r.speakers).iter().map(|l| text(l)).collect();
-    line(Nerds { sonostune: env!("CARGO_PKG_VERSION").to_string(), verdict: verdict.key(), errors_on, rooms_not_read: r.unread_rooms, not_checked: r.not_checked().iter().map(|l| text(l)).collect(), seconds: r.seconds, speakers, text: r.text() })
+    line(Nerds { sonostune: env!("CARGO_PKG_VERSION").to_string(), verdict: verdict.key(), errors_on, rooms_not_read: r.unread_rooms, rooms_partly_tuned: r.partly_tuned().iter().map(|(room, _)| scrub(room)).collect(), not_checked: r.not_checked().iter().map(|l| text(l)).collect(), seconds: r.seconds, speakers, text: r.text() })
 }
 
 #[derive(Serialize)]
@@ -2901,7 +2906,7 @@ mod tests {
     }
 
     mod nerds_answer {
-        use crate::domain::nerds::{Answers, Counted, Counters, Losses, Mode, Radio, Report, Stats, Traffic};
+        use crate::domain::nerds::{Answers, Counted, Counters, Losses, Mode, Radio, Report, Stats, Traffic, Tuned};
         use crate::domain::tuning::Role;
         use serde_json::{json, Value};
 
@@ -2920,17 +2925,18 @@ mod tests {
                 totals: Some(Counters { rx_bytes: 2_000_000_000, tx_bytes: 284_000_000_000, rx_packets: 9, tx_packets: 9, errors: 11, dropped: 700, bridge_only: false }),
                 phy_errors: Counted::Value(63),
                 answers,
+                tuning: Some(Tuned::On),
             }
         }
 
         /// The sub gave one page of numbers and then started counting again: nothing to count with.
         fn sub_restarted() -> Stats {
             let answers = Answers { asked: 5, missed: 0, lowest_ms: Some(9), middle_ms: Some(10), highest_ms: Some(11) };
-            Stats { room: "Living Room".into(), role: Role::Sub, model: "Sonos Sub 4".into(), radio: None, traffic: Counted::Restarted, losses: Counted::Restarted, totals: None, phy_errors: Counted::Restarted, answers }
+            Stats { room: "Living Room".into(), role: Role::Sub, model: "Sonos Sub 4".into(), radio: None, traffic: Counted::Restarted, losses: Counted::Restarted, totals: None, phy_errors: Counted::Restarted, answers, tuning: None }
         }
 
         fn sub_silent() -> Stats {
-            Stats { room: "Living Room".into(), role: Role::Sub, model: "Sonos Sub 4".into(), radio: None, traffic: Counted::Unknown, losses: Counted::Unknown, totals: None, phy_errors: Counted::Unknown, answers: Answers::of(5, &[None; 5]) }
+            Stats { room: "Living Room".into(), role: Role::Sub, model: "Sonos Sub 4".into(), radio: None, traffic: Counted::Unknown, losses: Counted::Unknown, totals: None, phy_errors: Counted::Unknown, answers: Answers::of(5, &[None; 5]), tuning: None }
         }
 
         fn json(speakers: Vec<Stats>, stopped: bool, unread_rooms: usize) -> Value {
@@ -2955,7 +2961,8 @@ mod tests {
                 "errors": 3, "dropped": 2, "phy_errors": 63,
                 "total_in_bytes": 2_000_000_000u64, "total_out_bytes": 284_000_000_000u64, "total_errors": 11, "total_dropped": 700,
                 "counting_restarted": false,
-                "answers_asked": 5, "answers_missed": 1, "answer_ms_lowest": 4, "answer_ms_middle": 6, "answer_ms_highest": 12
+                "answers_asked": 5, "answers_missed": 1, "answer_ms_lowest": 4, "answer_ms_middle": 6, "answer_ms_highest": 12,
+                "trueplay_tuning": "on"
             }));
             // the speaker that started counting again: every figure is null, and it says why
             assert_eq!(v["speakers"][1], json!({
@@ -2965,9 +2972,26 @@ mod tests {
                 "errors": null, "dropped": null, "phy_errors": null,
                 "total_in_bytes": null, "total_out_bytes": null, "total_errors": null, "total_dropped": null,
                 "counting_restarted": true,
-                "answers_asked": 5, "answers_missed": 0, "answer_ms_lowest": 9, "answer_ms_middle": 10, "answer_ms_highest": 11
+                "answers_asked": 5, "answers_missed": 0, "answer_ms_lowest": 9, "answer_ms_middle": 10, "answer_ms_highest": 11,
+                "trueplay_tuning": null
             }));
             assert_eq!(v["text"].as_str().unwrap(), Report { speakers: vec![bar(3, 2, 1), sub_restarted()], seconds: 10, stopped: false, unread_rooms: 0 }.text());
+        }
+
+        #[test]
+        fn the_tuning_of_each_speaker_is_a_fixed_word_or_null_and_a_mixed_set_is_named() {
+            let with = |t: Option<Tuned>, role: Role| Stats { role, tuning: t, ..bar(0, 0, 0) };
+            for (t, word) in [(Some(Tuned::On), json!("on")), (Some(Tuned::Off), json!("off")), (Some(Tuned::Unavailable), json!("unavailable")), (None, Value::Null)] {
+                assert_eq!(json(vec![with(t, Role::Main)], false, 0)["speakers"][0]["trueplay_tuning"], word);
+            }
+            let v = json(vec![with(Some(Tuned::On), Role::Main), with(Some(Tuned::Unavailable), Role::Sub)], false, 0);
+            assert_eq!(v["rooms_partly_tuned"], json!(["Living Room"]));
+            assert!(v["text"].as_str().unwrap().contains("Living Room: Sub (Sonos Arc Ultra) says it has no Trueplay tuning it can use"), "{}", v["text"]);
+            // every speaker tuned, none tuned, or the others did not say: no room is named
+            for set in [vec![Some(Tuned::On), Some(Tuned::Off)], vec![Some(Tuned::Unavailable), Some(Tuned::Unavailable)], vec![Some(Tuned::Unavailable), None], vec![None, None]] {
+                let speakers = set.into_iter().zip([Role::Main, Role::Sub]).map(|(t, r)| with(t, r)).collect();
+                assert_eq!(json(speakers, false, 0)["rooms_partly_tuned"], json!([]));
+            }
         }
 
         #[test]

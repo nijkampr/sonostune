@@ -15,6 +15,7 @@ pub mod roaming;
 pub mod speaker;
 pub mod speakerlib;
 pub mod survey;
+pub mod trueplay_status;
 pub mod wire;
 pub mod xml;
 

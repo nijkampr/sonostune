@@ -7,7 +7,7 @@ use std::time::{Duration, Instant};
 use super::discovery::{bonded_in, topology_within};
 use super::http::get_small;
 use crate::app::ports::{Member, Survey, Wire};
-use crate::domain::nerds::{parse_ifconfig, parse_radio, Counters, Look, Mode, Radio};
+use crate::domain::nerds::{parse_ifconfig, parse_radio, Counters, Look, Mode, Radio, Tuned};
 use crate::domain::tuning::Role;
 use crate::R;
 
@@ -55,6 +55,13 @@ impl Wire for UpnpWire {
         }
         let started = Instant::now();
         get_small(address, "/xml/device_description.xml", CONNECT, ANSWER_WITHIN, MOST).ok().map(|_| started.elapsed())
+    }
+
+    fn tuning(&self, address: &str) -> Option<Tuned> {
+        if crate::adapters::demo::active() {
+            return Some(Tuned::On);
+        }
+        super::trueplay_status::read(address)
     }
 }
 

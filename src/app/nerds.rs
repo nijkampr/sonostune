@@ -6,7 +6,7 @@
 use std::time::Duration;
 
 use super::ports::{Member, Wire};
-use crate::domain::nerds::{counting_restarted, losses_between, phy_between, traffic_between, Answers, Counted, Look, Report, Stats, ASKS, WINDOW};
+use crate::domain::nerds::{counting_restarted, losses_between, phy_between, traffic_between, Answers, Counted, Look, Report, Stats, Tuned, ASKS, WINDOW};
 use crate::i18n::msg;
 use crate::R;
 
@@ -69,7 +69,13 @@ pub fn nerds(wire: &dyn Wire, pace: &dyn Pace, rooms: &[String]) -> R<Report> {
     if members.is_empty() {
         return Err(msg!("nerds-no-room", command = "sonostune check").into());
     }
-    let first = looks(wire, pace, &members);
+    // the tuning of every speaker is read beside the first look, so it mostly adds no time. A speaker that takes the
+    // connection and then stays silent makes the run up to 2 seconds longer (the limit of that read)
+    let (first, tunings) = std::thread::scope(|s| {
+        let t = s.spawn(|| tunings(wire, &members));
+        let first = looks(wire, pace, &members);
+        (first, t.join().unwrap_or_else(|_| vec![None; members.len()]))
+    });
     let mut asked: Vec<Vec<Option<Duration>>> = vec![Vec::new(); members.len()];
     for _ in 0..ASKS {
         if !pace.wait(WINDOW / ASKS) {
@@ -89,10 +95,11 @@ pub fn nerds(wire: &dyn Wire, pace: &dyn Pace, rooms: &[String]) -> R<Report> {
         .iter()
         .zip(first.iter().zip(&second))
         .zip(&asked)
-        .map(|((m, ((a, at), (b, bt))), asked)| {
+        .zip(tunings)
+        .map(|(((m, ((a, at), (b, bt))), asked), tuning)| {
             let gap = bt.saturating_sub(*at).as_secs_f64();
             seconds = seconds.max(gap.round() as u64);
-            stats(m, a, b, gap, asked)
+            Stats { tuning, ..stats(m, a, b, gap, asked) }
         })
         .collect();
     Ok(Report { speakers, seconds, stopped: false, unread_rooms })
@@ -106,6 +113,14 @@ fn looks(wire: &dyn Wire, pace: &dyn Pace, members: &[Member]) -> Vec<(Look, Dur
     })
 }
 
+/// What every speaker says about its Trueplay tuning, at the same time, in the order of `members`.
+fn tunings(wire: &dyn Wire, members: &[Member]) -> Vec<Option<Tuned>> {
+    std::thread::scope(|s| {
+        let hs: Vec<_> = members.iter().map(|m| s.spawn(move || wire.tuning(&m.address))).collect();
+        hs.into_iter().map(|h| h.join().unwrap_or(None)).collect()
+    })
+}
+
 fn stats(m: &Member, a: &Look, b: &Look, gap: f64, asked: &[Option<Duration>]) -> Stats {
     let (traffic, losses, restarted) = match (&a.counters, &b.counters) {
         (Some(a), Some(b)) => (traffic_between(a, b, gap), losses_between(a, b), counting_restarted(a, b)),
@@ -114,7 +129,7 @@ fn stats(m: &Member, a: &Look, b: &Look, gap: f64, asked: &[Option<Duration>]) -
     let phy_errors = phy_between(a.radio.as_ref().and_then(|r| r.phy_errors), b.radio.as_ref().and_then(|r| r.phy_errors), restarted);
     // the radio as it is at the end; the first look when the second gave nothing
     let radio = b.radio.clone().or_else(|| a.radio.clone());
-    Stats { room: m.room.clone(), role: m.role, model: m.model.clone(), radio, traffic, losses, totals: b.counters.or(a.counters), phy_errors, answers: Answers::of(ASKS, asked) }
+    Stats { room: m.room.clone(), role: m.role, model: m.model.clone(), radio, traffic, losses, totals: b.counters.or(a.counters), phy_errors, answers: Answers::of(ASKS, asked), tuning: None }
 }
 
 #[cfg(test)]
@@ -639,5 +654,88 @@ mod tests {
             assert!(!all.contains(hidden), "{hidden} in:\n{all}");
         }
         assert!(r.text().contains("\nLiving Room: Sub\n"), "a speaker with no model is named without one:\n{}", r.text());
+    }
+
+    fn say(r: &Report) -> String {
+        r.text()
+    }
+
+    #[test]
+    fn the_tuning_of_every_speaker_is_asked_once_and_shown_under_its_name() {
+        let wire = quiet().tuned_at(ARC, Tuned::On).tuned_at(SUB, Tuned::Off).tuned_at(REAR, Tuned::Unavailable);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.speakers.iter().map(|s| s.tuning).collect::<Vec<_>>(), [Some(Tuned::On), Some(Tuned::Off), Some(Tuned::Unavailable)]);
+        let mut asked = wire.tuning_asked.lock().unwrap().clone();
+        asked.sort();
+        assert_eq!(asked, [ARC, SUB, REAR], "each speaker once");
+        let text = say(&r);
+        assert!(text.contains("Trueplay tuning: on"), "{text}");
+        assert!(text.contains("Trueplay tuning: there is one, but it is off"), "{text}");
+        assert!(text.contains("Trueplay tuning: none that it can use"), "{text}");
+    }
+
+    #[test]
+    fn a_set_where_one_speaker_has_no_tuning_says_trueplay_may_not_switch_on() {
+        let wire = quiet().tuned_at(ARC, Tuned::On).tuned_at(SUB, Tuned::On).tuned_at(REAR, Tuned::Unavailable);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.partly_tuned().iter().map(|(room, without)| (room.as_str(), without.len())).collect::<Vec<_>>(), [("Living Room", 1)]);
+        let text = say(&r);
+        assert!(text.contains("Living Room: Left rear speaker (Sonos Era 300) says it has no Trueplay tuning it can use, while another speaker of Living Room has one."), "{text}");
+        assert!(text.contains("On one set"), "careful: seen on one set, {text}");
+    }
+
+    #[test]
+    fn no_line_about_a_mixed_set_when_all_or_none_have_a_tuning_or_a_speaker_did_not_say() {
+        for set in [[Some(Tuned::On), Some(Tuned::Off), Some(Tuned::On)], [Some(Tuned::Unavailable); 3], [Some(Tuned::Unavailable), None, None], [Some(Tuned::On), None, None], [None; 3]] {
+            let mut wire = quiet();
+            for (a, t) in [ARC, SUB, REAR].into_iter().zip(set) {
+                if let Some(t) = t {
+                    wire = wire.tuned_at(a, t);
+                }
+            }
+            let r = run(&wire, &FakePace::new());
+            assert!(r.partly_tuned().is_empty(), "{set:?}");
+            assert!(!say(&r).contains("may not switch on"), "{set:?}");
+        }
+    }
+
+    #[test]
+    fn a_speaker_that_did_not_say_has_no_tuning_line_and_is_never_called_untuned() {
+        let wire = quiet().tuned_at(ARC, Tuned::On);
+        let r = run(&wire, &FakePace::new());
+        assert_eq!(r.speakers[1].tuning, None);
+        let text = say(&r);
+        assert_eq!(text.matches("Trueplay tuning:").count(), 1, "{text}");
+        assert!(!text.contains("Trueplay tuning: none"), "{text}");
+    }
+
+    #[test]
+    fn a_speaker_with_no_network_numbers_still_shows_its_tuning() {
+        let wire = FakeWire::new().room(ARC, home_theatre()).tuned_at(ARC, Tuned::Off);
+        let r = run(&wire, &FakePace::new());
+        let text = say(&r);
+        assert!(text.contains("Trueplay tuning: there is one, but it is off"), "{text}");
+        assert!(text.contains("does not give these numbers"), "{text}");
+    }
+
+    #[test]
+    fn reading_the_tuning_adds_no_waits_and_no_extra_looks() {
+        // it runs beside the first look: the same waits and the same two looks as before, and no extra question
+        let (plain, with) = (FakePace::new(), FakePace::new());
+        let a = run(&quiet(), &plain);
+        let b = run(&quiet().tuned_at(ARC, Tuned::On), &with);
+        assert_eq!((plain.waits(), a.seconds), (with.waits(), b.seconds));
+        let wire = quiet().tuned_at(ARC, Tuned::On);
+        run(&wire, &FakePace::new());
+        assert_eq!(wire.touched.lock().unwrap().len(), 3 * 2 + 3 * ASKS as usize, "looks and answers are as many as before");
+    }
+
+    #[test]
+    fn a_stopped_run_and_an_unreadable_room_are_still_what_they_were() {
+        let mut pace = FakePace::new();
+        pace.stop_at = Some(1);
+        let r = run(&quiet().tuned_at(ARC, Tuned::On), &pace);
+        assert!(r.stopped && r.speakers.is_empty() && r.partly_tuned().is_empty());
+        assert!(nerds(&FakeWire::new(), &FakePace::new(), &[ARC.to_string()]).is_err());
     }
 }

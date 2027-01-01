@@ -271,6 +271,54 @@ impl Answers {
     }
 }
 
+/// Whether a speaker has a Trueplay tuning, and whether it is on: the speaker's own word `sonarState` (Sonar is its name
+/// for Trueplay), read from its status and kept as nothing more than this.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tuned {
+    /// Has a tuning and it is on.
+    On,
+    /// Has a tuning and it is off.
+    Off,
+    /// Says there is none it can use. Mostly that is a speaker without a tuning, but not always: a bar that had taken one kept
+    /// saying this until every speaker of its set had one (#271). So it is never called "has no tuning".
+    Unavailable,
+}
+
+impl Tuned {
+    /// The fixed word for a script (`--json`).
+    pub fn key(self) -> &'static str {
+        match self {
+            Tuned::On => "on",
+            Tuned::Off => "off",
+            Tuned::Unavailable => "unavailable",
+        }
+    }
+
+    /// Does the speaker say it has a tuning, on or off?
+    pub fn has_tuning(self) -> bool {
+        self != Tuned::Unavailable
+    }
+}
+
+/// The most of a status answer we look at. The real answer is under 100 bytes.
+pub const MOST_STATUS: usize = 4 * 1024;
+
+/// The tuning state in the answer of a speaker's Trueplay status: only the field `sonarState` is read, and only the three
+/// values seen on real speakers count. Any other value, a missing field, or text that is not that answer gives None: it is
+/// not known, and nothing is made up. Nothing else of the answer is looked at.
+pub fn parse_tuning(answer: &str) -> Option<Tuned> {
+    if answer.len() > MOST_STATUS {
+        return None;
+    }
+    let v: serde_json::Value = serde_json::from_str(answer).ok()?;
+    match v.get("sonarState")?.as_str()? {
+        "ENABLED_AVAILABLE" => Some(Tuned::On),
+        "DISABLED_AVAILABLE" => Some(Tuned::Off),
+        "DISABLED_UNAVAILABLE" => Some(Tuned::Unavailable),
+        _ => None,
+    }
+}
+
 /// The numbers of one physical speaker.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Stats {
@@ -285,6 +333,8 @@ pub struct Stats {
     pub totals: Option<Counters>,
     pub phy_errors: Counted<u64>,
     pub answers: Answers,
+    /// Its Trueplay tuning. None when the speaker did not say (an older one, or no answer): never "no tuning".
+    pub tuning: Option<Tuned>,
 }
 
 impl Stats {
@@ -433,6 +483,27 @@ impl Report {
         self.speakers.iter().filter(|s| s.losses.value().is_none()).map(Stats::label).collect()
     }
 
+    /// The rooms where some speakers have a Trueplay tuning and others say there is none they can use, each with those others. One
+    /// set was seen whose bar only switched a tuning on when every speaker had one. A speaker that did not say counts for
+    /// neither side, and a room is not named unless one speaker is known to have a tuning and another to say it has none to use.
+    pub fn partly_tuned(&self) -> Vec<(String, Vec<&Stats>)> {
+        let mut rooms: Vec<&str> = Vec::new();
+        for s in &self.speakers {
+            if !rooms.contains(&s.room.as_str()) {
+                rooms.push(&s.room);
+            }
+        }
+        rooms
+            .into_iter()
+            .filter_map(|room| {
+                let here: Vec<&Stats> = self.speakers.iter().filter(|s| s.room == room).collect();
+                let without: Vec<&Stats> = here.iter().copied().filter(|s| s.tuning == Some(Tuned::Unavailable)).collect();
+                let has_one = here.iter().any(|s| s.tuning.is_some_and(Tuned::has_tuning));
+                (has_one && !without.is_empty()).then(|| (room.to_string(), without))
+            })
+            .collect()
+    }
+
     pub fn text(&self) -> String {
         let mut out = vec![msg!("nerds-title")];
         let verdict = self.verdict();
@@ -461,6 +532,10 @@ impl Report {
             out.push(msg!("nerds-window", seconds = n(self.seconds)));
         }
         out.push(msg!("nerds-note"));
+        for (room, without) in self.partly_tuned() {
+            let list: Vec<String> = without.iter().map(|s| s.label()).collect();
+            out.push(msg!("nerds-tuning-mixed", room = crate::domain::check::scrub(&room), list = list_and(&list), count = n(list.len() as u64)));
+        }
         for s in &self.speakers {
             out.push(String::new());
             out.push(s.label());
@@ -490,10 +565,11 @@ fn two(v: f64) -> String {
 
 impl Stats {
     fn lines(&self) -> Vec<String> {
+        let tuning = self.tuning.map(|t| msg!("nerds-tuning", state = match t { Tuned::On => "is-on", Tuned::Off => "is-off", Tuned::Unavailable => "is-unavailable" }));
         if !self.read() {
-            return vec![msg!("nerds-no-numbers"), self.answer_line()];
+            return tuning.into_iter().chain([msg!("nerds-no-numbers"), self.answer_line()]).collect();
         }
-        let mut out = Vec::new();
+        let mut out: Vec<String> = tuning.into_iter().collect();
         if let Some(r) = &self.radio {
             if let Some(ch) = r.channel {
                 out.push(match r.mode {
@@ -764,5 +840,28 @@ lo        Link encap:Local Loopback
         assert_eq!((a.asked, a.missed, a.lowest_ms, a.middle_ms, a.highest_ms), (5, 1, Some(10), Some(30), Some(100)));
         let none = Answers::of(5, &[None; 5]);
         assert_eq!((none.missed, none.lowest_ms, none.highest_ms), (5, None, None));
+    }
+
+    #[test]
+    fn the_tuning_is_only_the_word_sonar_state_and_only_the_three_values_seen() {
+        let word = |w: &str| format!(r#"{{"_objectType":"trueplayStatus","orientation":"HORIZONTAL","sonarState":"{w}"}}"#);
+        assert_eq!(parse_tuning(&word("ENABLED_AVAILABLE")), Some(Tuned::On));
+        assert_eq!(parse_tuning(&word("DISABLED_AVAILABLE")), Some(Tuned::Off));
+        assert_eq!(parse_tuning(&word("DISABLED_UNAVAILABLE")), Some(Tuned::Unavailable));
+        // anything else is not known, and never "unavailable"
+        for odd in ["ENABLED_UNAVAILABLE", "UNKNOWN", "", "enabled_available", " ENABLED_AVAILABLE"] {
+            assert_eq!(parse_tuning(&word(odd)), None, "{odd:?}");
+        }
+        for odd in ["", "{}", "null", "[\"ENABLED_AVAILABLE\"]", "ENABLED_AVAILABLE", r#"{"sonarState":true}"#, r#"{"sonarState":["ENABLED_AVAILABLE"]}"#, r#"{"sonarstate":"ENABLED_AVAILABLE"}"#, r#"{"sonarState":"ENABLED_AVAILABLE""#] {
+            assert_eq!(parse_tuning(odd), None, "{odd:?}");
+        }
+    }
+
+    #[test]
+    fn an_answer_over_the_limit_is_not_looked_at() {
+        let fits = format!(r#"{{"sonarState":"ENABLED_AVAILABLE","x":"{}"}}"#, "a".repeat(MOST_STATUS - 100));
+        assert_eq!(parse_tuning(&fits), Some(Tuned::On));
+        let too_long = format!(r#"{{"sonarState":"ENABLED_AVAILABLE","x":"{}"}}"#, "a".repeat(MOST_STATUS));
+        assert_eq!(parse_tuning(&too_long), None);
     }
 }

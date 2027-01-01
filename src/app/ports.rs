@@ -852,6 +852,9 @@ pub trait Wire: Send + Sync {
     fn look(&self, address: &str) -> crate::domain::nerds::Look;
     /// How long the speaker at `address` takes to answer a small question. None when it does not answer in time.
     fn ask(&self, address: &str) -> Option<std::time::Duration>;
+    /// Whether the speaker at `address` has a Trueplay tuning, and whether it is on. One read of its status, nothing sent.
+    /// None when it does not say: an older speaker, no answer in time, an answer we don't know. Never "no tuning" then.
+    fn tuning(&self, address: &str) -> Option<crate::domain::nerds::Tuned>;
 }
 
 /// Finding music servers on the network (a NAS, a media server app).
