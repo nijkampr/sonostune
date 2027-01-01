@@ -636,10 +636,8 @@ impl Auto {
             self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
             return Ok(Some(msg!("auto-nothing-to-set")));
         }
-        // the sound from now is the undo step, and what we go back to if this is the first switch
+        // the sound from now is the undo step (kept once a write went through), and what we go back to if this is the first switch
         let snapshot = st.sound();
-        // the undo step holds only what the profile can change, never a volume it does not set
-        let _ = store.save_undo(&sp.player().uuid, &control::only_settings_of(&snapshot, &profile));
         // the note comes before the first write: if we are killed from here on, the next start knows what to put back
         // a note that can't be kept means no write: a change nobody could put back after a crash is not made, and it is tried again at the next look
         self.note_before_switch(sp, store, &snapshot, &profile).map_err(|why| recover::refuse_no_note(&why))?;
@@ -654,12 +652,16 @@ impl Auto {
             // nothing changed, so nothing to put back; said once, then not tried again until the rule changes
             self.sync_note(sp, store);
             self.active = Some(Active { rule: rule.clone(), left: Vec::new(), held: true, since: now });
-            return Err(match name.filter(|_| unused.is_none()) {
-                Some(name) => msg!("auto-switch-failed", profile = name),
-                None => msg!("auto-set-failed"),
+            return Err(match (name, unused) {
+                (Some(name), None) => msg!("auto-switch-failed", profile = name),
+                // it was the rule's own light or lock that failed: the profile had nothing to write
+                (Some(_), Some(why)) => format!("{} {}", msg!("auto-set-failed"), told(why)),
+                (None, _) => msg!("auto-set-failed"),
             }
             .into());
         }
+        // the undo step holds only what the profile can change, never a volume it does not set
+        let _ = store.save_undo(&sp.player().uuid, &control::only_settings_of(&snapshot, &profile));
         // a first write went through: from here the old sound is ours to bring back
         let before = self.before.get_or_insert_with(|| Before { sound: snapshot, touched: Vec::new(), wrote: Vec::new() });
         for (s, _) in &written {
@@ -1119,9 +1121,11 @@ fn capital(s: &str) -> String {
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
-/// Does this rule change nothing on this speaker? It sets only the status light or the button lock, and the speaker has neither.
-pub fn changes_nothing(rule: &Rule, st: &State) -> bool {
-    rule.profile().is_none() && !rule.groups() && !rule.regroup && rule.play.is_none() && rule.switches().iter().all(|&(s, _)| !(st.supports(s) && st.value(s).is_some()))
+/// Does this rule change nothing on this speaker? It has no status light or button lock the speaker takes, and no profile, or one
+/// that sets nothing here. A profile that can't be read is not "nothing": that is told when the rule is applied.
+pub fn changes_nothing(rule: &Rule, st: &State, store: &dyn Store) -> bool {
+    let no_profile = rule.profile().is_none_or(|name| control::profile_sound(store, name).is_ok_and(|p| !p.iter().any(|(s, _)| st.supports(*s))));
+    no_profile && !rule.groups() && !rule.regroup && rule.play.is_none() && rule.switches().iter().all(|&(s, _)| !(st.supports(s) && st.value(s).is_some()))
 }
 
 /// "sub, height": the names of the settings.
@@ -4452,6 +4456,7 @@ mod tests {
             let said = auto.tick(&sp, &store, &r, MIN, at(0)).unwrap().unwrap();
             assert!(said.starts_with("Turned the status light on by itself: the TV is on."), "{way}: {said}");
             assert!(said.contains("'loud' holds nothing that is used any more") && !said.contains("Switched to"), "{way}: {said}");
+            assert!(said.ends_with(&format!(". {}", msg!("auto-profile-unused", profile = "loud"))), "{way}: {said}");
             assert_eq!(sp.state().light, Some(true), "{way}");
             assert_eq!(store.load_undo(ME).unwrap().unwrap(), [(Setting::Light, crate::domain::Value::On(false))], "{way}: undo holds the light");
             assert_eq!(store.note_count(), 1, "{way}");
@@ -4495,6 +4500,31 @@ mod tests {
         let said = Auto::default().tick(&sp, &store, &rules(&["tv bass +light on"]), MIN, at(0)).unwrap().unwrap();
         assert!(said.starts_with("Turned the status light on by itself") && said.contains("none of the settings in 'bass'") && !said.contains("Switched to"), "{said}");
         assert_eq!(sp.state().light, Some(true));
+    }
+
+    #[test]
+    fn a_light_that_fails_beside_an_empty_profile_keeps_the_undo_step_and_never_names_a_switch_that_failed() {
+        let (sp, store) = rig();
+        old_volume_only(&store);
+        let step = earlier_step(&store);
+        sp.fail_writes_of(Setting::Light);
+        let mut auto = Auto::default();
+        let e = auto.tick(&sp, &store, &rules(&["tv loud +light on"]), MIN, at(0)).unwrap_err().to_string();
+        assert_eq!(e, format!("{} {}", msg!("auto-set-failed"), msg!("auto-profile-unused", profile = "loud")));
+        assert_eq!(store.load_undo(ME).unwrap(), Some(step), "nothing was written, so the undo step stays");
+        assert_eq!(store.note_count(), 0);
+    }
+
+    #[test]
+    fn a_profile_the_speaker_refuses_keeps_the_undo_step() {
+        let (sp, store) = rig();
+        store.save_profile("bass", &vec![(Setting::Sub, crate::domain::Value::Level(2))]).unwrap();
+        let step = earlier_step(&store);
+        sp.fail_writes_of(Setting::Sub);
+        let mut auto = Auto::default();
+        let e = auto.tick(&sp, &store, &rules(&["tv bass"]), MIN, at(0)).unwrap_err().to_string();
+        assert_eq!(e, msg!("auto-switch-failed", profile = "bass"));
+        assert_eq!(store.load_undo(ME).unwrap(), Some(step), "nothing was written, so the undo step stays");
     }
 
     #[test]
