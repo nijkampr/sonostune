@@ -603,11 +603,6 @@ impl Auto {
                 profile.push((s, v));
             }
         }
-        // a fixed volume ignores the change: the volume is left out, and the rest is set (said once, with the switch)
-        let volume_fixed = st.caps.fixed_volume && profile.iter().any(|(s, _)| *s == Setting::Volume);
-        if volume_fixed {
-            profile.retain(|(s, _)| *s != Setting::Volume);
-        }
         // a profile never takes the volume above a ceiling: this room's own, or one a rule that fits sets. A ceilings file
         // that can't be read is not "no ceiling": nothing is written, and the person is told what to do (said once)
         if profile.iter().any(|(s, _)| *s == Setting::Volume) {
@@ -670,7 +665,6 @@ impl Auto {
         let warned = self.sync_note(sp, store);
         let problem = if failed.is_empty() { String::new() } else { format!(" {}", msg!("auto-couldnt-set", list = list_comma(&failed))) };
         let no_note = warned.map(|w| format!(" {w}")).unwrap_or_default();
-        let no_note = if volume_fixed { format!("{no_note} {}", msg!("auto-volume-fixed")) } else { no_note };
         let said = match name {
             Some(_) if self.holding => String::new(),
             Some(name) => msg!("auto-switched", profile = name, because = rule.because()),

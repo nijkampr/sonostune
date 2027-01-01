@@ -4314,8 +4314,6 @@ window-volume-fixed = Het volume van deze kamer staat vast, dus er is geen schui
 
 # Said when a change of the volume is asked for and the volume of the room is fixed.
 volume-fixed = Het volume van deze kamer staat vast, dus het kan niet worden veranderd. Open in de Sonos-app de instellingen van deze kamer, zet het volume op variabel en probeer het opnieuw.
-# Said once when a profile or a rule has a volume and the volume of the room is fixed. The rest of the profile is still set.
-auto-volume-fixed = Het volume van deze kamer staat vast, dus het volume van het profiel is weggelaten. Wil je het gebruiken, zet het volume dan op variabel in de Sonos-app.
 # Said in the window instead of the sliders of a group when the volume of every room in it is fixed.
 window-volume-fixed-group = Het volume van elke kamer in deze groep staat vast, dus er zijn geen schuiven. Wil je dat veranderen, open dan de Sonos-app en kijk in de instellingen van de kamers.
 # Said in the window next to a room of a group whose volume is fixed, in place of its slider.
