@@ -610,7 +610,7 @@ pub struct Report {
     pub name: String,
     /// What was changed.
     pub done: Vec<String>,
-    /// What was left alone on purpose (a fixed volume).
+    /// What was left alone on purpose (a fixed volume, or the sound when the profile sets nothing).
     pub left: Vec<String>,
     /// What went wrong, one sentence each.
     pub failed: Vec<String>,
@@ -1846,6 +1846,17 @@ mod tests {
         assert!(!r.failed.is_empty() && !r.not_done.is_empty());
         let e = finish(&r).unwrap_err();
         assert_eq!(code_of(&*e), Code::PartlyDone);
+    }
+
+    #[test]
+    fn a_run_that_stops_at_the_volumes_says_nothing_about_a_profile_it_never_came_to() {
+        let h = House::new();
+        old_profile(&h);
+        h.dinner(Some("Old"), None);
+        h.sp.fail_volume_of("RINCON_L");
+        let r = h.run();
+        assert!(!r.failed.is_empty(), "{}", r.text());
+        assert!(r.left.is_empty(), "{:?}", r.left);
     }
 
     #[test]
