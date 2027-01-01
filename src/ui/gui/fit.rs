@@ -5664,12 +5664,17 @@ mod desk {
             assert!(!crate::adapters::demo::active());
             let (window, points) = window_for((1000.0, 720.0, 1.0));
             session_of(&mut app).open_tab(Tab::Rooms);
+            let wanted = [msg!("window-rooms-stale"), msg!("window-rooms-pause-all"), msg!("window-look-again")];
+            // the refused look runs on a thread of its own and says so when it is done: on a slow machine that takes more than a few frames.
+            // Draw until the words are there (or a generous time is up: then the assertion below says what is missing)
+            let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
             let mut frame = draw(&window, &mut app, points, vec![]);
-            for _ in 0..4 {
+            while !wanted.iter().all(|id| frame.text.to_lowercase().contains(&id.to_lowercase())) && std::time::Instant::now() < end {
+                std::thread::sleep(std::time::Duration::from_millis(20));
                 frame = draw(&window, &mut app, points, vec![]);
             }
             let text = frame.text.to_lowercase();
-            for id in [msg!("window-rooms-stale"), msg!("window-rooms-pause-all"), msg!("window-look-again")] {
+            for id in &wanted {
                 assert!(text.contains(&id.to_lowercase()), "{id:?} on the Rooms tab: {}", frame.text);
             }
         });
