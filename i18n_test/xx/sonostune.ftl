@@ -1234,6 +1234,8 @@ control-profile-applied = { $count ->
    *[other] xx: profile '{ $name }' applied ({ $count } settings)
   }
 control-profile-partly = xx: Profile '{ $name }' was only partly applied
+# { $name } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
+control-profile-unused = xx: Profile '{ $name }' holds nothing that is used any more: a profile no longer sets the volume, the status light or the touch lock. Nothing was changed.
 control-profile-then = xx: Run it again, or run sonostune undo to put the sound back.
 control-no-profile = xx: there's no profile called '{ $name }' (`sonostune profiles` lists them)
 control-saved = xx: saved the current sound as '{ $name }'
@@ -4574,6 +4576,9 @@ backup-detail-rules-from = xx: Rules from the backup:
 backup-detail-sets-now = xx: It has now: { $sets }.
 # { $sets } is a list of settings with their values, from the backup.
 backup-detail-sets = xx: From the backup: { $sets }.
+# A profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. A profile no longer uses those.
+backup-detail-sets-now-unused = xx: It has now: nothing that is used any more.
+backup-detail-sets-unused = xx: Nothing in it is used any more (a profile no longer sets the volume, the status light or the touch lock).
 backup-join-may-skip = xx: A room is not joined to a room that is playing when you say yes, because joining would start sound there. It is named afterwards, with what to type to join it yourself.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-nothing-restorable = xx: None of the rooms in this backup can be used, so nothing was put back, not even the profiles and rules. Switch the speakers on and check that they are on this network (run { $command } to see them), then run restore again.

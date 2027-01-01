@@ -127,7 +127,12 @@ pub fn apply_profile(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<Strin
 
 /// The same, and the identity of the undo step it made (None when it made none: the speaker could not be read).
 pub fn apply_profile_step(sp: &dyn Speaker, store: &dyn Store, name: &str) -> R<(String, Option<String>)> {
-    let sound = held_under_ceiling(sp, store, profile_sound(store, name)?)?;
+    let sound = profile_sound(store, name)?;
+    if sound.is_empty() {
+        // an old file with only a volume, the light or the lock: nothing to write and nothing to undo, so the undo step stays as it is
+        return Ok((msg!("control-profile-unused", name = name), None));
+    }
+    let sound = held_under_ceiling(sp, store, sound)?;
     let room = &sp.player().uuid;
     let (sound, step): (Sound, Option<String>) = match sp.read() {
         Ok(st) => {
@@ -554,6 +559,29 @@ mod tests {
     }
 
     #[test]
+    fn a_profile_that_holds_only_a_volume_says_nothing_in_it_is_used_and_leaves_the_undo_step_alone() {
+        let (sp, store) = (FakeSpeaker::new(), MemStore::default());
+        sp.edit(|s| s.sub = 1);
+        // an earlier change left an undo step
+        change(&sp, &store, Setting::Sub, Value::Level(4), true).unwrap();
+        let kept = store.load_undo(&sp.player().uuid).unwrap();
+        assert!(kept.is_some());
+        store.save_profile("loud", &vec![(Setting::Volume, Value::Level(80)), (Setting::Light, Value::On(false)), (Setting::Lock, Value::On(true))]).unwrap();
+        let before = sp.state();
+        let writes = sp.writes().len();
+        let (said, step) = apply_profile_step(&sp, &store, "loud").unwrap();
+        assert!(said.contains("'loud'") && said.contains("Nothing was changed") && !said.contains("0 settings"), "{said}");
+        assert_eq!(step, None);
+        assert_eq!(sp.writes().len(), writes, "nothing is written");
+        assert_eq!(sp.state().volume, before.volume);
+        assert_eq!(store.load_undo(&sp.player().uuid).unwrap(), kept, "the undo step is the one from before");
+        assert_eq!(store.load_profile("loud").unwrap().unwrap().len(), 3, "the file is not rewritten");
+        // a profile with anything that is used still works as before
+        old_profile(&store, "bed");
+        assert!(apply_profile_step(&sp, &store, "bed").unwrap().0.contains("applied"));
+    }
+
+    #[test]
     fn undo_after_a_profile_holds_only_what_the_profile_changes() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
         sp.edit(|s| (s.volume, s.sub) = (33, 1));
@@ -576,11 +604,11 @@ mod tests {
     #[test]
     fn a_profile_changes_nothing_when_the_ceilings_cannot_be_read() {
         let (sp, store) = (FakeSpeaker::new(), MemStore::default());
-        store.save_profile("bed", &vec![(Setting::Volume, Value::Level(60).plain())]).unwrap();
-        let before = sp.state().volume;
+        store.save_profile("bed", &vec![(Setting::Bass, Value::Level(3).plain())]).unwrap();
+        let before = sp.state().bass;
         store.fail_ceiling_loads.store(true, std::sync::atomic::Ordering::SeqCst);
         assert!(apply_profile_step(&sp, &store, "bed").is_err());
-        assert_eq!(sp.state().volume, before);
+        assert_eq!(sp.state().bass, before);
         assert!(sp.writes().is_empty());
     }
 

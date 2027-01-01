@@ -6,6 +6,8 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 - **Adding a playlist or favourite "next" while shuffle is on no longer names a place.** A speaker with shuffle on put the tracks at the end of the queue, not after the track that plays. Now the message says how many tracks went in and that they can come at any moment, and `--json` leaves `position` empty (`tracks` still says how many).
 - **While an alarm rings or is snoozed, every screen says "The alarm (the Sonos chime)"** instead of showing the address `x-rincon-buzzer:0` as what plays.
+- **The restore preview no longer lists the volume, the status light or the touch lock of an old profile as if they change.** A profile stopped using them in 0.6.0. A profile with only those says so.
+- **A profile file that holds only a volume, the status light or the touch lock now says nothing in it is used any more.** It used to say "0 settings" and emptied the undo step. Now it changes nothing and the undo step stays.
 
 ## 0.6.0 (2026-12-31)
 

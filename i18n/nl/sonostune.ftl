@@ -1234,6 +1234,8 @@ control-profile-applied = { $count ->
    *[other] profiel '{ $name }' toegepast ({ $count } instellingen)
   }
 control-profile-partly = Profiel '{ $name }' is maar gedeeltelijk toegepast
+# { $name } is the name of a profile saved before 0.6.0 that holds only a volume, the status light or the touch lock.
+control-profile-unused = Profiel '{ $name }' bevat niets meer wat gebruikt wordt: een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in. Er is niets veranderd.
 control-profile-then = Voer het opnieuw uit, of voer sonostune undo uit om het geluid terug te zetten.
 control-no-profile = er is geen profiel dat '{ $name }' heet (`sonostune profiles` laat ze zien)
 control-saved = het huidige geluid is bewaard als '{ $name }'
@@ -4580,6 +4582,9 @@ backup-detail-rules-from = Regels uit de back-up:
 backup-detail-sets-now = Nu heeft het: { $sets }.
 # { $sets } is a list of settings with their values, from the backup.
 backup-detail-sets = Uit de back-up: { $sets }.
+# A profile saved before 0.6.0 that holds only a volume, the status light or the touch lock. A profile no longer uses those.
+backup-detail-sets-now-unused = Nu heeft het: niets wat nog gebruikt wordt.
+backup-detail-sets-unused = Er zit niets in wat nog gebruikt wordt (een profiel stelt het volume, het statuslampje en het aanraakslot niet meer in).
 backup-join-may-skip = Een kamer wordt niet aangesloten bij een kamer die speelt als je ja zegt, omdat aansluiten daar geluid zou starten. Daarna wordt hij genoemd, met wat je typt om hem zelf aan te sluiten.
 # { $command } is a command to type. Keep it exactly as it is.
 backup-nothing-restorable = Geen enkele kamer in deze back-up is bruikbaar, dus er is niets teruggezet, ook de profielen en regels niet. Zet de speakers aan en controleer of ze op dit netwerk zitten (voer { $command } uit om ze te zien) en voer restore dan opnieuw uit.
