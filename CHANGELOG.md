@@ -4,6 +4,7 @@ What changed in each version of sonostune, in plain words. The newest version is
 
 ## Unreleased
 
+- **Stats for nerds shows the Trueplay tuning of every speaker.** `sonostune check --nerds`, its `--json` (`trueplay_tuning` for each speaker, `rooms_partly_tuned` for the report), the window and the phone page now say for each speaker of the room, a Sub and rear speakers too, whether it has a tuning it can use and whether it is on. When some speakers of a set have one and others say they do not, it says so in one line: on one set the soundbar could not use its tuning until every speaker had one. It is one read of the speaker's Trueplay status, beside the other numbers, and changes nothing. A speaker that does not say gets no line. Thanks to @wildheathen, who found the read in #271.
 - **On Linux, another program on the same computer** could make sonostune stop answering the desktop (the tray, the media keys, screen readers). The package with that fault (zbus) is updated to the version that fixes it.
 
 ## 0.6.0 (2026-12-31)

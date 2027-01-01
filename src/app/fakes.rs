@@ -3928,11 +3928,20 @@ pub struct FakeWire {
     pub answers: std::sync::Mutex<BTreeMap<String, std::collections::VecDeque<Option<std::time::Duration>>>>,
     /// Every address that was looked at or asked, in order.
     pub touched: std::sync::Mutex<Vec<String>>,
+    /// What each address says about its Trueplay tuning. An address not in the list does not say.
+    pub tunings: BTreeMap<String, crate::domain::nerds::Tuned>,
+    /// Every address that was asked about its tuning, in order.
+    pub tuning_asked: std::sync::Mutex<Vec<String>>,
 }
 
 impl FakeWire {
     pub fn new() -> Self {
-        FakeWire { rooms: BTreeMap::new(), looks: Default::default(), answers: Default::default(), touched: Default::default() }
+        FakeWire { rooms: BTreeMap::new(), looks: Default::default(), answers: Default::default(), touched: Default::default(), tunings: BTreeMap::new(), tuning_asked: Default::default() }
+    }
+
+    pub fn tuned_at(mut self, address: &str, tuning: crate::domain::nerds::Tuned) -> Self {
+        self.tunings.insert(address.to_string(), tuning);
+        self
     }
 
     pub fn room(mut self, main: &str, members: Vec<super::ports::Member>) -> Self {
@@ -3972,6 +3981,10 @@ impl super::ports::Wire for FakeWire {
             Some(q) => q.front().copied().flatten(),
             None => None,
         }
+    }
+    fn tuning(&self, address: &str) -> Option<crate::domain::nerds::Tuned> {
+        self.tuning_asked.lock().unwrap().push(address.to_string());
+        self.tunings.get(address).copied()
     }
 }
 
