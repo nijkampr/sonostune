@@ -3134,7 +3134,7 @@ cli-timing-queue = --timing only works with one song played on its own. Drop --t
 # Options are kept as they are.
 cli-yes-needs = --yes goes with --queue, --favourite or --playlist, to replace the queue without asking. Add one of those, or drop --yes.
 # --next is an option, keep it as it is. { $example } is a command to type, keep it exactly. { $add } is an option.
-cli-next-needs = { $flag } goes with --favourite or --playlist, to put one of them right after the track that plays now. For example: { $example }. For a file or a folder, { $add } puts it at the end of the queue.
+cli-next-needs = { $flag } goes with --favourite or --playlist, to put one of them in the queue to play next. For example: { $example }. For a file or a folder, { $add } puts it at the end of the queue.
 
 # Options are kept as they are.
 cli-timing-one = --timing only works with one song. Drop --timing, or give a single file.
@@ -5907,10 +5907,10 @@ window-phone-favourite-play-about = Play { $title }
 window-play-next = play next
 window-add-to-queue = add to the queue
 # { $title } is the name of a favourite.
-window-play-next-tip = Puts { $title } in the queue right after the track that plays now. Nothing is started or stopped.
+window-play-next-tip = Puts { $title } in the queue to play next. With shuffle on, the speaker decides when. Nothing is started or stopped.
 window-add-to-queue-tip = Puts { $title } at the end of the queue. Nothing is started or stopped.
 # What a screen reader hears for the small actions beside a favourite. { $title } is the name of the favourite.
-window-phone-favourite-next-about = Play { $title } next, after the track that plays now
+window-phone-favourite-next-about = Play { $title } next
 window-phone-favourite-add-about = Add { $title } to the end of the queue
 
 # The quiet word beside Play on a favourite that can wait in the queue. It opens play next and add to the queue under the favourite. One short word.

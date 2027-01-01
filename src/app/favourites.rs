@@ -634,6 +634,20 @@ mod tests {
     }
 
     #[test]
+    fn with_shuffle_on_and_the_queue_not_countable_next_names_no_place_and_no_number() {
+        use crate::domain::playmode::{Mode, Repeat};
+        let sp = playing_queue(5, 2, 2);
+        sp.set_play_mode(&Mode::Known { shuffle: true, repeat: Repeat::Off }).unwrap();
+        sp.blind_after_insert(true);
+        let a = add(&sp, &playlist(), Place::Next).unwrap();
+        let words = a.words();
+        assert!(a.shuffled && a.count.is_none() && a.numbers.is_none(), "{a:?}");
+        assert!(words.contains("Shuffle is on") && words.contains("any moment") && words.contains("didn't say how many"), "{words}");
+        assert!(!words.contains("right after") && !words.contains("numbers") && !words.contains("track number") && !words.contains("end of the queue"), "{words}");
+        assert!(!words.chars().any(|c| c.is_ascii_digit()), "{words}");
+    }
+
+    #[test]
     fn a_radio_station_and_a_stream_never_reach_the_speaker_and_say_what_to_do() {
         let sp = playing_queue(3, 1, 1);
         for place in [Place::End, Place::Next] {

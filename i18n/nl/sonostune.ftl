@@ -3129,7 +3129,7 @@ cli-timing-queue = --timing werkt alleen met één nummer dat op zichzelf wordt 
 # Options are kept as they are.
 cli-yes-needs = --yes hoort bij --queue, --favourite of --playlist, om de wachtrij te vervangen zonder te vragen. Voeg er een van toe, of laat --yes weg.
 # --next is an option, keep it as it is. { $example } is a command to type, keep it exactly. { $add } is an option.
-cli-next-needs = { $flag } hoort bij --favourite of --playlist, om er een direct na het nummer dat nu speelt te zetten. Bijvoorbeeld: { $example }. Voor een bestand of een map zet { $add } het achteraan de wachtrij.
+cli-next-needs = { $flag } hoort bij --favourite of --playlist, om er een als volgende in de wachtrij te zetten. Bijvoorbeeld: { $example }. Voor een bestand of een map zet { $add } het achteraan de wachtrij.
 
 # Options are kept as they are.
 cli-timing-one = --timing werkt alleen met één nummer. Laat --timing weg, of geef één bestand.
@@ -5982,10 +5982,10 @@ window-phone-favourite-play-about = Speel { $title } af
 window-play-next = hierna afspelen
 window-add-to-queue = aan de wachtrij toevoegen
 # { $title } is the name of a favourite.
-window-play-next-tip = Zet { $title } in de wachtrij, direct na het nummer dat nu speelt. Er wordt niets gestart of gestopt.
+window-play-next-tip = Zet { $title } in de wachtrij om hierna af te spelen. Met shuffle aan bepaalt de speaker wanneer. Er wordt niets gestart of gestopt.
 window-add-to-queue-tip = Zet { $title } achteraan de wachtrij. Er wordt niets gestart of gestopt.
 # What a screen reader hears for the small actions beside a favourite. { $title } is the name of the favourite.
-window-phone-favourite-next-about = Speel { $title } hierna af, na het nummer dat nu speelt
+window-phone-favourite-next-about = Speel { $title } hierna af
 window-phone-favourite-add-about = Zet { $title } achteraan de wachtrij
 
 # The quiet word beside Play on a favourite that can wait in the queue. It opens play next and add to the queue under the favourite. One short word.
