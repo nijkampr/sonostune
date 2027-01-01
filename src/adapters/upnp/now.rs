@@ -40,10 +40,9 @@ pub fn now_playing(position: &str, transport: &str, media: &str, base: &str) -> 
         title = field(&tag(media, "CurrentURIMetaData").unwrap_or_default(), "dc:title");
     }
     // while an alarm rings or is snoozed the speaker holds its chime: its address is no text for a person
-    if crate::domain::alarm::is_chime_uri(&track_uri) || crate::domain::alarm::is_chime_uri(&current_uri) {
-        if title.is_empty() || crate::domain::alarm::is_chime_uri(&title) {
-            title = msg!("now-alarm-chime");
-        }
+    let chime = |uri: &str| crate::domain::alarm::is_chime_uri(uri);
+    if (chime(&track_uri) || chime(&current_uri)) && (title.is_empty() || chime(&title)) {
+        title = msg!("now-alarm-chime");
     }
     let mut artist = field(&meta, "dc:creator");
     if artist.is_empty() {
