@@ -7697,6 +7697,17 @@ nerds-restarted = Deze speaker begon tijdens het meten opnieuw te tellen, dus ee
 nerds-answers = Antwoorden: { $heard } van { $asked } kwamen binnen; snelste { $low } ms, middelste { $mid } ms, langzaamste { $high } ms
 # { $asked } is a whole number of questions.
 nerds-answers-none = Antwoorden: geen van { $asked } kwam binnen
+# { $state } is one of the fixed keys is-on (a Trueplay tuning, and it is on), is-off (there is one, but it is off) or is-none (no tuning).
+nerds-tuning = Trueplay-afstemming: { $state ->
+    [is-on] aan
+    [is-off] er is er een, maar die staat uit
+   *[is-none] geen
+  }
+# Said once for a set of speakers where some have a Trueplay tuning and others do not. { $room } is a room name. { $list } is a list of the speakers without one, each named by room, job and model. { $count } is how many they are.
+nerds-tuning-mixed = { $count ->
+    [one] { $list } heeft geen Trueplay-afstemming, de andere speakers van { $room } wel.
+   *[other] { $list } hebben geen Trueplay-afstemming, de andere speakers van { $room } wel.
+  } Trueplay gaat dan misschien niet aan voor de hele set. Er is één set gezien waar het pas aanging als elke speaker een afstemming had. Je kamer opnieuw afstemmen in de Sonos-app kan helpen.
 # The heading above the short list at the end that explains the numbers.
 nerds-legend-title = Wat de cijfers betekenen
 # A line of that list. The words before the colon are the ones used in the report.
