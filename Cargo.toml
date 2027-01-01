@@ -51,7 +51,7 @@ qrcode = { version = "0.15.0", default-features = false }
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_System_Time", "Win32_System_Console", "Win32_Foundation"] }
+windows-sys = { version = "0.101", features = ["Win32_System_Time", "Win32_System_Console", "Win32_Foundation"] }
 
 # a file picker does not exist on a phone
 [target.'cfg(not(target_os = "android"))'.dependencies]

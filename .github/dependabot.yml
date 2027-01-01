@@ -11,6 +11,9 @@ updates:
     groups:
       crates:
         patterns: ["*"]
+    ignore:
+      # Mac only, and it has to be the version winit uses. Pull requests aren't built on a Mac, so their checks don't show a break
+      - dependency-name: objc2
   # actions are pinned to a commit; Dependabot moves the pin and the comment
   - package-ecosystem: github-actions
     directory: /
