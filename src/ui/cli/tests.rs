@@ -122,6 +122,13 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
     for args in answered {
         assert_eq!(not_for_json(&parse(args)), None, "{args:?} should have a JSON answer");
     }
+    // a question is all that stands in the way: with --yes the same command has an answer
+    for args in [&["restore", "a.txt"][..], &["tuning", "send", "t.txt"], &["tuning", "remove"]] {
+        let with_yes: Vec<&str> = args.iter().copied().chain(["--yes"]).collect();
+        assert!(needs_only_yes(&parse(args)) && !needs_only_yes(&parse(&with_yes)), "{args:?}");
+        assert_eq!(not_for_json(&parse(&with_yes)), None, "{args:?}");
+    }
+    assert!(!needs_only_yes(&parse(&["tuning", "save"])));
     for (args, name) in refused {
         assert_eq!(not_for_json(&parse(args)), Some(*name), "{args:?} should be refused");
         assert!(json::REFUSED.contains(name), "{name} is refused but not in json::REFUSED, so the list in docs/scripts.md would miss it");
@@ -2098,7 +2105,7 @@ mod own_tuning {
         let (line, records) = (FakeLine::new(), MemOwn::default());
         send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
         let before = line.called().len();
-        let done = list_cmd(None, &records).unwrap();
+        let done = list_cmd(None, &records, &[]).unwrap();
         assert_eq!(line.called().len(), before);
         let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
         let room = &v["rooms"][0];
@@ -2107,6 +2114,22 @@ mod own_tuning {
         assert_eq!(room["tunings"][0]["channels"], serde_json::json!(["L", "SUB"]));
         assert!(done.text.contains("Evening"), "{}", done.text);
         assert_eq!(line.room().room, "Living Room");
+    }
+
+    #[test]
+    fn the_list_takes_a_room_by_name_address_or_id() {
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let living = line.room().clone();
+        let mut den = living.clone();
+        (den.room, den.address, den.uuid) = ("Den".into(), "192.0.2.99".into(), "RINCON_DEN01400".into());
+        let house = [living.clone(), den.clone()];
+        for wanted in [living.room.as_str(), living.address.as_str(), living.uuid.as_str()] {
+            assert!(list_cmd(Some(wanted), &records, &house).unwrap().text.contains("Evening"), "{wanted}");
+        }
+        // another room's address is not this room, and an address we don't know is no room
+        assert!(list_cmd(Some(den.address.as_str()), &records, &house).is_err());
+        assert!(list_cmd(Some("192.0.2.100"), &records, &house).is_err());
     }
 
     #[test]

@@ -2,7 +2,7 @@
 
 Trueplay makes a tuning from a measurement and writes it into the speakers. Sonos gives you no way to read it back. `sonostune tuning send` does the other thing: it writes a tuning that you made yourself, a list of filters per channel, into the speakers of one room. `tuning remove` takes it off again, and `tuning list` shows what was sent.
 
-**This is experimental, and the commands have not been run on a real speaker yet.** They have only run against made-up speakers. The messages they send are the same ones that a test script of ours sent to an Arc Ultra with a Sub 4 and two Era 300s, and that wildheathen's own tool sent to an Arc with a Sub Mini and two Era 100 SL. Nothing is known about other set-ups. Read the risks below first.
+**This is experimental.** The commands have been tried on one real set: an Arc Ultra with a Sub 4 and two Era 300s. A send, a removal and sending the same tuning again worked there. wildheathen's own tool sent the same kind of messages to an Arc with a Sub Mini and two Era 100 SL. Nothing is known about other set-ups. Read the risks below first.
 
 ## The risks
 
@@ -48,7 +48,7 @@ sonostune tuning list                 what was sent, by room
 
 - `--yes` (or `-y`) skips the question, for scripts. It still prints the warning.
 - The room is the one `--room` or `sonostune use` picks, as for every command. `--demo` works on a made-up speaker and sends nothing.
-- `tuning list` asks no speaker. `--room NAME` shows one room.
+- `tuning list` asks no speaker. `--room` shows one room, by its name or the speaker's address.
 - `--json` never asks, so `send` and `remove` need `--yes` with it. See [Scripts](scripts.md#our-own-room-tuning) for the answers.
 
 ## What a send does, in order

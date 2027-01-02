@@ -15,6 +15,14 @@ fn prints_once(cmd: &Cmd) -> bool {
     }
 }
 
+/// A refused command that only needs `--yes` to have a one-line answer, so the advice is that and not "run it without --json".
+pub(super) fn needs_only_yes(cmd: &Cmd) -> bool {
+    matches!(
+        cmd,
+        Cmd::Profile(ProfileCmd::Restore { yes: false, .. }) | Cmd::More(MoreCmd::Tuning { action: TuningCmd::Send { yes: false, .. } | TuningCmd::Remove { yes: false } })
+    )
+}
+
 /// The commands that keep running or ask questions have no one-line answer, so --json refuses them by name.
 /// A new command goes on one side here or in `json_answer` below (both name every command), and in the
 /// test `every_command_is_answered_in_json_or_refused_by_name`.
@@ -102,6 +110,7 @@ pub(super) fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
         None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
             Some(name) if prints_once(&cmd) => Err(json::not_for_json_once(name)),
+            Some(name) if needs_only_yes(&cmd) => Err(json::not_for_json_without_yes(name)),
             Some(name) => Err(json::not_for_json(name)),
             None => json_answer(cmd, room).map_err(|e| match e.downcast_ref::<json::Structured>() {
                 // already an answer of its own, with the fields of what happened
@@ -367,7 +376,7 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::More(MoreCmd::Version { check: true }) => json::version(env!("CARGO_PKG_VERSION"), Some(&crate::app::version::check(&crate::adapters::releases::GithubReleases, env!("CARGO_PKG_VERSION"))?)),
         Cmd::More(MoreCmd::Tuning { action: TuningCmd::Send { file, number, yes } }) => send_cmd(room, file, number, yes, true)?.json,
         Cmd::More(MoreCmd::Tuning { action: TuningCmd::Remove { yes } }) => remove_cmd(room, yes, true)?.json,
-        Cmd::More(MoreCmd::Tuning { action: TuningCmd::List }) => list_cmd(room, &FileStore::open())?.json,
+        Cmd::More(MoreCmd::Tuning { action: TuningCmd::List }) => list_cmd(room, &store, &store.remembered_house())?.json,
         Cmd::More(MoreCmd::Favourites) => json::favourites(&favourites::favourites(&speaker(room)?)?),
         Cmd::More(MoreCmd::Playlists { which: None, .. }) => json::playlists(&favourites::playlists(&speaker(room)?)?),
         Cmd::More(MoreCmd::Playlists { which: Some(q), delete: true, yes }) => json_delete_playlist_on(&speaker(room)?, &q, yes)?,
