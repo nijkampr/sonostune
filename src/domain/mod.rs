@@ -50,6 +50,9 @@ pub mod state;
 pub mod strip;
 pub mod tracklist;
 pub mod tuning;
+pub mod own_tuning;
+pub mod own_tuning_record;
+pub mod tuning_wire;
 
 #[cfg(feature = "measure")]
 pub mod compare;

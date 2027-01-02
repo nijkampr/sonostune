@@ -38,7 +38,7 @@ sonostune restore house.txt --yes   for scripts: no question
 **What is not in it:**
 
 - **Temporary values of an automatic rule.** If a rule is in force while you back up, the backup keeps the sound from before the rule (sonostune holds it to put back), for each setting still at the value the rule left. If you changed a setting yourself since, your value is kept. A room that is being measured at that moment is named: back up again afterwards.
-- **Trueplay tuning.** It can't be written back, so it is not saved. The Trueplay switch is, for a room that is tuned. If a room needs a tuning again, run Trueplay in the Sonos app.
+- **Trueplay tuning.** It can't be written back, so it is not saved. The Trueplay switch is, for a room that is tuned. If a room needs a tuning again, run Trueplay in the Sonos app. A tuning you made yourself and sent with `tuning send` is kept in a record of its own (see [Your own room tuning](own-tuning.md)), but that is not part of the backup.
 - **Alarm music.** An alarm keeps its time, days, volume and room. What it played is not kept, because that can hold details of your music account. Such an alarm is put back with the Sonos chime, and the preview says which ones, so you set the music again in the Sonos app.
 - **Anything from your account:** no tokens, no service details.
 

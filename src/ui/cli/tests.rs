@@ -96,7 +96,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
         &["play", "http://radio.example/live"], &["play", "https://radio.example/live", "--yes"], &["play", "a.mp3", "--next"],
         &["queue", "play", "2"], &["queue", "remove", "1"], &["queue", "remove", "1", "--yes"], &["queue", "move", "1", "to", "2"], &["queue", "move", "1", "2", "--yes"], &["queue", "clear"], &["queue", "clear", "--yes"], &["queue", "save", "mine"], &["queue", "save", "mine", "--yes"],
         &["library", "nas", "Music/1", "--play"], &["library", "nas", "Music/1", "--add", "--yes"],
-        &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["playlists", "Friday"], &["playlists", "Friday", "--delete"], &["playlists", "Friday", "--delete", "--yes"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
+        &["tuning", "list"], &["tuning", "send", "t.txt", "--yes"], &["tuning", "send", "--number", "2", "--yes"], &["tuning", "remove", "--yes"], &["alarm", "on", "1"], &["alarm", "off", "1"], &["alarm", "remove", "1"], &["favourites"], &["playlists"], &["playlists", "Friday"], &["playlists", "Friday", "--delete"], &["playlists", "Friday", "--delete", "--yes"], &["library"], &["library", "nas"], &["library", "nas", "Music/1"], &["library", "nas", "--id", "5"], &["say", "hi"], &["say", "hi", "--all"], &["announce", "doorbell.mp3"], &["announce", "doorbell.mp3", "--all", "--volume", "40"],
         #[cfg(feature = "measure")]
         &["compare"],
         #[cfg(feature = "measure")]
@@ -110,7 +110,7 @@ fn every_command_is_answered_in_json_or_refused_by_name() {
     ];
     let refused: &[(&[&str], &str)] = &[
         (&["paths"], "paths"), (&["restore"], "restore"), (&["restore", "a.txt"], "restore"), (&["recover"], "recover"), (&["watch"], "watch"), (&["check", "--watch"], "check --watch"), (&["play", "a.mp3"], "play"), (&["play", "Music/"], "play"), (&["play", "a.m3u"], "play"), (&["play", "a.mp3", "--queue"], "play"), (&["play", "a.mp3", "--add"], "play"), (&["play", "a.mp3", "--yes"], "play"), (&["serve", "a.mp3"], "serve"),
-        (&["tuning", "save"], "tuning"), (&["tuning", "watch"], "tuning"), (&["tuning", "watch", "--for", "30m"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"),
+        (&["tuning", "save"], "tuning"), (&["tuning", "send", "t.txt"], "tuning send"), (&["tuning", "send", "--number", "1"], "tuning send"), (&["tuning", "remove"], "tuning remove"), (&["tuning", "watch"], "tuning"), (&["tuning", "watch", "--for", "30m"], "tuning"), (&["tuning", "show", "f"], "tuning"), (&["auto"], "auto"), (&["late", "--for", "2h"], "--for"), (&["profile", "film", "--for", "30m"], "--for"), (&["party", "--for", "1h"], "--for"), (&["window"], "window"), (&["service"], "service"), (&["service", "install"], "service"), (&["alarm", "soft"], "alarm soft"), (&["ceiling", "watch"], "ceiling watch"),
         #[cfg(feature = "tray")]
         (&["tray"], "tray"),
         #[cfg(feature = "measure")]
@@ -1869,4 +1869,277 @@ fn group_and_ungroup_take_the_new_options() {
     assert!(matches!(parse(&["ungroup", "--all"]).unwrap(), Some(Cmd::Playback(PlaybackCmd::Ungroup { all: true }))));
     assert!(matches!(parse(&["ungroup"]).unwrap(), Some(Cmd::Playback(PlaybackCmd::Ungroup { all: false }))));
     assert!(parse(&["ungroup", "Kitchen"]).is_err(), "ungroup takes no names");
+}
+
+mod own_tuning {
+    use super::*;
+    use crate::app::fakes::{FakeLine, MemOwn};
+    use crate::app::own_tuning::{Replaces, Source};
+    use crate::app::ports::TuningLine;
+
+    const FILE: &str = "name Evening\nL peak 400 -8 1.4\nSUB peak 56 -4 1\n";
+
+    fn stop() -> R<Arc<AtomicBool>> {
+        Ok(Arc::new(AtomicBool::new(false)))
+    }
+
+    fn source() -> Source {
+        Source::New(crate::domain::own_tuning::Tuning::parse(FILE, "x").unwrap())
+    }
+
+    fn written(line: &FakeLine) -> bool {
+        line.called().iter().any(|c| c.starts_with("apply") || c.starts_with("clear") || c.starts_with("switch"))
+    }
+
+    fn parse(args: &[&str]) -> Result<Cli, clap::Error> {
+        Cli::try_parse_from(std::iter::once("sonostune").chain(args.iter().copied()))
+    }
+
+    #[test]
+    fn send_wants_a_file_or_a_number_and_not_both() {
+        assert!(parse(&["tuning", "send"]).is_err());
+        assert!(parse(&["tuning", "send", "t.txt", "--number", "1"]).is_err());
+        assert!(parse(&["tuning", "send", "t.txt"]).is_ok());
+        assert!(parse(&["tuning", "send", "--number", "1"]).is_ok());
+        assert!(parse(&["tuning", "send", "--number", "one"]).is_err());
+        assert!(parse(&["tuning", "remove", "-y"]).is_ok());
+        assert!(parse(&["tuning", "list"]).is_ok());
+    }
+
+    #[test]
+    fn the_question_names_the_loss_and_nothing_is_written_until_it_is_answered_yes() {
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.hold_something(true);
+        // no one to ask: an error that says what to do, nothing written
+        let e = send_with(&line, &records, source(), false, false, &mut "y\n".as_bytes(), false, &stop).err().unwrap();
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+        assert!(!written(&line) && records.saves.lock().unwrap().is_empty());
+        // --json never asks, even at a terminal
+        let e = send_with(&line, &records, source(), false, true, &mut "y\n".as_bytes(), true, &stop).err().unwrap();
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+        // a no, and anything that is not a yes
+        for answer in ["n\n", "\n", "sure\n", ""] {
+            let done = send_with(&line, &records, source(), false, false, &mut answer.as_bytes(), true, &stop).unwrap();
+            assert!(done.text.contains("Nothing was changed"), "{answer:?}: {}", done.text);
+            assert!(!written(&line), "{answer:?}");
+        }
+        // a yes
+        let done = send_with(&line, &records, source(), false, false, &mut "y\n".as_bytes(), true, &stop).unwrap();
+        assert!(done.text.contains("Evening"), "{}", done.text);
+        assert!(written(&line) && line.is_on());
+    }
+
+    #[test]
+    fn the_warning_says_the_tuning_is_lost_cannot_be_read_back_and_the_app_overwrites_ours() {
+        let text = warning(&Replaces::Other, "Living Room");
+        assert!(text.contains("Living Room") && text.contains("can't be read back") && text.contains("experimental"), "{text}");
+        let ours = warning(&Replaces::Ours { number: 2, name: "Evening".into() }, "Living Room");
+        assert!(ours.contains("Evening") && ours.contains("Trueplay in the Sonos app overwrites it") && ours.contains("send it again"), "{ours}");
+    }
+
+    #[test]
+    fn with_yes_a_send_is_one_line_of_json() {
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        let done = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        assert_eq!((v["ok"].clone(), v["number"].clone(), v["name"].clone(), v["replaced"].clone(), v["record_saved"].clone()), (true.into(), 1.into(), "Evening".into(), "other".into(), true.into()));
+        assert_eq!(v["channels"], serde_json::json!(["L", "SUB"]));
+        // nothing that names a speaker
+        assert!(!done.json.contains("192.0.2") && !done.json.contains("RINCON") && !done.json.contains("trueplay_"), "{}", done.json);
+        // sent again by its number: it replaced one of ours
+        let again = send_with(&line, &records, Source::Number(1), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&again.json).unwrap();
+        assert_eq!((v["replaced"].clone(), v["replaced_number"].clone()), ("ours".into(), 1.into()));
+    }
+
+    #[test]
+    fn in_the_demo_nothing_is_kept_and_the_json_says_so() {
+        use crate::adapters::demo::{DemoLine, MemoryStore};
+        let (line, store) = (DemoLine::new(), MemoryStore::new());
+        let done = send_with(&line, &store, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        assert_eq!((v["ok"].clone(), v["record_saved"].clone()), (true.into(), false.into()), "{}", done.json);
+        // the person's text does not call it a failure to write
+        assert!(!done.text.contains("could not write down"), "{}", done.text);
+        let done = remove_with(&line, &store, true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        assert_eq!(v["record_saved"], false, "{}", done.json);
+        // a record that lasts says so
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        let done = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&done.json).unwrap()["record_saved"], true);
+    }
+
+    #[test]
+    fn json_says_where_trueplay_ended_and_when_the_record_could_not_be_read() {
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.hold_something(true);
+        line.fail_always("apply sub");
+        let e = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+        assert_eq!(v["trueplay"], "off_now");
+        // the tuning is gone: no advice to switch it on
+        assert!(!v["message"].as_str().unwrap().contains("sonostune trueplay on"), "{}", v["message"]);
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.hold_something(true);
+        records.damaged.store(true, Ordering::SeqCst);
+        let done = remove_with(&line, &records, true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        assert_eq!((v["ok"].clone(), v["record_unread"].clone(), v["record_saved"].clone()), (true.into(), true.into(), false.into()), "{}", done.json);
+    }
+
+    #[test]
+    fn json_names_speakers_by_fixed_words_also_in_dutch() {
+        crate::i18n::tests::in_language("nl", || {
+            let (line, records) = (FakeLine::new(), MemOwn::default());
+            let done = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+            assert_eq!(v["speakers"], serde_json::json!(["main", "sub", "left-rear", "right-rear"]));
+            let line = FakeLine::new();
+            line.hold_something(true);
+            line.fail_always("clear sub");
+            let e = remove_with(&line, &records, true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+            let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+            assert_eq!(v["unconfirmed"], serde_json::json!(["sub"]));
+            let line = FakeLine::new();
+            line.fail_always("apply sub");
+            line.fail_always("clear sub");
+            let e = send_with(&line, &MemOwn::default(), source(), true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+            let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+            assert_eq!((v["unconfirmed"].clone(), v["left"].clone(), v["trueplay"].clone()), (serde_json::json!(["sub"]), "unsure".into(), "as_it_was".into()));
+        });
+    }
+
+    #[test]
+    fn a_failed_send_is_json_with_where_the_speakers_are() {
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.fail_always("apply sub");
+        let e = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+        let s = e.downcast_ref::<json::Structured>().expect("an answer with its fields");
+        let v: serde_json::Value = serde_json::from_str(&s.0).unwrap();
+        assert_eq!((v["ok"].clone(), v["left"].clone(), v["rears"].clone(), v["record_saved"].clone()), (false.into(), "nothing".into(), "restored".into(), true.into()));
+        assert!(v["message"].as_str().unwrap().contains("did not take"), "{}", v["message"]);
+        // in plain words it is the same report, as the error
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.fail_always("apply sub");
+        let e = send_with(&line, &records, source(), true, false, &mut "".as_bytes(), false, &stop).err().unwrap();
+        assert!(e.to_string().contains("did not take") && !e.to_string().contains("192.0.2"), "{e}");
+    }
+
+    #[test]
+    fn a_removal_asks_first_and_an_unconfirmed_one_is_an_error_with_its_fields() {
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.hold_something(true);
+        let e = remove_with(&line, &records, false, false, &mut "y\n".as_bytes(), false, &stop).err().unwrap();
+        assert_eq!(code_of(&*e), Code::NeedsYes);
+        assert!(!written(&line));
+        let done = remove_with(&line, &records, false, false, &mut "no\n".as_bytes(), true, &stop).unwrap();
+        assert!(done.text.contains("Nothing was changed"));
+        assert!(!written(&line));
+        let done = remove_with(&line, &records, true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        assert_eq!((v["ok"].clone(), v["confirmed"].clone(), v["cleared"].clone(), v["of"].clone()), (true.into(), true.into(), 4.into(), 4.into()));
+        assert!(line.held().iter().all(|h| h.is_none()));
+        // one that does not say yes
+        let line = FakeLine::new();
+        line.hold_something(true);
+        line.fail_always("clear sub");
+        let e = remove_with(&line, &records, true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+        assert_eq!((v["ok"].clone(), v["confirmed"].clone(), v["cleared"].clone()), (false.into(), false.into(), 3.into()));
+        let e = {
+            let line = FakeLine::new();
+            line.hold_something(true);
+            line.fail_always("clear sub");
+            remove_with(&line, &MemOwn::default(), true, false, &mut "".as_bytes(), false, &stop).err().unwrap()
+        };
+        assert_eq!(code_of(&*e), Code::PartlyDone);
+    }
+
+    #[test]
+    fn a_bug_in_a_send_or_a_removal_is_an_answer_with_the_facts_not_a_panic() {
+        // the clean-up of a failed send goes wrong too
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.fail_always("apply sub");
+        line.on_call(|call| {
+            if call == "clear sub" {
+                panic!("a made-up bug");
+            }
+        });
+        let e = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+        assert_eq!((v["ok"].clone(), v["left"].clone(), v["trueplay"].clone(), v["rears"].clone(), v["record_saved"].clone()), (false.into(), "unsure".into(), "unknown".into(), "restored".into(), true.into()), "{v}");
+        assert!(v["message"].as_str().unwrap().contains("sonostune tuning remove"), "{}", v["message"]);
+        // a removal: the same facts as one that is not confirmed, and a failure for a person too
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.hold_something(true);
+        line.on_call(|call| {
+            if call == "clear left-rear" {
+                panic!("a made-up bug");
+            }
+        });
+        let e = remove_with(&line, &records, true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+        assert_eq!((v["ok"].clone(), v["confirmed"].clone(), v["rears"].clone(), v["record_saved"].clone()), (false.into(), false.into(), "restored".into(), true.into()), "{v}");
+        assert!(v["message"].as_str().unwrap().contains("went wrong inside sonostune"), "{}", v["message"]);
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.on_call(|call| {
+            if call == "clear left-rear" {
+                panic!("a made-up bug");
+            }
+        });
+        let e = remove_with(&line, &records, true, false, &mut "".as_bytes(), false, &stop).err().unwrap();
+        assert_eq!(code_of(&*e), Code::PartlyDone);
+        assert!(e.to_string().contains("sonostune tuning remove"), "{e}");
+    }
+
+    #[test]
+    fn the_list_is_json_and_asks_no_speaker() {
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let before = line.called().len();
+        let done = list_cmd(None, &records).unwrap();
+        assert_eq!(line.called().len(), before);
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        let room = &v["rooms"][0];
+        assert_eq!((room["room"].clone(), room["on"].clone(), room["on_number"].clone(), room["pending"].clone()), ("Living Room".into(), "ours".into(), 1.into(), serde_json::Value::Null));
+        assert_eq!(room["tunings"][0]["filters"], 2);
+        assert_eq!(room["tunings"][0]["channels"], serde_json::json!(["L", "SUB"]));
+        assert!(done.text.contains("Evening"), "{}", done.text);
+        assert_eq!(line.room().room, "Living Room");
+    }
+
+    #[test]
+    fn a_tuning_file_is_read_strictly_with_its_name_from_the_file() {
+        let dir = std::env::temp_dir().join(format!("sonostune-own-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let named = dir.join("Quiet Night.txt");
+        std::fs::write(&named, "L peak 400 -3 1\n").unwrap();
+        assert_eq!(read_tuning(&named).unwrap().name, "Quiet Night");
+        std::fs::write(&named, "name Mine\nL peak 400 -3 1\n").unwrap();
+        assert_eq!(read_tuning(&named).unwrap().name, "Mine");
+        // a mistake names its line
+        std::fs::write(&named, "L peak 400 -3 1\nL peak loud -3 1\n").unwrap();
+        assert!(read_tuning(&named).unwrap_err().to_string().contains("Line 2"));
+        // too big, not text, not there
+        std::fs::write(&named, vec![b'#'; crate::domain::own_tuning::MAX_FILE + 1]).unwrap();
+        assert!(read_tuning(&named).unwrap_err().to_string().contains("too big"));
+        std::fs::write(&named, [0xff, 0xfe, 0x00]).unwrap();
+        assert!(read_tuning(&named).unwrap_err().to_string().contains("not a text file"));
+        assert!(read_tuning(&dir.join("nope.txt")).unwrap_err().to_string().contains("could not read"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_messages_come_out_in_the_made_up_language_too() {
+        crate::i18n::tests::in_language("xx", || {
+            assert!(warning(&Replaces::Other, "Den").starts_with("xx: "));
+            let e = Tuning::parse("L peak 400 -3 1 2\n", "x").unwrap_err().to_string();
+            assert!(e.starts_with("xx: "), "{e}");
+            let e = Tuning::parse("L peak loud -3 1\n", "x").unwrap_err().to_string();
+            assert!(e.contains("xx: "), "{e}");
+        });
+    }
+
+    use crate::domain::own_tuning::Tuning;
 }

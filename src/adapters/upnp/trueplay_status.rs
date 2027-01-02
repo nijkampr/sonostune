@@ -1,5 +1,6 @@
 //! Whether a speaker has a Trueplay tuning, and whether it is on, read from its newer local connection (port 1443, over
-//! TLS). This is the one and only thing sonostune sends to that port, and it is one read.
+//! TLS). This file is the one read of it, for a status. Our own tuning is sent over the same port by `tuning_line.rs`, and only
+//! when a person asks for it.
 //!
 //! The limits, all in this file:
 //! - One GET, one path, both fixed below. There is no general client here and no way to pass another path or method.
@@ -24,9 +25,9 @@ use crate::domain::nerds::{parse_tuning, Tuned, MOST_STATUS};
 
 /// The key the speaker's newer connection wants in a header. It is a publicly known one, from the community project
 /// jjlawren/sonos-websocket (`const.py`), not a secret of anyone's.
-const API_KEY: &str = "123e4567-e89b-12d3-a456-426655440000";
+pub(super) const API_KEY: &str = "123e4567-e89b-12d3-a456-426655440000";
 /// The port of the newer local connection.
-const PORT: u16 = 1443;
+pub(super) const PORT: u16 = 1443;
 /// The one path we ask.
 const PATH: &str = "/api/v1/players/local/trueplay/status";
 /// All of it, connecting included. The read runs beside the first look of the report, so this is also the most it can add to the run.
@@ -39,7 +40,7 @@ pub fn read(address: &str) -> Option<Tuned> {
 }
 
 /// `read`, with the port and the time as parameters only so a test can talk to a fake speaker on this computer.
-fn read_via(address: &str, refused: bool, port: u16, within: Duration) -> Option<Tuned> {
+pub(super) fn read_via(address: &str, refused: bool, port: u16, within: Duration) -> Option<Tuned> {
     if refused {
         return None;
     }
@@ -57,7 +58,7 @@ fn read_via(address: &str, refused: bool, port: u16, within: Duration) -> Option
 }
 
 /// The host of `address`, only when it is the IP address of something on the home network: never a name, never the internet.
-fn home_host(address: &str) -> Option<&str> {
+pub(super) fn home_host(address: &str) -> Option<&str> {
     let (host, _) = endpoint(address);
     let ip: std::net::IpAddr = host.parse().ok()?;
     is_local_ip(ip).then_some(host)
@@ -65,7 +66,7 @@ fn home_host(address: &str) -> Option<&str> {
 
 /// The agent of this one call: https only, no redirect, no proxy, and it takes the speaker's own certificate (see above).
 /// It is never stored or passed on: each call makes its own.
-fn agent(within: Duration) -> Agent {
+pub(super) fn agent(within: Duration) -> Agent {
     // ring, like the web link check (see adapters/web.rs)
     #[allow(deprecated)]
     let provider = rustls::crypto::ring::default_provider();

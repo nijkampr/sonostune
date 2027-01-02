@@ -707,6 +707,83 @@ pub trait TuningStore: Send + Sync {
     fn load_tuning(&self, path: &Path) -> R<Tuning>;
 }
 
+/// One speaker of a room's set (the room's own speaker, a sub, a surround), for sending a tuning. Its address and unit id are
+/// kept for the calls and are never shown: a message names the unit by its role.
+#[derive(Clone, PartialEq, Eq)]
+pub struct Unit {
+    pub role: crate::domain::tuning::Role,
+    pub address: String,
+    pub uuid: String,
+}
+
+impl std::fmt::Debug for Unit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Unit({})", self.role.key())
+    }
+}
+
+/// Why a room's set is not one we send a tuning to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unfit {
+    /// The room is a stereo pair.
+    StereoPair,
+    /// The speaker asked for is only a part of a room (a sub, a surround, the second half of a pair).
+    Part,
+    /// The layout does not say which speaker does what, or does not list this one.
+    Unknown,
+}
+
+/// The units of the room, its own speaker first.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Layout {
+    pub units: Vec<Unit>,
+    pub unfit: Option<Unfit>,
+}
+
+/// How far the two rear speakers are from the listener, as the room reports it. None: the room has no such speaker.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Rears {
+    pub left: Option<crate::domain::setting::Distance>,
+    pub right: Option<crate::domain::setting::Distance>,
+}
+
+/// The newer local connection of the speakers (port 1443), as far as sending our own tuning needs it. One line belongs to one
+/// room. No call here shows or logs what a speaker answered.
+pub trait TuningLine: Send + Sync {
+    /// The room this line is for: its own speaker.
+    fn room(&self) -> &Player;
+    /// The speakers of the room, read fresh. A read: nothing changes.
+    fn layout(&self) -> R<Layout>;
+    /// What a speaker says about its channels. A read.
+    fn device_config(&self, unit: &Unit) -> R<crate::domain::tuning_wire::DeviceConfig>;
+    /// Give a speaker a tuning (the message as `tuning_wire::apply_message` made it). Ok only when the speaker says it took it.
+    fn apply(&self, unit: &Unit, message: &[u8]) -> R<()>;
+    /// Take every tuning off one speaker. Ok only when the speaker says it did.
+    fn clear(&self, unit: &Unit) -> R<()>;
+    /// What a speaker says about its tuning, and None when it does not say.
+    fn status(&self, unit: &Unit) -> Option<crate::domain::nerds::Tuned>;
+    /// Switch Trueplay on or off, on the room's own speaker.
+    fn switch(&self, on: bool) -> R<()>;
+    /// Read the distance of the rear speakers.
+    fn rears(&self) -> R<Rears>;
+    /// Set the distance of one rear speaker (`Setting::LeftRearDistance` or `RightRearDistance`).
+    fn set_rear(&self, which: crate::domain::Setting, to: crate::domain::setting::Distance) -> R<()>;
+}
+
+/// Where the record of our own tunings is kept, one per room.
+pub trait OwnTunings: Send + Sync {
+    /// The record of a room. A room without one (an older settings folder) has an empty one. A file that can't be read is an
+    /// error that names it, and it is never written over.
+    fn load_own(&self, room: &Player) -> R<crate::domain::own_tuning_record::Record>;
+    fn save_own(&self, room: &Player, record: &crate::domain::own_tuning_record::Record) -> R<()>;
+    /// Every record there is, and a sentence for each file that could not be read.
+    fn all_own(&self) -> R<(Vec<crate::domain::own_tuning_record::Record>, Vec<String>)>;
+    /// Whether what is saved is still there after the program ends. The demo keeps it in memory only.
+    fn lasts(&self) -> bool {
+        true
+    }
+}
+
 /// What a web server says about a link, from its answer's headers.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Probe {

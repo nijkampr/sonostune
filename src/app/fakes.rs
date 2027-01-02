@@ -4022,3 +4022,258 @@ impl super::nerds::Pace for FakePace {
         true
     }
 }
+
+type Hook = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
+
+/// The room's speakers as the tuning line sees them: a soundbar, a sub and two rear speakers, each holding the message it was
+/// last given. Like the real ones, a speaker reports "unavailable" unless every speaker of the set holds a tuning, and clearing
+/// them moves both rear distances from far to middle. Calls can be made to fail, and a hook sees every call first.
+pub struct FakeLine {
+    room: Player,
+    pub units: Vec<super::ports::Unit>,
+    pub unfit: Mutex<Option<super::ports::Unfit>>,
+    /// The channels of each unit, in the order the speaker says them.
+    pub channels: Mutex<Vec<Vec<u32>>>,
+    held: Mutex<Vec<Option<Vec<u8>>>>,
+    on: AtomicBool,
+    rears: Mutex<super::ports::Rears>,
+    /// Clearing changes far rear distances to middle, as the real speakers do.
+    pub clear_moves_rears: AtomicBool,
+    /// The status reads as nothing known.
+    pub status_unknown: AtomicBool,
+    /// The next this many status reads say "off", as if the speakers were slow to change.
+    pub status_lag: std::sync::atomic::AtomicUsize,
+    /// The rate and the number of biquads every speaker says it takes.
+    pub config: Mutex<(u32, u32)>,
+    /// The layout the room answers with, instead of its four speakers.
+    pub layout_units: Mutex<Option<Vec<super::ports::Unit>>>,
+    /// Every call, as a label like "apply sub", in order.
+    pub calls: Mutex<Vec<String>>,
+    /// Labels that fail, with how many times more.
+    failing: Mutex<Vec<(String, usize)>>,
+    /// Labels whose nth call (counting from 1) fails, and only that one.
+    failing_nth: Mutex<Vec<(String, usize)>>,
+    /// Seen at the start of every call, with its label.
+    hook: Mutex<Option<Hook>>,
+}
+
+impl FakeLine {
+    pub fn new() -> FakeLine {
+        use crate::domain::tuning::Role;
+        let unit = |role: Role, n: u8| super::ports::Unit { role, address: format!("192.0.2.{n}"), uuid: format!("RINCON_FAKE{n:02}01400") };
+        FakeLine {
+            room: Player { address: "192.0.2.10".into(), uuid: "RINCON_FAKE1001400".into(), room: "Living Room".into() },
+            units: vec![unit(Role::Main, 10), unit(Role::Sub, 11), unit(Role::LeftRear, 12), unit(Role::RightRear, 13)],
+            unfit: Mutex::new(None),
+            channels: Mutex::new(vec![vec![1, 2, 3, 9, 10], vec![4], vec![5, 14], vec![6, 15]]),
+            held: Mutex::new(vec![None; 4]),
+            on: AtomicBool::new(false),
+            rears: Mutex::new(super::ports::Rears { left: Some(Distance::Far), right: Some(Distance::Far) }),
+            clear_moves_rears: AtomicBool::new(true),
+            status_unknown: AtomicBool::new(false),
+            status_lag: std::sync::atomic::AtomicUsize::new(0),
+            config: Mutex::new((44100, 16)),
+            layout_units: Mutex::new(None),
+            calls: Mutex::new(Vec::new()),
+            failing: Mutex::new(Vec::new()),
+            failing_nth: Mutex::new(Vec::new()),
+            hook: Mutex::new(None),
+        }
+    }
+
+    /// Only the nth call (counting from 1) with this label fails: the first "switch off" can work and the second not.
+    pub fn fail_nth(&self, label: &str, nth: usize) {
+        self.failing_nth.lock().unwrap().push((label.into(), nth));
+    }
+
+    /// The call with this label fails `times` more times (a label is like "apply sub", "clear main", "switch on", "rears").
+    pub fn fail(&self, label: &str, times: usize) {
+        self.failing.lock().unwrap().push((label.into(), times));
+    }
+
+    pub fn fail_always(&self, label: &str) {
+        self.fail(label, usize::MAX);
+    }
+
+    pub fn on_call(&self, hook: impl Fn(&str) + Send + Sync + 'static) {
+        *self.hook.lock().unwrap() = Some(std::sync::Arc::new(hook));
+    }
+
+    /// What the speakers hold as if a tuning had been put on them before (a Trueplay one: messages we know nothing about).
+    pub fn hold_something(&self, on: bool) {
+        *self.held.lock().unwrap() = vec![Some(vec![1]); 4];
+        self.on.store(on, Ordering::SeqCst);
+    }
+
+    /// The message each unit holds.
+    pub fn held(&self) -> Vec<Option<Vec<u8>>> {
+        self.held.lock().unwrap().clone()
+    }
+
+    pub fn rears_now(&self) -> super::ports::Rears {
+        *self.rears.lock().unwrap()
+    }
+
+    pub fn set_rears(&self, left: Option<Distance>, right: Option<Distance>) {
+        *self.rears.lock().unwrap() = super::ports::Rears { left, right };
+    }
+
+    pub fn is_on(&self) -> bool {
+        self.on.load(Ordering::SeqCst)
+    }
+
+    pub fn called(&self) -> Vec<String> {
+        self.calls.lock().unwrap().clone()
+    }
+
+    fn enter(&self, label: String) -> R<usize> {
+        let count = {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(label.clone());
+            calls.iter().filter(|c| **c == label).count()
+        };
+        let hook = self.hook.lock().unwrap().clone();
+        if let Some(h) = hook {
+            h(&label);
+        }
+        if self.failing_nth.lock().unwrap().iter().any(|(l, n)| *l == label && *n == count) {
+            return Err(format!("the fake says no to call {count} of {label}").into());
+        }
+        let mut failing = self.failing.lock().unwrap();
+        if let Some(f) = failing.iter_mut().find(|(l, n)| *l == label && *n > 0) {
+            f.1 = f.1.saturating_sub(1);
+            return Err(format!("the fake says no to {label}").into());
+        }
+        Ok(0)
+    }
+
+    fn index(&self, unit: &super::ports::Unit) -> usize {
+        self.units.iter().position(|u| u.uuid == unit.uuid).expect("a unit of this room")
+    }
+
+    fn label(&self, what: &str, unit: &super::ports::Unit) -> String {
+        format!("{what} {}", unit.role.key())
+    }
+}
+
+impl super::ports::TuningLine for FakeLine {
+    fn room(&self) -> &Player {
+        &self.room
+    }
+
+    fn layout(&self) -> R<super::ports::Layout> {
+        self.enter("layout".into())?;
+        Ok(super::ports::Layout { units: self.layout_units.lock().unwrap().clone().unwrap_or_else(|| self.units.clone()), unfit: *self.unfit.lock().unwrap() })
+    }
+
+    fn device_config(&self, unit: &super::ports::Unit) -> R<crate::domain::tuning_wire::DeviceConfig> {
+        self.enter(self.label("config", unit))?;
+        let (rate, biquads) = *self.config.lock().unwrap();
+        let channels = self.channels.lock().unwrap()[self.index(unit)].iter().map(|c| crate::domain::tuning_wire::ChannelConfig { channel: *c, rate }).collect();
+        Ok(crate::domain::tuning_wire::DeviceConfig { channels, biquads })
+    }
+
+    fn apply(&self, unit: &super::ports::Unit, message: &[u8]) -> R<()> {
+        self.enter(self.label("apply", unit))?;
+        let i = self.index(unit);
+        self.held.lock().unwrap()[i] = Some(message.to_vec());
+        Ok(())
+    }
+
+    fn clear(&self, unit: &super::ports::Unit) -> R<()> {
+        self.enter(self.label("clear", unit))?;
+        let i = self.index(unit);
+        self.held.lock().unwrap()[i] = None;
+        if self.clear_moves_rears.load(Ordering::SeqCst) {
+            let mut guard = self.rears.lock().unwrap();
+            let r = &mut *guard;
+            for d in [&mut r.left, &mut r.right] {
+                if *d == Some(Distance::Far) {
+                    *d = Some(Distance::Middle);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn status(&self, unit: &super::ports::Unit) -> Option<crate::domain::nerds::Tuned> {
+        use crate::domain::nerds::Tuned;
+        self.enter(self.label("status", unit)).ok()?;
+        if self.status_unknown.load(Ordering::SeqCst) {
+            return None;
+        }
+        if self.status_lag.load(Ordering::SeqCst) > 0 {
+            self.status_lag.fetch_sub(1, Ordering::SeqCst);
+            return Some(Tuned::Off);
+        }
+        let all = self.held.lock().unwrap().iter().all(|h| h.is_some());
+        Some(match (all, self.on.load(Ordering::SeqCst)) {
+            (false, _) => Tuned::Unavailable,
+            (true, true) => Tuned::On,
+            (true, false) => Tuned::Off,
+        })
+    }
+
+    fn switch(&self, on: bool) -> R<()> {
+        self.enter(format!("switch {}", if on { "on" } else { "off" }))?;
+        self.on.store(on, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn rears(&self) -> R<super::ports::Rears> {
+        self.enter("rears".into())?;
+        Ok(*self.rears.lock().unwrap())
+    }
+
+    fn set_rear(&self, which: Setting, to: Distance) -> R<()> {
+        self.enter(format!("set_rear {}", which.name()))?;
+        let mut r = self.rears.lock().unwrap();
+        if which == Setting::LeftRearDistance {
+            r.left = Some(to);
+        } else {
+            r.right = Some(to);
+        }
+        Ok(())
+    }
+}
+
+/// The record of our own tunings, in memory. Every save is kept, in order, so a test can see what the file said at each step.
+#[derive(Default)]
+pub struct MemOwn {
+    records: Mutex<BTreeMap<String, crate::domain::own_tuning_record::Record>>,
+    /// Every record as it was written, in order.
+    pub saves: Mutex<Vec<crate::domain::own_tuning_record::Record>>,
+    /// Saves after this many have worked fail.
+    pub fail_after: Mutex<Option<usize>>,
+    /// Reading a room's record fails, like a damaged file.
+    pub damaged: AtomicBool,
+}
+
+impl MemOwn {
+    pub fn get(&self, room: &Player) -> Option<crate::domain::own_tuning_record::Record> {
+        self.records.lock().unwrap().get(&room.uuid).cloned()
+    }
+}
+
+impl super::ports::OwnTunings for MemOwn {
+    fn load_own(&self, room: &Player) -> R<crate::domain::own_tuning_record::Record> {
+        if self.damaged.load(Ordering::SeqCst) {
+            return Err("the record is damaged".into());
+        }
+        Ok(self.get(room).unwrap_or_else(|| crate::domain::own_tuning_record::Record::new(&room.room)))
+    }
+
+    fn save_own(&self, room: &Player, record: &crate::domain::own_tuning_record::Record) -> R<()> {
+        let mut saves = self.saves.lock().unwrap();
+        if self.fail_after.lock().unwrap().is_some_and(|n| saves.len() >= n) {
+            return Err("the disk is full".into());
+        }
+        saves.push(record.clone());
+        self.records.lock().unwrap().insert(room.uuid.clone(), record.clone());
+        Ok(())
+    }
+
+    fn all_own(&self) -> R<(Vec<crate::domain::own_tuning_record::Record>, Vec<String>)> {
+        Ok((self.records.lock().unwrap().values().cloned().collect(), Vec::new()))
+    }
+}
