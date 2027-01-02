@@ -33,6 +33,10 @@ pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
         // playlist and a web link are handed to the speaker, and a wrong mix of options gives the error the plain command gives
         Cmd::More(MoreCmd::Play { favourite: None, playlist: None, file: Some(file), next: false, .. }) if !link::looks_like_link(&file.to_string_lossy()) => Some("play"),
         Cmd::More(MoreCmd::Serve { .. }) => Some("serve"),
+        // send and remove ask a question without --yes; with it the one answer is the result
+        Cmd::More(MoreCmd::Tuning { action: TuningCmd::Send { yes: false, .. } }) => Some("tuning send"),
+        Cmd::More(MoreCmd::Tuning { action: TuningCmd::Remove { yes: false } }) => Some("tuning remove"),
+        Cmd::More(MoreCmd::Tuning { action: TuningCmd::Send { .. } | TuningCmd::Remove { .. } | TuningCmd::List }) => None,
         Cmd::More(MoreCmd::Tuning { .. }) => Some("tuning"),
         Cmd::More(MoreCmd::Auto { cmd: None }) => Some("auto"),
         Cmd::Playback(PlaybackCmd::Ceiling { level: Some(w) }) if w.trim().eq_ignore_ascii_case("watch") => Some("ceiling watch"),
@@ -352,6 +356,9 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         Cmd::More(MoreCmd::Announce { file, all, volume, anyway }) => json_announced(room, all, volume, Heard::File(file), anyway)?,
         Cmd::More(MoreCmd::Version { check: false }) => json::version(env!("CARGO_PKG_VERSION"), None),
         Cmd::More(MoreCmd::Version { check: true }) => json::version(env!("CARGO_PKG_VERSION"), Some(&crate::app::version::check(&crate::adapters::releases::GithubReleases, env!("CARGO_PKG_VERSION"))?)),
+        Cmd::More(MoreCmd::Tuning { action: TuningCmd::Send { file, number, yes } }) => send_cmd(room, file, number, yes, true)?.json,
+        Cmd::More(MoreCmd::Tuning { action: TuningCmd::Remove { yes } }) => remove_cmd(room, yes, true)?.json,
+        Cmd::More(MoreCmd::Tuning { action: TuningCmd::List }) => list_cmd(room, &FileStore::open())?.json,
         Cmd::More(MoreCmd::Favourites) => json::favourites(&favourites::favourites(&speaker(room)?)?),
         Cmd::More(MoreCmd::Playlists { which: None, .. }) => json::playlists(&favourites::playlists(&speaker(room)?)?),
         Cmd::More(MoreCmd::Playlists { which: Some(q), delete: true, yes }) => json_delete_playlist_on(&speaker(room)?, &q, yes)?,

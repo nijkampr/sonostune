@@ -16,6 +16,7 @@ pub mod speaker;
 pub mod speakerlib;
 pub mod survey;
 pub mod trueplay_status;
+pub mod tuning_line;
 pub mod wire;
 pub mod xml;
 
@@ -25,4 +26,5 @@ pub use mediaserver::UpnpServers;
 pub use roaming::Roaming;
 pub use speaker::{leading, UpnpSpeaker};
 pub use survey::UpnpSurvey;
+pub use tuning_line::UpnpTuningLine;
 pub use wire::UpnpWire;

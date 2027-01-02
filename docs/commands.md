@@ -167,7 +167,12 @@ sonostune seats               your measured seats side by side (see Measuring)
 sonostune tuning save         keep a copy of the room tuning the speaker reports (experimental)
 sonostune tuning show FILE    read a saved copy
 sonostune tuning watch        listen while you run Trueplay in the Sonos app and keep what the speakers announce (--for 30m to stop by itself; speakers that do not let us listen are asked for their status)
+sonostune tuning send FILE   send a tuning of your own to the speakers of the room (experimental, asks first; --number N sends one again, --yes skips the question)
+sonostune tuning remove       take the tuning off every speaker of the room (experimental, asks first)
+sonostune tuning list         the tunings you sent, by room
 ```
+
+See [Your own room tuning](own-tuning.md) for the file format and the risks: the Trueplay tuning that is there is lost and can't be read back.
 
 ## Putting the speaker back
 
@@ -214,4 +219,4 @@ The window does not have these yet. They work in a terminal, and `--json` works 
 - **`alarm soft`:** the soft start of an alarm, which only works while sonostune is open or the background service runs.
 - **`sleep 45m --fade 5m`:** the fade before the sleep timer ends. The fade rows on the window's Sleep tab are `fade`, not this.
 - **`spectrum`:** a scrolling spectrum of a file in the terminal. It is only in a build with the `spectrum` feature.
-- **`tuning`:** keeps a copy of the room tuning the speaker reports. `tuning watch` keeps running until Ctrl-C or `--for`.
+- **`tuning`:** keeps a copy of the room tuning the speaker reports. `tuning watch` keeps running until Ctrl-C or `--for`. `tuning send` and `tuning remove` have a JSON answer with `--yes`, and `tuning list` always has.

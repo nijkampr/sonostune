@@ -768,6 +768,64 @@ impl BackupFiles for BackupDisk {
     }
 }
 
+/// The folder of our own tunings: one file per room, named by the unit id of the room's own speaker.
+const OWN_TUNINGS: &str = "own-tunings";
+
+impl FileStore {
+    fn own_path(&self, uuid: &str) -> R<PathBuf> {
+        Ok(self.file(OWN_TUNINGS)?.join(format!("{}.txt", safe_name(uuid))))
+    }
+
+    /// Read one record file. A file that is not there is no record. One that can't be used is an error that names it.
+    fn read_own(&self, path: &Path) -> R<Option<crate::domain::own_tuning_record::Record>> {
+        use crate::domain::own_tuning_record::{from_text, Damaged, MAX_BYTES};
+        // the folder, not the file: the file is named after the speaker's unit id, which is never shown
+        let file = path.parent().map_or_else(String::new, |d| d.display().to_string());
+        match read_capped(path, MAX_BYTES) {
+            Ok(None) => Ok(None),
+            Ok(Some(text)) => from_text(&text).map(Some).map_err(|d| match d {
+                Damaged::Line(number) => msg!("own-store-bad-line", folder = file, number = (number as i64)).into(),
+                Damaged::Newer => msg!("own-store-newer", folder = file).into(),
+            }),
+            Err(Unread::TooBig(_)) => Err(msg!("own-store-cant-read", folder = file, why = msg!("store-reason-too-big")).into()),
+            Err(Unread::Other(why)) => Err(msg!("own-store-cant-read", folder = file, why = why).into()),
+        }
+    }
+}
+
+impl crate::app::ports::OwnTunings for FileStore {
+    fn load_own(&self, room: &Player) -> R<crate::domain::own_tuning_record::Record> {
+        // an older settings folder has no such file: nothing sent yet
+        let Ok(path) = self.own_path(&room.uuid) else { return Ok(crate::domain::own_tuning_record::Record::new(&room.room)) };
+        Ok(self.read_own(&path)?.unwrap_or_else(|| crate::domain::own_tuning_record::Record::new(&room.room)))
+    }
+
+    fn save_own(&self, room: &Player, record: &crate::domain::own_tuning_record::Record) -> R<()> {
+        let text = crate::domain::own_tuning_record::to_text(record);
+        if text.len() as u64 > crate::domain::own_tuning_record::MAX_BYTES {
+            return Err(msg!("own-store-too-big").into());
+        }
+        self.write(self.own_path(&room.uuid)?, &text)
+    }
+
+    fn all_own(&self) -> R<(Vec<crate::domain::own_tuning_record::Record>, Vec<String>)> {
+        let Ok(dir) = self.file(OWN_TUNINGS) else { return Ok((Vec::new(), Vec::new())) };
+        let Ok(entries) = fs::read_dir(&dir) else { return Ok((Vec::new(), Vec::new())) };
+        let mut paths: Vec<PathBuf> = entries.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "txt")).collect();
+        paths.sort();
+        let (mut records, mut warnings) = (Vec::new(), Vec::new());
+        for path in paths {
+            match self.read_own(&path) {
+                Ok(Some(r)) => records.push(r),
+                Ok(None) => {}
+                Err(e) => warnings.push(e.to_string()),
+            }
+        }
+        records.sort_by_key(|a| a.room.to_lowercase());
+        Ok((records, warnings))
+    }
+}
+
 impl Store for FileStore {
     fn save_undo_marked(&self, room: &str, sound: &Sound) -> R<String> {
         // the identity is the first line, a comment: a version that does not know it skips the line, and an old file has none
@@ -1974,6 +2032,57 @@ mod tests {
         let d = std::env::temp_dir().join(format!("sonostune-store-{tag}-{}", std::process::id()));
         let _ = fs::remove_dir_all(&d);
         FileStore::at(d)
+    }
+
+    #[test]
+    fn the_record_of_own_tunings_is_kept_privately_and_read_back() {
+        use crate::app::ports::OwnTunings;
+        use crate::domain::own_tuning::Tuning;
+        use crate::domain::own_tuning_record::{On, Record};
+        let store = temp_store("own-tunings-record");
+        let room = Player::new("192.0.2.10", "RINCON_FAKE1001400", "Living Room");
+        // an older settings folder has nothing: that is an empty record and not an error
+        let empty = store.load_own(&room).unwrap();
+        assert_eq!((empty.room.as_str(), empty.kept.len(), empty.on.clone()), ("Living Room", 0, On::Unknown));
+        assert_eq!(store.all_own().unwrap(), (Vec::new(), Vec::new()));
+        let mut record = Record::new("Living Room");
+        let n = record.add(Tuning::parse("name Evening\nL peak 400 -8 1.4\n", "x").unwrap(), 1_800_000_000);
+        store.save_own(&room, &record).unwrap();
+        assert_eq!(store.load_own(&room).unwrap().get(n).unwrap().tuning.name, "Evening");
+        assert_eq!(store.all_own().unwrap().0.len(), 1);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let file = store.own_path(&room.uuid).unwrap();
+            assert_eq!(fs::metadata(&file).unwrap().permissions().mode() & 0o777, 0o600);
+            assert_eq!(fs::metadata(file.parent().unwrap()).unwrap().permissions().mode() & 0o077, 0, "the folder is private too");
+        }
+        let _ = fs::remove_dir_all(store.dir().unwrap());
+    }
+
+    #[test]
+    fn a_damaged_or_newer_record_is_named_and_never_written_over() {
+        use crate::app::ports::OwnTunings;
+        use crate::domain::own_tuning_record::Record;
+        let store = temp_store("own-tunings-damaged");
+        let room = Player::new("192.0.2.10", "RINCON_FAKE1001400", "Living Room");
+        store.save_own(&room, &Record::new("Living Room")).unwrap();
+        let file = store.own_path(&room.uuid).unwrap();
+        for (text, says) in [("nonsense\n", "damaged"), ("sonostune-own-tunings 99\nroom X\n", "newer")] {
+            fs::write(&file, text).unwrap();
+            let e = store.load_own(&room).unwrap_err().to_string();
+            assert!(e.contains(says), "{e}");
+            // the speaker's unit id is in the file name and never in the words
+            assert!(!e.contains("RINCON"), "{e}");
+            // `tuning list` says the same, and lists what it could read
+            let (records, warnings) = store.all_own().unwrap();
+            assert!(records.is_empty() && warnings.len() == 1 && warnings[0].contains(says), "{warnings:?}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), text, "the file is left as it was");
+        }
+        // too big to read: refused, not read whole
+        fs::write(&file, vec![b'x'; crate::domain::own_tuning_record::MAX_BYTES as usize + 1]).unwrap();
+        assert!(store.load_own(&room).is_err());
+        let _ = fs::remove_dir_all(store.dir().unwrap());
     }
 
     #[test]

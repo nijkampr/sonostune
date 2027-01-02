@@ -738,7 +738,7 @@ pub(super) enum MoreCmd {
         yes: bool,
     },
 
-    /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning, or listen while you run Trueplay. Changes nothing
+    /// Room tuning (experimental): keep a copy of what the speaker reports for its Trueplay tuning, listen while you run Trueplay, or send a tuning of your own. Only send and remove change a speaker
     Tuning {
         #[command(subcommand)]
         action: TuningCmd,
@@ -864,6 +864,26 @@ pub(super) enum TuningCmd {
         #[arg(long = "for", value_name = "TIME")]
         for_a_while: Option<String>,
     },
+    /// Send a room tuning of your own (a text file of filters, see docs/own-tuning.md) to the speakers of the room (experimental). It replaces the Trueplay tuning, which can't be read back. Asks first
+    Send {
+        /// The text file with the tuning
+        #[arg(conflicts_with = "number", required_unless_present = "number")]
+        file: Option<PathBuf>,
+        /// Send one you sent before, by the number `tuning list` shows
+        #[arg(long, value_name = "NUMBER")]
+        number: Option<u32>,
+        /// Send without asking, for scripts
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Take the tuning off every speaker of the room (experimental). The Trueplay tuning that was there can't be read back. Asks first
+    Remove {
+        /// Remove without asking, for scripts
+        #[arg(long, short)]
+        yes: bool,
+    },
+    /// Show the tunings of your own that sonostune sent, by room. Asks no speaker
+    List,
 }
 
 // A minus sign stays a value in these, so our own message can explain it; "--room" is still the room.

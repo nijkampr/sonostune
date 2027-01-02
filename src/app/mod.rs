@@ -75,6 +75,7 @@ pub mod tray;
 pub mod tray_login;
 pub mod tuning;
 pub mod tuning_watch;
+pub mod own_tuning;
 pub mod upnp_off;
 pub mod version;
 pub mod mute;

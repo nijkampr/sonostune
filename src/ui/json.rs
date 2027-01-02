@@ -501,7 +501,7 @@ pub fn usage_error_with(clap_message: &str, advice: String) -> String {
 /// The commands `--json` refuses, by the name `not_for_json` in the command line gives them. This is the one list:
 /// the refusal below, docs/scripts.md and a test that checks both are made from or against it.
 pub const REFUSED: &[&str] = &[
-    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "measure", "sub-helper", "spectrum", "auto", "alarm soft", "window", "tray", "service", "completions", "--for",
+    "play", "restore", "watch", "check --watch", "ceiling watch", "serve", "paths", "recover", "history record", "tuning", "tuning send", "tuning remove", "measure", "sub-helper", "spectrum", "auto", "alarm soft", "window", "tray", "service", "completions", "--for",
 ];
 
 /// `--json` on a command that keeps running or asks questions.
@@ -688,6 +688,208 @@ pub fn scene_run(r: &crate::app::scene::Report) -> String {
         asks: r.asks.as_deref().and_then(some),
         undoable: r.undoable(),
     })
+}
+
+#[derive(Serialize)]
+struct TuningSent {
+    ok: bool,
+    message: String,
+    room: String,
+    /// The number `tuning list` shows for it; `tuning send --number` sends it again.
+    number: u32,
+    name: String,
+    /// The speakers of the room that got it, by role.
+    speakers: Vec<String>,
+    /// The channels it has filters for, for example "L", "R", "SUB".
+    channels: Vec<String>,
+    /// False when the speakers have it but the record of it could not be written.
+    record_saved: bool,
+    /// What it replaced: "ours" (a tuning sonostune sent, with `replaced_number`) or "other" (a Trueplay tuning from the Sonos app, or none).
+    replaced: &'static str,
+    replaced_number: Option<u32>,
+}
+
+/// `tuning send`: what was sent and where the record of it is.
+pub fn tuning_sent(room: &str, r: &crate::app::own_tuning::Sent) -> String {
+    use crate::app::own_tuning::Replaces;
+    line(TuningSent {
+        ok: true,
+        message: r.text().trim().to_string(),
+        room: text(room),
+        number: r.number,
+        name: text(&r.name),
+        speakers: r.speakers.iter().map(|s| text(s)).collect(),
+        channels: r.channels.iter().map(|c| crate::domain::own_tuning::channel_text(*c)).collect(),
+        record_saved: r.record_saved,
+        replaced: match r.replaced {
+            Replaces::Ours { .. } => "ours",
+            Replaces::Other => "other",
+        },
+        replaced_number: match r.replaced {
+            Replaces::Ours { number, .. } => Some(number),
+            Replaces::Other => None,
+        },
+    })
+}
+
+/// The settings to put by hand when the rear distances could not be put back: "left-rear far" for each.
+fn rears_by_hand(rears: &crate::app::own_tuning::RearsBack) -> Vec<String> {
+    match rears {
+        crate::app::own_tuning::RearsBack::Lost(list) => list.iter().map(|(s, d)| format!("{} {}", s.name(), d.word())).collect(),
+        _ => Vec::new(),
+    }
+}
+
+fn rears_key(rears: &crate::app::own_tuning::RearsBack) -> &'static str {
+    use crate::app::own_tuning::RearsBack;
+    match rears {
+        RearsBack::NotNeeded => "not_needed",
+        RearsBack::Unchanged => "unchanged",
+        RearsBack::Restored => "restored",
+        RearsBack::Lost(_) => "lost",
+    }
+}
+
+#[derive(Serialize)]
+struct TuningSendFailed {
+    ok: bool,
+    message: String,
+    /// Where the speakers are now: "unchanged" (nothing was written), "previous" (the tuning from before was sent again, with `left_number`), "nothing" (removed from every speaker) or "unsure" (some speaker may still hold a tuning, see `unconfirmed`).
+    left: &'static str,
+    left_number: Option<u32>,
+    /// The roles of the speakers that did not confirm the removal.
+    unconfirmed: Vec<String>,
+    /// The distance of the rear speakers: "not_needed", "unchanged", "restored" or "lost". With "lost", `rears_by_hand` holds the settings to put back.
+    rears: &'static str,
+    rears_by_hand: Vec<String>,
+    record_saved: bool,
+    number: u32,
+}
+
+/// `tuning send` that did not finish: why, and where the speakers are now. Carried as an error, so the exit code is not 0.
+pub fn tuning_send_failed(r: &crate::app::own_tuning::SendFailed) -> String {
+    use crate::app::own_tuning::Left;
+    line(TuningSendFailed {
+        ok: false,
+        message: r.text().trim().to_string(),
+        left: match r.left {
+            Left::Unchanged => "unchanged",
+            Left::Previous(_) => "previous",
+            Left::Nothing => "nothing",
+            Left::Unsure => "unsure",
+        },
+        left_number: match r.left {
+            Left::Previous(n) => Some(n),
+            _ => None,
+        },
+        unconfirmed: r.removal.as_ref().map(|x| x.unconfirmed.iter().map(|s| text(s)).collect()).unwrap_or_default(),
+        rears: rears_key(&r.rears),
+        rears_by_hand: rears_by_hand(&r.rears),
+        record_saved: r.record_saved,
+        number: r.number,
+    })
+}
+
+#[derive(Serialize)]
+struct TuningRemoved {
+    ok: bool,
+    message: String,
+    /// True when every speaker said it took the tuning off and the room says it has none.
+    confirmed: bool,
+    cleared: usize,
+    of: usize,
+    unconfirmed: Vec<String>,
+    rears: &'static str,
+    rears_by_hand: Vec<String>,
+    record_saved: bool,
+}
+
+/// `tuning remove`.
+pub fn tuning_removed(r: &crate::app::own_tuning::Removed) -> String {
+    line(TuningRemoved {
+        ok: r.ok(),
+        message: r.text().trim().to_string(),
+        confirmed: r.removal.confirmed(),
+        cleared: r.removal.cleared,
+        of: r.removal.of,
+        unconfirmed: r.removal.unconfirmed.iter().map(|s| text(s)).collect(),
+        rears: rears_key(&r.removal.rears),
+        rears_by_hand: rears_by_hand(&r.removal.rears),
+        record_saved: r.record_saved,
+    })
+}
+
+#[derive(Serialize)]
+struct KeptTuning {
+    number: u32,
+    name: String,
+    /// When it was first kept, as an ISO time.
+    time: String,
+    channels: Vec<String>,
+    filters: usize,
+}
+
+#[derive(Serialize)]
+struct OwnRoom {
+    room: String,
+    /// What the room holds, as far as we know: "ours" (see `on_number`), "nothing" or "unknown".
+    on: &'static str,
+    on_number: Option<u32>,
+    /// "send" or "remove" when a run did not finish (a crash): the speakers may hold something else than `on` says. `pending_number` is the tuning being sent.
+    pending: Option<&'static str>,
+    pending_number: Option<u32>,
+    tunings: Vec<KeptTuning>,
+}
+
+#[derive(Serialize)]
+struct TuningList {
+    rooms: Vec<OwnRoom>,
+    /// A sentence for each record file that could not be read.
+    warnings: Vec<String>,
+}
+
+/// `tuning list`.
+pub fn tuning_list(l: &crate::app::own_tuning::Listed) -> String {
+    use crate::domain::own_tuning_record::{Doing, On};
+    let rooms = l
+        .records
+        .iter()
+        .map(|r| OwnRoom {
+            room: text(&r.room),
+            on: match r.on {
+                On::Ours { .. } => "ours",
+                On::Nothing => "nothing",
+                On::Unknown => "unknown",
+            },
+            on_number: match r.on {
+                On::Ours { number, .. } => Some(number),
+                _ => None,
+            },
+            pending: r.pending.map(|p| match p.doing {
+                Doing::Sending(_) => "send",
+                Doing::Removing => "remove",
+            }),
+            pending_number: match r.pending {
+                Some(p) => match p.doing {
+                    Doing::Sending(n) => Some(n),
+                    Doing::Removing => None,
+                },
+                None => None,
+            },
+            tunings: r
+                .kept
+                .iter()
+                .map(|k| KeptTuning {
+                    number: k.number,
+                    name: text(&k.tuning.name),
+                    time: crate::domain::tuning::iso(k.at),
+                    channels: k.tuning.channels().iter().map(|c| crate::domain::own_tuning::channel_text(*c)).collect(),
+                    filters: k.tuning.filters.values().map(Vec::len).sum(),
+                })
+                .collect(),
+        })
+        .collect();
+    line(TuningList { rooms, warnings: l.warnings.iter().map(|w| text(w)).collect() })
 }
 
 #[derive(Serialize)]

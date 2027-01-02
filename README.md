@@ -125,7 +125,7 @@ All of it is in [Troubleshooting](docs/troubleshooting.md).
 - [Scenes](docs/scenes.md): one name for rooms, volumes, a profile and a favourite
 - [Rules, timers and alarms](docs/rules-and-timers.md) and [The background service](docs/service.md)
 - [The small remote](docs/tray.md) in the menu bar or the tray
-- [Measuring](docs/measuring.md)
+- [Measuring](docs/measuring.md) and [Your own room tuning](docs/own-tuning.md) (experimental)
 - [Safety, backups and your files](docs/safety.md)
 - [Troubleshooting](docs/troubleshooting.md)
 - [Scripts and home automation](docs/scripts.md) (`--json` and the stream of changes)

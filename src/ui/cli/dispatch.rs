@@ -237,6 +237,9 @@ pub(super) fn run(cmd: Cmd, room: Option<&str>) -> R<()> {
             }
             TuningCmd::Watch { for_a_while } => watch_cmd(room, for_a_while.as_deref())?,
             TuningCmd::Show { file } => println!("{}", tuning::show(&store, &file)?),
+            TuningCmd::Send { file, number, yes } => println!("{}", send_cmd(room, file, number, yes, false)?.text),
+            TuningCmd::Remove { yes } => println!("{}", remove_cmd(room, yes, false)?.text),
+            TuningCmd::List => println!("{}", list_cmd(room, &store)?.text),
         },
         Cmd::Playback(PlaybackCmd::Fade { way, time, to }) => println!("{}", fade_cmd(room, way, &time, to, &store, false)?),
         Cmd::Playback(PlaybackCmd::Ceiling { level }) => match level.as_deref().map(str::trim) {

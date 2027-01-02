@@ -713,3 +713,32 @@ fn check_nerds_with_no_network_refuses_at_once_and_in_the_usual_shape() {
     assert_eq!(home.run(&["check", "--nerds", "--watch"]).status.code(), Some(2));
     assert_eq!(home.run(&["check", "--nerds", "--backup", "x.txt"]).status.code(), Some(2));
 }
+
+#[test]
+fn our_own_tuning_is_refused_without_yes_and_the_list_asks_no_speaker() {
+    let home = Home::new("own-tuning");
+    let v = failed(&home.run(&["--json", "tuning", "send", "some.txt"]), 1);
+    assert_eq!(v["error"]["code"], "not_for_json");
+    let v = failed(&home.run(&["--json", "tuning", "remove"]), 1);
+    assert_eq!(v["error"]["code"], "not_for_json");
+    // nothing sent yet, and a settings folder without a record works
+    let v = one_line(&home.run(&["--json", "tuning", "list"]));
+    assert_eq!((v["rooms"].clone(), v["warnings"].clone()), (serde_json::json!([]), serde_json::json!([])));
+    assert!(home.run(&["tuning", "list"]).status.success());
+}
+
+#[test]
+fn a_tuning_file_with_a_mistake_is_refused_before_any_speaker_is_asked() {
+    let home = Home::new("own-tuning-file");
+    let file = home.0.join("t.txt");
+    std::fs::write(&file, "name T\nL peak loud -3 1\n").unwrap();
+    let out = home.run(&["--json", "tuning", "send", file.to_str().unwrap(), "--yes"]);
+    let v = failed(&out, 1);
+    assert!(v["error"]["message"].as_str().unwrap().contains("Line 2"), "{v}");
+    // a file that is fine gets as far as looking for a speaker, which the no-network switch refuses
+    std::fs::write(&file, "name T\nL peak 400 -3 1\n").unwrap();
+    let out = home.run(&["--json", "tuning", "send", file.to_str().unwrap(), "--yes"]);
+    let v = failed(&out, 1);
+    assert_eq!(v["error"]["code"], "speaker_said_no", "{v}");
+    assert!(std::fs::read_dir(home.0.join("own-tunings")).is_err(), "nothing was written: no record without a send");
+}

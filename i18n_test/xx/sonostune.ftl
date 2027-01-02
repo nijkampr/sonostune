@@ -2548,7 +2548,7 @@ tuning-part = { $part ->
    *[mode] xx: the mode
   }
 
-tuning-part-none = xx: none of the ID, coefficients or mode
+tuning-warn-none-reported = xx: The speaker reported none of the ID, coefficients or mode.
 
 # { $has } and { $lacks } are lists of parts, each with its article, for example "the ID and the mode".
 tuning-warn-incomplete = xx: The speaker reported { $has }, but not { $lacks }. A copy without all three is incomplete.
@@ -7715,3 +7715,146 @@ window-check-nerds = xx: Stats for nerds
 window-check-nerds-working = xx: Looking at the speakers. This takes about ten seconds.
 # Shown when the stats could not be made.
 window-check-nerds-failed = xx: We could not get the stats. Make sure the speakers are on and on the same network, then try again.
+# { $max } is a whole number of kilobytes.
+own-file-too-big = xx: This tuning file is too big. It can be at most { $max } KB. Cut it down and try again.
+# { $line } is a line number.
+own-line-name-twice = xx: Line { $line }: the name is given twice. Keep one "name" line.
+# { $line } is a line number.
+own-line-name-empty = xx: Line { $line }: the name is empty. Write a name after "name", for example: name Evening
+# { $line } is a line number. { $max } is a whole number of characters.
+own-line-name-long = xx: Line { $line }: the name is too long. It can be at most { $max } characters.
+# { $line } is a line number. { $count } is how many words the line has. The line should have five.
+own-line-fields = xx: Line { $line }: a filter line has five words: channel, type, frequency, dB and Q, for example: L peak 125 -1.5 1.4. This line has { $count }.
+# { $line } is a line number. { $word } is what the file says. { $names } is a list of the channel names.
+own-line-channel = xx: Line { $line }: "{ $word }" is not a channel. Use one of { $names }.
+# { $line } is a line number. { $word } is what the file says. { $kinds } is a list of the filter types.
+own-line-kind = xx: Line { $line }: "{ $word }" is not a filter type. Use one of { $kinds }.
+# { $line } is a line number. { $channel } is a channel name like L. { $max } is a whole number.
+own-line-too-many = xx: Line { $line }: channel { $channel } has more than { $max } filters. Remove some.
+# { $field } is hz, db or q. Said in the middle of a line error.
+own-field = { $field ->
+    [hz] xx: the frequency
+    [db] xx: the dB value
+   *[q] xx: the Q value
+  }
+# { $line } is a line number. { $field } is made with own-field. { $word } is what the file says.
+own-line-number = xx: Line { $line }: { $field } is "{ $word }", which is not a plain number. Write digits with a dot, like 125 or -1.5.
+# { $line } is a line number. { $field } is made with own-field. { $word } is what the file says. { $min } and { $max } are numbers.
+own-line-range = xx: Line { $line }: { $field } is "{ $word }", which is out of range. Use a number from { $min } to { $max }.
+# { $channel } is a number the speakers do not use.
+own-bad-channel-number = xx: Channel number { $channel } is not one the speakers use.
+# { $channel } is a channel name like L. { $count } and { $max } are whole numbers.
+own-too-many = xx: Channel { $channel } has { $count } filters. A channel takes at most { $max }.
+# { $channel } is a channel name like L. The others are the numbers of the filter.
+own-filter-range = xx: A filter on channel { $channel } (frequency { $hz }, dB { $db }, Q { $q }) is not a usable number. Check the file.
+# { $channel } is a channel name like L. { $hz } is a frequency.
+own-unstable = xx: The filter at { $hz } Hz on channel { $channel } would not be stable. Change its numbers.
+# { $channel } is a channel name like L. { $db } is the loudest the filters make it, in dB. { $max } is the most allowed.
+own-boost = xx: The filters on channel { $channel } make it up to { $db } dB louder than it is, at the most. More than { $max } dB is not allowed, because the speaker could clip. Lower the boosts or cut elsewhere.
+own-wire-shape = xx: The tuning does not fit the message the speakers take. Nothing was sent.
+# { $size } and { $max } are whole numbers of bytes.
+own-wire-too-big = xx: The message to the speakers would be { $size } bytes. The most they take is { $max }. Use fewer filters. Nothing was sent.
+own-wire-garbled = xx: A speaker gave an answer we could not read.
+own-line-not-home = xx: This speaker is not on your home network, so it is not called.
+own-line-no-answer = xx: The speaker did not answer in time. Check that it is on and on the same network, then try again.
+# { $status } is a number like 404.
+own-line-http = xx: The speaker said no (code { $status }).
+own-line-too-big = xx: The speaker's answer was bigger than we read, so it was thrown away.
+own-line-said-error = xx: The speaker said it could not do it.
+# { $status } is a number the speaker gave.
+own-line-status = xx: The speaker did not take it (status { $status }).
+# { $folder } is a folder name. { $number } is a line number.
+own-store-bad-line = xx: The record of tunings in { $folder } is damaged at line { $number }. It is left as it is. Move the file away to start a new record.
+# { $folder } is a folder name.
+own-store-newer = xx: The record of tunings in { $folder } is from a newer sonostune. It is left as it is. Update sonostune to use it.
+# { $folder } is a folder name. { $why } is the reason.
+own-store-cant-read = xx: The record of tunings in { $folder } could not be read: { $why }.
+own-store-too-big = xx: The record of tunings is too big to keep. Nothing more is kept.
+own-refuse-pair = xx: This room is a stereo pair. Sending a tuning to a pair is not supported. Nothing was changed.
+own-refuse-part = xx: This speaker is only a part of a room (a sub, a surround or the second half of a pair). Use the room's main speaker. Nothing was changed.
+own-refuse-unknown = xx: We could not tell which speakers make up this room, so nothing was sent. Nothing was changed.
+# { $why } is the reason.
+own-layout-failed = xx: We could not read which speakers make up this room: { $why }. Nothing was changed.
+# { $channel } is a channel name like SUB.
+own-channel-missing = xx: The tuning has filters for { $channel }, but no speaker in this room has that channel. Nothing was changed.
+# { $number } is a whole number.
+own-no-such-number = xx: There is no tuning number { $number } for this room. Run { $command } to see the numbers.
+# { $speaker } is a role like the sub. { $why } is the reason.
+own-config-failed = xx: We could not ask { $speaker } about its channels: { $why }. Nothing was changed.
+# { $speaker } is a role like the sub.
+own-config-mismatch = xx: { $speaker } described its channels in a way we do not expect. Nothing was changed.
+# { $why } is the reason.
+own-rears-unreadable = xx: We could not read the distance of the rear speakers first: { $why }. Nothing was changed.
+# { $why } is the reason.
+own-record-first = xx: We could not write down what we are about to do ({ $why }), so we did not start. Nothing was changed.
+# { $name } is the name of the tuning. { $number } is its number. { $speakers } is a list of speakers.
+own-sent = xx: Sent "{ $name }" (number { $number }) to { $speakers }. Trueplay is on with it.
+own-record-not-saved = xx: We could not write down that this was sent, so `tuning list` may not show it.
+own-left-unchanged = xx: Nothing was written to the speakers. They hold what they held.
+# { $number } is the number of the tuning that was on before.
+own-left-previous = xx: The tuning that was on before (number { $number }) is sent again, so the speakers are as they were.
+own-left-nothing = xx: The tuning is taken off every speaker, and they said so. The Trueplay tuning that was there is gone: run Trueplay in the Sonos app to make a new one.
+# { $speakers } is a list of speakers. { $command } is a command to type. Keep it exactly as it is.
+own-left-unsure = xx: We could not be sure the tuning is gone from { $speakers }. Run { $command } to try again.
+own-resend-failed = xx: Sending the tuning from before again did not work either, so it was removed instead.
+own-rears-restored = xx: The distance of the rear speakers is put back as it was.
+# { $commands } is a list of commands to type. Keep them exactly as they are.
+own-rears-lost = xx: We could not put the distance of the rear speakers back. Set it again with { $commands }.
+own-bug = xx: Something went wrong inside sonostune. The speakers are put right first.
+own-stopped = xx: Stopped before it was done.
+# { $why } is the reason.
+own-step-switch = xx: Trueplay could not be switched: { $why }.
+# { $speaker } is a role like the sub. { $why } is the reason.
+own-step-apply = xx: { $speaker } did not take the tuning: { $why }.
+# { $speakers } is a list of speakers.
+own-step-not-on = xx: { $speakers } did not say Trueplay is on with the new tuning in time.
+own-removed = xx: The tuning is taken off every speaker, and they said so. The Trueplay tuning that was there is gone: run Trueplay in the Sonos app to make a new one.
+# { $speakers } is a list of speakers. { $command } is a command to type. Keep it exactly as it is.
+own-remove-unsure = xx: We could not be sure the tuning is gone from { $speakers }. Run { $command } to try again.
+# { $done } of { $of } are whole numbers.
+own-remove-count = xx: { $done } of { $of } speakers said they cleared it.
+# { $room } is a room name. { $command } is a command to type.
+own-list-none-in-room = xx: No tuning of ours was sent to { $room } yet. Try { $command }.
+# { $command } is a command to type.
+own-list-empty = xx: No tuning of ours was sent yet. Try { $command }.
+# { $room } is a room name.
+own-list-room = xx: { $room }
+# { $number } is the number, { $name } the name and { $when } the date and time of the tuning on the speakers.
+own-list-on-ours = xx: On the speakers now: number { $number }, "{ $name }", sent { $when }.
+own-list-on-nothing = xx: On the speakers now: no tuning.
+own-list-on-unknown = xx: On the speakers now: we do not know. It may be a Trueplay tuning from the Sonos app.
+# { $number } is the number of the tuning. { $when } is a date and time. { $command } is a command to type.
+own-list-pending-send = xx: A send of number { $number } from { $when } did not finish. The speakers may hold something else than the line above says. Run { $command } to start clean.
+# { $when } is a date and time. { $command } is a command to type.
+own-list-pending-remove = xx: A removal from { $when } did not finish. Run { $command } to finish it.
+# { $number } is the number, { $name } the name, { $when } the date and time it was kept, { $channels } a list of channel names and { $count } how many filters it has.
+own-list-item = xx: Number { $number }: "{ $name }", kept { $when }, { $channels }, { $count ->
+    [one] { $count } filter
+   *[other] { $count } filters
+  }
+own-list-nothing-kept = xx: No tuning is kept for this room.
+# { $file } is a file name. { $why } is the reason.
+own-cli-cant-read = xx: We could not read { $file }: { $why }. Check the name and try again.
+own-cli-not-text = xx: it is not a text file
+own-cli-stopping = xx: Stopping. The speakers are put right first, so wait a moment.
+own-cli-still-going = xx: Still putting the speakers right. It cannot be cut short. Wait a moment.
+# { $why } is the reason.
+own-cli-no-ctrlc = xx: We could not listen for Ctrl-C ({ $why }), so nothing was changed.
+# { $command } is a command to type.
+own-cli-file-or-number = xx: Give a file or a number, for example: { $command }
+# { $room } is a room name. { $number } is the number and { $name } the name of the tuning of ours that is on now.
+own-warn-replaces-ours = xx: This replaces the tuning on { $room }: number { $number }, "{ $name }". It is kept, so you can send it again. Trueplay in the Sonos app overwrites it. This is experimental.
+# { $room } is a room name.
+own-warn-replaces-other = xx: This replaces the Trueplay tuning on { $room }, if it has one. That tuning can't be read back, so it is lost. To get one again, run Trueplay in the Sonos app. This is experimental.
+# { $room } is a room name. { $number } is the number and { $name } the name of the tuning of ours that is on now.
+own-warn-removes-ours = xx: This takes the tuning off { $room }: number { $number }, "{ $name }". It is kept, so you can send it again. The speakers are then without a tuning until you send one or run Trueplay in the Sonos app.
+# { $room } is a room name.
+own-warn-removes-other = xx: This takes every tuning off { $room }, also a Trueplay tuning from the Sonos app. That tuning can't be read back, so it is lost. To get one again, run Trueplay in the Sonos app.
+# { $name } is the name of the tuning.
+own-ask-send = xx: Send "{ $name }"? [y/N]
+own-ask-remove = xx: Take the tuning off? [y/N]
+own-cancelled = xx: Cancelled. Nothing was changed.
+# { $room } is a room name.
+own-cli-sending = xx: Sending to { $room }. This can take up to half a minute. Ctrl-C stops it and puts the speakers right.
+# { $room } is a room name.
+own-cli-removing = xx: Taking the tuning off { $room }. This can take up to half a minute.

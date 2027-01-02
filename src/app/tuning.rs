@@ -83,8 +83,12 @@ pub fn save(speaker: &dyn RoomTuning, events: &dyn Events, store: &dyn TuningSto
         if !lacks.is_empty() {
             // the parts are keys (ID, coefficients, mode), each said by its own message
             let part = |k: &&str| msg!("tuning-part", part = k.to_string());
-            let said = if has.is_empty() { msg!("tuning-part-none") } else { crate::i18n::list_and(&has.iter().map(part).collect::<Vec<_>>()) };
-            warnings.push(msg!("tuning-warn-incomplete", has = said, lacks = crate::i18n::list_or(&lacks.iter().map(part).collect::<Vec<_>>())));
+            if has.is_empty() {
+                warnings.push(msg!("tuning-warn-none-reported"));
+            } else {
+                let said = crate::i18n::list_and(&has.iter().map(part).collect::<Vec<_>>());
+                warnings.push(msg!("tuning-warn-incomplete", has = said, lacks = crate::i18n::list_or(&lacks.iter().map(part).collect::<Vec<_>>())));
+            }
         }
     }
     if !skipped.is_empty() {
@@ -250,7 +254,8 @@ mod tests {
         let only_flags = "<RoomCalibrationEnabled val=\"1\"/>";
         let (events, store) = (events_with(&notice(only_flags)), MemStore::default());
         let saved = save(&speaker, &events, &store, 1, QUICK).unwrap();
-        assert!(saved.warnings[0].contains("none of the ID, coefficients or mode"), "{:?}", saved.warnings);
+        assert_eq!(saved.warnings[0], "The speaker reported none of the ID, coefficients or mode.");
+        assert!(!saved.warnings[0].contains("but not"), "{:?}", saved.warnings);
     }
 
     #[test]

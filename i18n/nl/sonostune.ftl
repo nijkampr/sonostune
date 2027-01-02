@@ -2548,7 +2548,7 @@ tuning-part = { $part ->
    *[mode] de stand
   }
 
-tuning-part-none = geen van het ID, de coëfficiënten of de stand
+tuning-warn-none-reported = De speaker meldde geen van het ID, de coëfficiënten of de stand.
 
 # { $has } and { $lacks } are lists of parts, each with its article, for example "the ID and the mode".
 tuning-warn-incomplete = De speaker meldde { $has }, maar niet { $lacks }. Een kopie zonder alle drie is onvolledig.
@@ -7794,3 +7794,146 @@ window-check-nerds = Statistieken voor nerds
 window-check-nerds-working = De speakers worden bekeken. Dit duurt ongeveer tien seconden.
 # Shown when the stats could not be made.
 window-check-nerds-failed = We konden de statistieken niet ophalen. Zorg dat de speakers aanstaan en op hetzelfde netwerk zitten en probeer het opnieuw.
+# { $max } is a whole number of kilobytes.
+own-file-too-big = Dit afstemmingsbestand is te groot. Het mag hoogstens { $max } KB zijn. Maak het kleiner en probeer het opnieuw.
+# { $line } is a line number.
+own-line-name-twice = Regel { $line }: de naam staat twee keer. Laat één regel "name" staan.
+# { $line } is a line number.
+own-line-name-empty = Regel { $line }: de naam is leeg. Schrijf een naam na "name", bijvoorbeeld: name Avond
+# { $line } is a line number. { $max } is a whole number of characters.
+own-line-name-long = Regel { $line }: de naam is te lang. Hij mag hoogstens { $max } tekens hebben.
+# { $line } is a line number. { $count } is how many words the line has. The line should have five.
+own-line-fields = Regel { $line }: een filterregel heeft vijf woorden: kanaal, soort, frequentie, dB en Q, bijvoorbeeld: L peak 125 -1.5 1.4. Deze regel heeft er { $count }.
+# { $line } is a line number. { $word } is what the file says. { $names } is a list of the channel names.
+own-line-channel = Regel { $line }: "{ $word }" is geen kanaal. Gebruik er een van { $names }.
+# { $line } is a line number. { $word } is what the file says. { $kinds } is a list of the filter types.
+own-line-kind = Regel { $line }: "{ $word }" is geen filtersoort. Gebruik er een van { $kinds }.
+# { $line } is a line number. { $channel } is a channel name like L. { $max } is a whole number.
+own-line-too-many = Regel { $line }: kanaal { $channel } heeft meer dan { $max } filters. Haal er een paar weg.
+# { $field } is hz, db or q. Said in the middle of a line error.
+own-field = { $field ->
+    [hz] de frequentie
+    [db] de dB-waarde
+   *[q] de Q-waarde
+  }
+# { $line } is a line number. { $field } is made with own-field. { $word } is what the file says.
+own-line-number = Regel { $line }: { $field } is "{ $word }", en dat is geen gewoon getal. Schrijf cijfers met een punt, zoals 125 of -1.5.
+# { $line } is a line number. { $field } is made with own-field. { $word } is what the file says. { $min } and { $max } are numbers.
+own-line-range = Regel { $line }: { $field } is "{ $word }", en dat valt buiten het bereik. Gebruik een getal van { $min } tot { $max }.
+# { $channel } is a number the speakers do not use.
+own-bad-channel-number = Kanaalnummer { $channel } wordt niet door de speakers gebruikt.
+# { $channel } is a channel name like L. { $count } and { $max } are whole numbers.
+own-too-many = Kanaal { $channel } heeft { $count } filters. Een kanaal neemt er hoogstens { $max }.
+# { $channel } is a channel name like L. The others are the numbers of the filter.
+own-filter-range = Een filter op kanaal { $channel } (frequentie { $hz }, dB { $db }, Q { $q }) is geen bruikbaar getal. Controleer het bestand.
+# { $channel } is a channel name like L. { $hz } is a frequency.
+own-unstable = Het filter op { $hz } Hz van kanaal { $channel } zou niet stabiel zijn. Pas de getallen aan.
+# { $channel } is a channel name like L. { $db } is the loudest the filters make it, in dB. { $max } is the most allowed.
+own-boost = De filters op kanaal { $channel } maken het op het hoogst { $db } dB luider dan het is. Meer dan { $max } dB mag niet, want de speaker kan gaan vervormen. Verlaag de versterking of verlaag elders.
+own-wire-shape = De afstemming past niet in het bericht dat de speakers aannemen. Er is niets verstuurd.
+# { $size } and { $max } are whole numbers of bytes.
+own-wire-too-big = Het bericht aan de speakers zou { $size } bytes zijn. Meer dan { $max } nemen ze niet aan. Gebruik minder filters. Er is niets verstuurd.
+own-wire-garbled = Een speaker gaf een antwoord dat we niet konden lezen.
+own-line-not-home = Deze speaker zit niet op je thuisnetwerk, dus hij wordt niet aangeroepen.
+own-line-no-answer = De speaker antwoordde niet op tijd. Controleer of hij aanstaat en op hetzelfde netwerk zit en probeer het opnieuw.
+# { $status } is a number like 404.
+own-line-http = De speaker zei nee (code { $status }).
+own-line-too-big = Het antwoord van de speaker was groter dan we lezen, dus het is weggegooid.
+own-line-said-error = De speaker zei dat hij het niet kon.
+# { $status } is a number the speaker gave.
+own-line-status = De speaker nam het niet aan (status { $status }).
+# { $folder } is a folder name. { $number } is a line number.
+own-store-bad-line = Het overzicht van afstemmingen in { $folder } is beschadigd bij regel { $number }. Het blijft zoals het is. Verplaats het bestand om een nieuw overzicht te beginnen.
+# { $folder } is a folder name.
+own-store-newer = Het overzicht van afstemmingen in { $folder } komt van een nieuwere sonostune. Het blijft zoals het is. Werk sonostune bij om het te gebruiken.
+# { $folder } is a folder name. { $why } is the reason.
+own-store-cant-read = Het overzicht van afstemmingen in { $folder } kon niet worden gelezen: { $why }.
+own-store-too-big = Het overzicht van afstemmingen is te groot om te bewaren. Er wordt niets meer bewaard.
+own-refuse-pair = Deze kamer is een stereopaar. Een afstemming naar een paar sturen kan niet. Er is niets veranderd.
+own-refuse-part = Deze speaker is maar een deel van een kamer (een sub, een surround of de tweede helft van een paar). Gebruik de hoofdspeaker van de kamer. Er is niets veranderd.
+own-refuse-unknown = We konden niet zien welke speakers bij deze kamer horen, dus er is niets verstuurd. Er is niets veranderd.
+# { $why } is the reason.
+own-layout-failed = We konden niet lezen welke speakers bij deze kamer horen: { $why }. Er is niets veranderd.
+# { $channel } is a channel name like SUB.
+own-channel-missing = De afstemming heeft filters voor { $channel }, maar geen enkele speaker in deze kamer heeft dat kanaal. Er is niets veranderd.
+# { $number } is a whole number.
+own-no-such-number = Er is geen afstemming met nummer { $number } voor deze kamer. Draai { $command } om de nummers te zien.
+# { $speaker } is a role like the sub. { $why } is the reason.
+own-config-failed = We konden { $speaker } niet naar zijn kanalen vragen: { $why }. Er is niets veranderd.
+# { $speaker } is a role like the sub.
+own-config-mismatch = { $speaker } beschreef zijn kanalen op een manier die we niet verwachten. Er is niets veranderd.
+# { $why } is the reason.
+own-rears-unreadable = We konden eerst de afstand van de achterspeakers niet lezen: { $why }. Er is niets veranderd.
+# { $why } is the reason.
+own-record-first = We konden niet opschrijven wat we gaan doen ({ $why }), dus we zijn niet begonnen. Er is niets veranderd.
+# { $name } is the name of the tuning. { $number } is its number. { $speakers } is a list of speakers.
+own-sent = "{ $name }" (nummer { $number }) is naar { $speakers } gestuurd. Trueplay staat ermee aan.
+own-record-not-saved = We konden niet opschrijven dat dit is gestuurd, dus `tuning list` laat het misschien niet zien.
+own-left-unchanged = Er is niets naar de speakers geschreven. Ze hebben wat ze hadden.
+# { $number } is the number of the tuning that was on before.
+own-left-previous = De afstemming die eerst aanstond (nummer { $number }) is opnieuw gestuurd, dus de speakers zijn zoals ze waren.
+own-left-nothing = De afstemming is van elke speaker gehaald en ze zeiden dat ook. De Trueplay-afstemming die er was is weg: draai Trueplay in de Sonos-app voor een nieuwe.
+# { $speakers } is a list of speakers. { $command } is a command to type. Keep it exactly as it is.
+own-left-unsure = We weten niet zeker of de afstemming weg is van { $speakers }. Draai { $command } om het opnieuw te proberen.
+own-resend-failed = De afstemming van eerst opnieuw sturen lukte ook niet, dus is die in plaats daarvan weggehaald.
+own-rears-restored = De afstand van de achterspeakers is teruggezet zoals hij was.
+# { $commands } is a list of commands to type. Keep them exactly as they are.
+own-rears-lost = We konden de afstand van de achterspeakers niet terugzetten. Zet hem opnieuw met { $commands }.
+own-bug = Er ging iets mis in sonostune. De speakers worden eerst in orde gebracht.
+own-stopped = Gestopt voordat het klaar was.
+# { $why } is the reason.
+own-step-switch = Trueplay kon niet worden omgezet: { $why }.
+# { $speaker } is a role like the sub. { $why } is the reason.
+own-step-apply = { $speaker } nam de afstemming niet aan: { $why }.
+# { $speakers } is a list of speakers.
+own-step-not-on = { $speakers } meldde niet op tijd dat Trueplay met de nieuwe afstemming aanstaat.
+own-removed = De afstemming is van elke speaker gehaald en ze zeiden dat ook. De Trueplay-afstemming die er was is weg: draai Trueplay in de Sonos-app voor een nieuwe.
+# { $speakers } is a list of speakers. { $command } is a command to type. Keep it exactly as it is.
+own-remove-unsure = We weten niet zeker of de afstemming weg is van { $speakers }. Draai { $command } om het opnieuw te proberen.
+# { $done } of { $of } are whole numbers.
+own-remove-count = { $done } van { $of } speakers zeiden dat ze het hadden gewist.
+# { $room } is a room name. { $command } is a command to type.
+own-list-none-in-room = Er is nog geen afstemming van ons naar { $room } gestuurd. Probeer { $command }.
+# { $command } is a command to type.
+own-list-empty = Er is nog geen afstemming van ons gestuurd. Probeer { $command }.
+# { $room } is a room name.
+own-list-room = { $room }
+# { $number } is the number, { $name } the name and { $when } the date and time of the tuning on the speakers.
+own-list-on-ours = Nu op de speakers: nummer { $number }, "{ $name }", gestuurd op { $when }.
+own-list-on-nothing = Nu op de speakers: geen afstemming.
+own-list-on-unknown = Nu op de speakers: dat weten we niet. Het kan een Trueplay-afstemming uit de Sonos-app zijn.
+# { $number } is the number of the tuning. { $when } is a date and time. { $command } is a command to type.
+own-list-pending-send = Een verzending van nummer { $number } van { $when } is niet afgemaakt. De speakers kunnen iets anders hebben dan de regel hierboven zegt. Draai { $command } om schoon te beginnen.
+# { $when } is a date and time. { $command } is a command to type.
+own-list-pending-remove = Een verwijdering van { $when } is niet afgemaakt. Draai { $command } om het af te maken.
+# { $number } is the number, { $name } the name, { $when } the date and time it was kept, { $channels } a list of channel names and { $count } how many filters it has.
+own-list-item = Nummer { $number }: "{ $name }", bewaard op { $when }, { $channels }, { $count ->
+    [one] { $count } filter
+   *[other] { $count } filters
+  }
+own-list-nothing-kept = Er is geen afstemming bewaard voor deze kamer.
+# { $file } is a file name. { $why } is the reason.
+own-cli-cant-read = We konden { $file } niet lezen: { $why }. Controleer de naam en probeer het opnieuw.
+own-cli-not-text = het is geen tekstbestand
+own-cli-stopping = Stoppen. De speakers worden eerst in orde gebracht, dus wacht even.
+own-cli-still-going = We brengen de speakers nog in orde. Dat kan niet worden afgebroken. Wacht even.
+# { $why } is the reason.
+own-cli-no-ctrlc = We konden niet op Ctrl-C letten ({ $why }), dus er is niets veranderd.
+# { $command } is a command to type.
+own-cli-file-or-number = Geef een bestand of een nummer, bijvoorbeeld: { $command }
+# { $room } is a room name. { $number } is the number and { $name } the name of the tuning of ours that is on now.
+own-warn-replaces-ours = Dit vervangt de afstemming op { $room }: nummer { $number }, "{ $name }". Die blijft bewaard, dus je kunt hem opnieuw sturen. Trueplay in de Sonos-app overschrijft hem. Dit is experimenteel.
+# { $room } is a room name.
+own-warn-replaces-other = Dit vervangt de Trueplay-afstemming op { $room }, als er een is. Die afstemming kan niet worden teruggelezen, dus hij is weg. Draai Trueplay in de Sonos-app voor een nieuwe. Dit is experimenteel.
+# { $room } is a room name. { $number } is the number and { $name } the name of the tuning of ours that is on now.
+own-warn-removes-ours = Dit haalt de afstemming van { $room } af: nummer { $number }, "{ $name }". Die blijft bewaard, dus je kunt hem opnieuw sturen. De speakers hebben dan geen afstemming tot je er een stuurt of Trueplay in de Sonos-app draait.
+# { $room } is a room name.
+own-warn-removes-other = Dit haalt elke afstemming van { $room } af, ook een Trueplay-afstemming uit de Sonos-app. Die afstemming kan niet worden teruggelezen, dus hij is weg. Draai Trueplay in de Sonos-app voor een nieuwe.
+# { $name } is the name of the tuning.
+own-ask-send = "{ $name }" sturen? [y/N]
+own-ask-remove = De afstemming eraf halen? [y/N]
+own-cancelled = Geannuleerd. Er is niets veranderd.
+# { $room } is a room name.
+own-cli-sending = Sturen naar { $room }. Dit kan tot een halve minuut duren. Ctrl-C stopt het en brengt de speakers in orde.
+# { $room } is a room name.
+own-cli-removing = De afstemming van { $room } afhalen. Dit kan tot een halve minuut duren.

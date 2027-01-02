@@ -588,6 +588,7 @@ struct Kept {
     scene_undo: Option<crate::domain::scene::Step>,
     notes: BTreeMap<String, Note>,
     clock: ClockFile,
+    own: BTreeMap<String, crate::domain::own_tuning_record::Record>,
 }
 
 /// What the demo keeps between steps: the undo step, saved profiles and so on. In memory only, so nothing reaches
@@ -1325,5 +1326,86 @@ mod tests {
         // this test process never enters the demo (tests/demo.rs does, in its own process)
         assert!(!active());
         assert!(refuse().is_ok());
+    }
+}
+
+impl crate::app::ports::OwnTunings for MemoryStore {
+    fn load_own(&self, room: &Player) -> R<crate::domain::own_tuning_record::Record> {
+        Ok(self.kept().own.get(&room.uuid).cloned().unwrap_or_else(|| crate::domain::own_tuning_record::Record::new(&room.room)))
+    }
+
+    fn save_own(&self, room: &Player, record: &crate::domain::own_tuning_record::Record) -> R<()> {
+        self.kept().own.insert(room.uuid.clone(), record.clone());
+        Ok(())
+    }
+
+    fn all_own(&self) -> R<(Vec<crate::domain::own_tuning_record::Record>, Vec<String>)> {
+        Ok((self.kept().own.values().cloned().collect(), Vec::new()))
+    }
+}
+
+/// The made-up room's speaker as a tuning line: one speaker with a left, a right, a centre and a sub channel. It holds a tuning in memory
+/// and nothing is sent anywhere.
+#[derive(Default)]
+pub struct DemoLine {
+    held: AtomicBool,
+    on: AtomicBool,
+}
+
+impl DemoLine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn unit() -> crate::app::ports::Unit {
+        crate::app::ports::Unit { role: crate::domain::tuning::Role::Main, address: "192.0.2.10".into(), uuid: "RINCON_DEMO000000001400".into() }
+    }
+}
+
+impl crate::app::ports::TuningLine for DemoLine {
+    fn room(&self) -> &Player {
+        static ROOM: OnceLock<Player> = OnceLock::new();
+        ROOM.get_or_init(player)
+    }
+
+    fn layout(&self) -> R<crate::app::ports::Layout> {
+        Ok(crate::app::ports::Layout { units: vec![Self::unit()], unfit: None })
+    }
+
+    fn device_config(&self, _: &crate::app::ports::Unit) -> R<crate::domain::tuning_wire::DeviceConfig> {
+        use crate::domain::tuning_wire::{ChannelConfig, DeviceConfig};
+        Ok(DeviceConfig { channels: [1, 2, 3, 4].iter().map(|c| ChannelConfig { channel: *c, rate: 44100 }).collect(), biquads: 16 })
+    }
+
+    fn apply(&self, _: &crate::app::ports::Unit, _: &[u8]) -> R<()> {
+        self.held.store(true, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn clear(&self, _: &crate::app::ports::Unit) -> R<()> {
+        self.held.store(false, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn status(&self, _: &crate::app::ports::Unit) -> Option<crate::domain::nerds::Tuned> {
+        use crate::domain::nerds::Tuned;
+        Some(match (self.held.load(Ordering::SeqCst), self.on.load(Ordering::SeqCst)) {
+            (true, true) => Tuned::On,
+            (true, false) => Tuned::Off,
+            (false, _) => Tuned::Unavailable,
+        })
+    }
+
+    fn switch(&self, on: bool) -> R<()> {
+        self.on.store(on, Ordering::SeqCst);
+        Ok(())
+    }
+
+    fn rears(&self) -> R<crate::app::ports::Rears> {
+        Ok(crate::app::ports::Rears::default())
+    }
+
+    fn set_rear(&self, _: Setting, _: crate::domain::setting::Distance) -> R<()> {
+        Ok(())
     }
 }

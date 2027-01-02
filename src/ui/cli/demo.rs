@@ -286,6 +286,27 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
             }
             library_flow(&src, server, path, id, search, play, add, yes, &put_on)?;
         }
+        Cmd::More(MoreCmd::Tuning { action }) if matches!(action, TuningCmd::Send { .. } | TuningCmd::Remove { .. } | TuningCmd::List) => {
+            // the made-up room holds the tuning in memory; the waits are the real ones, but the made-up speaker answers at once
+            let line = crate::adapters::demo::DemoLine::new();
+            let done = match action {
+                TuningCmd::Send { file, number, yes } => {
+                    let source = match (file, number) {
+                        (Some(path), None) => crate::app::own_tuning::Source::New(read_tuning(&path)?),
+                        (None, Some(n)) => crate::app::own_tuning::Source::Number(n),
+                        _ => return Err(not_here()),
+                    };
+                    send_with(&line, store, source, yes, json, &mut std::io::stdin().lock(), std::io::stdin().is_terminal(), &|| Ok(Arc::new(AtomicBool::new(false))))?
+                }
+                TuningCmd::Remove { yes } => remove_with(&line, store, yes, json, &mut std::io::stdin().lock(), std::io::stdin().is_terminal(), &|| Ok(Arc::new(AtomicBool::new(false))))?,
+                _ => list_cmd(None, store)?,
+            };
+            if json {
+                say_line(&mark_json(&done.json));
+            } else {
+                println!("{}", done.text);
+            }
+        }
         Cmd::More(MoreCmd::Scene { cmd }) => {
             use crate::app::scene as sc;
             // the made-up room is its own speaker for every call a scene makes
