@@ -4041,6 +4041,8 @@ pub struct FakeLine {
     pub clear_moves_rears: AtomicBool,
     /// The status reads as nothing known.
     pub status_unknown: AtomicBool,
+    /// The next this many status reads say "off", as if the speakers were slow to change.
+    pub status_lag: std::sync::atomic::AtomicUsize,
     /// The rate and the number of biquads every speaker says it takes.
     pub config: Mutex<(u32, u32)>,
     /// The layout the room answers with, instead of its four speakers.
@@ -4067,6 +4069,7 @@ impl FakeLine {
             rears: Mutex::new(super::ports::Rears { left: Some(Distance::Far), right: Some(Distance::Far) }),
             clear_moves_rears: AtomicBool::new(true),
             status_unknown: AtomicBool::new(false),
+            status_lag: std::sync::atomic::AtomicUsize::new(0),
             config: Mutex::new((44100, 16)),
             layout_units: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
@@ -4183,6 +4186,10 @@ impl super::ports::TuningLine for FakeLine {
         self.enter(self.label("status", unit)).ok()?;
         if self.status_unknown.load(Ordering::SeqCst) {
             return None;
+        }
+        if self.status_lag.load(Ordering::SeqCst) > 0 {
+            self.status_lag.fetch_sub(1, Ordering::SeqCst);
+            return Some(Tuned::Off);
         }
         let all = self.held.lock().unwrap().iter().all(|h| h.is_some());
         Some(match (all, self.on.load(Ordering::SeqCst)) {

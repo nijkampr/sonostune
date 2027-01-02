@@ -7870,5 +7870,17 @@ own-remove-unsure-all = Every speaker took the order to remove the tuning, but t
 # { $command } is a command to type. Keep it exactly as it is.
 own-left-unchanged-off = Nothing was written to the speakers, but Trueplay was switched off and we could not switch it on again. It may be off now. Run { $command } to switch it on.
 # { $command } is a command to type. Keep it exactly as it is.
-own-left-unchanged-unknown = Nothing was written to the speakers. The speaker did not say whether Trueplay was on before, so we left it alone. If it was on and is off now, run { $command }.
+own-left-unchanged-unknown = Nothing was written to the speakers. The speaker did not say whether Trueplay was on before, and the send may have switched it off. We did not switch it on again. If it is off now and was on before, run { $command }.
 own-cli-remove-stopping = Ctrl-C does not stop a removal halfway, because that would leave the speakers in a mess. It finishes first. Wait a moment.
+# { $command } is a command to type. Keep it exactly as it is.
+own-trueplay-now-on = Trueplay is on now, and it was off before. To switch it off, run { $command }.
+# { $command } is a command to type. Keep it exactly as it is.
+own-trueplay-now-on-unknown = Trueplay is on now. The speaker did not say whether it was on before. If it was off, run { $command } to switch it off.
+# { $command } is a command to type. Keep it exactly as it is.
+own-trueplay-now-off = Trueplay is off now, and it was on before. To switch it on, run { $command }.
+# { $command } is a command to type. Keep it exactly as it is.
+own-trueplay-now-off-unknown = Trueplay is off now. The speaker did not say whether it was on before. If it was on, run { $command } to switch it on.
+# { $on } and { $off } are commands to type. Keep them exactly as they are.
+own-trueplay-unsure = We could not tell what Trueplay is set to now. To set it as you want it, run { $on } or { $off }.
+# { $why } is the reason the record could not be read, as a sentence.
+own-record-unread = We could not read the record of what was sent here, so the removal goes on without it and the record is left as it is. { $why }

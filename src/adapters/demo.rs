@@ -957,6 +957,10 @@ impl crate::app::ports::OwnTunings for MemoryStore {
     fn all_own(&self) -> R<(Vec<crate::domain::own_tuning_record::Record>, Vec<String>)> {
         Ok((self.kept().own.values().cloned().collect(), Vec::new()))
     }
+
+    fn lasts(&self) -> bool {
+        false
+    }
 }
 
 /// The made-up room's speaker as a tuning line: one speaker with a left, a right, a centre and a sub channel. It holds a tuning in memory

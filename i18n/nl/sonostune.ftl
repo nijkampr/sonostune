@@ -7944,5 +7944,17 @@ own-remove-unsure-all = Elke speaker nam de opdracht aan om de afstemming te ver
 # { $command } is a command to type. Keep it exactly as it is.
 own-left-unchanged-off = Er is niets naar de speakers geschreven, maar Trueplay is uitgezet en we konden het niet weer aanzetten. Het staat misschien uit. Draai { $command } om het aan te zetten.
 # { $command } is a command to type. Keep it exactly as it is.
-own-left-unchanged-unknown = Er is niets naar de speakers geschreven. De speaker meldde niet of Trueplay eerst aanstond, dus we hebben het met rust gelaten. Als het aanstond en nu uit is, draai dan { $command }.
+own-left-unchanged-unknown = Er is niets naar de speakers geschreven. De speaker meldde niet of Trueplay eerst aanstond, en de verzending kan het hebben uitgezet. We hebben het niet weer aangezet. Als het nu uit is en eerst aanstond, draai dan { $command }.
 own-cli-remove-stopping = Ctrl-C stopt een verwijdering niet halverwege, want dan blijven de speakers in de war achter. Het wordt eerst afgemaakt. Wacht even.
+# { $command } is a command to type. Keep it exactly as it is.
+own-trueplay-now-on = Trueplay staat nu aan, en stond eerst uit. Om het uit te zetten, draai { $command }.
+# { $command } is a command to type. Keep it exactly as it is.
+own-trueplay-now-on-unknown = Trueplay staat nu aan. De speaker meldde niet of het eerst aanstond. Stond het uit, draai dan { $command } om het uit te zetten.
+# { $command } is a command to type. Keep it exactly as it is.
+own-trueplay-now-off = Trueplay staat nu uit, en stond eerst aan. Om het aan te zetten, draai { $command }.
+# { $command } is a command to type. Keep it exactly as it is.
+own-trueplay-now-off-unknown = Trueplay staat nu uit. De speaker meldde niet of het eerst aanstond. Stond het aan, draai dan { $command } om het aan te zetten.
+# { $on } and { $off } are commands to type. Keep them exactly as they are.
+own-trueplay-unsure = We konden niet zien waar Trueplay nu op staat. Om het te zetten zoals je het wilt, draai { $on } of { $off }.
+# { $why } is the reason the record could not be read, as a sentence.
+own-record-unread = We konden het overzicht van afstemmingen niet lezen, dus de verwijdering gaat door zonder en het overzicht blijft zoals het is. { $why }

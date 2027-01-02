@@ -1953,6 +1953,41 @@ mod own_tuning {
     }
 
     #[test]
+    fn in_the_demo_nothing_is_kept_and_the_json_says_so() {
+        use crate::adapters::demo::{DemoLine, MemoryStore};
+        let (line, store) = (DemoLine::new(), MemoryStore::new());
+        let done = send_with(&line, &store, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        assert_eq!((v["ok"].clone(), v["record_saved"].clone()), (true.into(), false.into()), "{}", done.json);
+        // the person's text does not call it a failure to write
+        assert!(!done.text.contains("could not write down"), "{}", done.text);
+        let done = remove_with(&line, &store, true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        assert_eq!(v["record_saved"], false, "{}", done.json);
+        // a record that lasts says so
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        let done = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&done.json).unwrap()["record_saved"], true);
+    }
+
+    #[test]
+    fn json_says_where_trueplay_ended_and_when_the_record_could_not_be_read() {
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.hold_something(true);
+        line.fail_always("apply sub");
+        let e = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+        assert_eq!(v["trueplay"], "off_now");
+        assert!(v["message"].as_str().unwrap().contains("sonostune trueplay on"), "{}", v["message"]);
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.hold_something(true);
+        records.damaged.store(true, Ordering::SeqCst);
+        let done = remove_with(&line, &records, true, true, &mut "".as_bytes(), false, &stop).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+        assert_eq!((v["ok"].clone(), v["record_unread"].clone(), v["record_saved"].clone()), (true.into(), true.into(), false.into()), "{}", done.json);
+    }
+
+    #[test]
     fn json_names_speakers_by_fixed_words_also_in_dutch() {
         crate::i18n::tests::in_language("nl", || {
             let (line, records) = (FakeLine::new(), MemOwn::default());

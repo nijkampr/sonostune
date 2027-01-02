@@ -702,7 +702,7 @@ struct TuningSent {
     speakers: Vec<String>,
     /// The channels it has filters for, for example "L", "R", "SUB".
     channels: Vec<String>,
-    /// False when the speakers have it but the record of it could not be written.
+    /// False when the speakers have it but the record of it could not be written, or when the record is not kept after the program ends (`--demo`).
     record_saved: bool,
     /// What it replaced: "ours" (a tuning sonostune sent, with `replaced_number`) or "other" (a Trueplay tuning from the Sonos app, or none).
     replaced: &'static str,
@@ -720,7 +720,7 @@ pub fn tuning_sent(room: &str, r: &crate::app::own_tuning::Sent) -> String {
         name: text(&r.name),
         speakers: r.roles.clone(),
         channels: r.channels.iter().map(|c| crate::domain::own_tuning::channel_text(*c)).collect(),
-        record_saved: r.record_saved,
+        record_saved: r.record_saved && r.record_lasts,
         replaced: match r.replaced {
             Replaces::Ours { .. } => "ours",
             Replaces::Other => "other",
@@ -759,7 +759,7 @@ struct TuningSendFailed {
     left_number: Option<u32>,
     /// The roles of the speakers that did not confirm the removal, by their fixed words.
     unconfirmed: Vec<String>,
-    /// When nothing was written: "as_it_was", "may_be_off" (Trueplay was on, and could not be switched on again) or "unknown" (the speaker did not say whether it was on, so it was left alone). Otherwise "as_it_was".
+    /// What Trueplay is now, against before: "as_it_was", "may_be_off" (nothing was written; it was on and could not be switched on again), "unknown" (the speaker did not say whether it was on before and the send may have switched it off, or it could not be read after a clean-up), "on_now" (it ends on, and was off or not known before) or "off_now" (it ends off, and was on or not known before).
     trueplay: &'static str,
     /// The distance of the rear speakers: "not_needed", "unchanged", "restored" or "lost". With "lost", `rears_by_hand` holds the settings to put back.
     rears: &'static str,
@@ -789,10 +789,12 @@ pub fn tuning_send_failed(r: &crate::app::own_tuning::SendFailed) -> String {
             crate::app::own_tuning::Trueplay::AsItWas => "as_it_was",
             crate::app::own_tuning::Trueplay::MayBeOff => "may_be_off",
             crate::app::own_tuning::Trueplay::Unknown => "unknown",
+            crate::app::own_tuning::Trueplay::NowOn { .. } => "on_now",
+            crate::app::own_tuning::Trueplay::NowOff { .. } => "off_now",
         },
         rears: rears_key(&r.rears),
         rears_by_hand: rears_by_hand(&r.rears),
-        record_saved: r.record_saved,
+        record_saved: r.record_saved && r.record_lasts,
         number: r.number,
     })
 }
@@ -809,6 +811,8 @@ struct TuningRemoved {
     rears: &'static str,
     rears_by_hand: Vec<String>,
     record_saved: bool,
+    /// True when the record could not be read: the removal went on without it and the file was left as it was.
+    record_unread: bool,
 }
 
 /// `tuning remove`.
@@ -822,7 +826,8 @@ pub fn tuning_removed(r: &crate::app::own_tuning::Removed) -> String {
         unconfirmed: r.removal.unconfirmed_roles.clone(),
         rears: rears_key(&r.removal.rears),
         rears_by_hand: rears_by_hand(&r.removal.rears),
-        record_saved: r.record_saved,
+        record_saved: r.record_saved && r.record_lasts,
+        record_unread: r.record_unread.is_some(),
     })
 }
 

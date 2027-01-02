@@ -1,6 +1,6 @@
 //! The messages a speaker takes for a room tuning, as bytes: the envelope, the tuning itself, and the answers. Pure: the bytes
-//! are made and read here, and nothing is sent. The layout is the one wildheathen described in issue #271 and that was tried on
-//! real speakers (protocol buffers: a field number and a type, then the value).
+//! are made and read here, and nothing is sent. The layout is the one wildheathen described in issue #271, and that his own tool
+//! sent to his real speakers (protocol buffers: a field number and a type, then the value). Our commands have not run on a real speaker yet.
 //!
 //! An answer from a speaker is read strictly and with limits: a field that runs past the end, a number that never ends, a type
 //! we don't know or too many fields is an error that says the answer could not be read. What the speaker sent is never shown.

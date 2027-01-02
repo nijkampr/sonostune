@@ -126,6 +126,9 @@ pub(super) fn remove_with(line: &dyn TuningLine, records: &dyn OwnTunings, yes: 
     let room = clean_text(&prepared.room.room);
     if !json {
         println!("{}", warning_remove(&prepared.replaces, &room));
+        if let Some(why) = &prepared.record_unread {
+            println!("{}", msg!("own-record-unread", why = why.as_str()));
+        }
     }
     if !yes && !ask_from(&msg!("own-ask-remove"), terminal && !json, input)? {
         return Ok(Done { text: msg!("own-cancelled"), json: json::ok(&msg!("own-cancelled")) });

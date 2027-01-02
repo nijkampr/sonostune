@@ -2,14 +2,14 @@
 
 Trueplay makes a tuning from a measurement and writes it into the speakers. Sonos gives you no way to read it back. `sonostune tuning send` does the other thing: it writes a tuning that you made yourself, a list of filters per channel, into the speakers of one room. `tuning remove` takes it off again, and `tuning list` shows what was sent.
 
-**This is experimental.** It was tried on an Arc Ultra with a Sub 4 and two Era 300s, and by wildheathen on an Arc with a Sub Mini and two Era 100 SL. Nothing is known about other set-ups. Read the risks below first.
+**This is experimental, and the commands have not been run on a real speaker yet.** They have only run against made-up speakers. The messages they send are the same ones that a test script of ours sent to an Arc Ultra with a Sub 4 and two Era 300s, and that wildheathen's own tool sent to an Arc with a Sub Mini and two Era 100 SL. Nothing is known about other set-ups. Read the risks below first.
 
 ## The risks
 
 - **The Trueplay tuning on the speakers is lost, and can't be read back.** Sending replaces it. Removing deletes it. To get one again, run Trueplay in the Sonos app. sonostune asks before it does either, and says so.
 - **Trueplay in the Sonos app overwrites a tuning you sent.** So does a new tune from the phone. Your file is kept, so you can send it again.
-- **Removing changes the distance of the rear speakers.** The speakers move both rear distances from "far" to "middle" when a tuning is cleared. sonostune reads them first, puts them back and reads them again. If that fails it says which settings to set by hand.
-- **A send that stops halfway is put right.** If a send fails, is stopped with Ctrl-C or goes wrong inside sonostune, and you sent a tuning before, that one is sent again. Otherwise the tuning is taken off every speaker of the room. The answer says plainly where the speakers are, also when the clean-up itself fails. A clean-up is never cut short by a second Ctrl-C. A removal is never stopped halfway at all: Ctrl-C says so, and it finishes first. If the send stops before anything was written, Trueplay is switched on again. If that fails, or the speaker did not say whether Trueplay was on, the answer says so and gives the command.
+- **Removing changes the distance of the rear speakers.** The speakers move both rear distances from "far" to "middle" when a tuning is cleared. sonostune reads them right before the first change, puts them back and reads them again. If that fails it says which settings to set by hand. If they can't be read just before the change, nothing is changed.
+- **A send that stops halfway is put right.** If a send fails, is stopped with Ctrl-C or goes wrong inside sonostune, and you sent a tuning before, that one is sent again. Otherwise the tuning is taken off every speaker of the room. The answer says plainly where the speakers are, also when the clean-up itself fails. A clean-up is never cut short by a second Ctrl-C. A removal is never stopped halfway at all: Ctrl-C says so, and it finishes first. If the send stops before anything was written, Trueplay is switched on again. If that fails, or the speaker did not say whether Trueplay was on, the answer says so and gives the command. If something was written and Trueplay ends on or off in a way that differs from before, the answer says that too, with the command that switches it.
 - **A room that is a stereo pair is refused**, and so is a speaker that is only part of a room (a sub, a surround). So is a set sonostune can't read the layout of. Nothing is changed then.
 - It talks to each speaker over the newer local connection (port 1443). It only calls the address of a speaker on your home network, never shows the answer and never saves it.
 
@@ -53,14 +53,14 @@ sonostune tuning list                 what was sent, by room
 ## What a send does, in order
 
 1. It reads the record of the room and your file, and asks each speaker of the room which channels it has. If anything is missing or does not match, it stops here. Nothing has been written.
-2. It reads the rear distances.
+2. It reads the rear distances (and reads them again right before the first change, in case they changed while it waited for your answer).
 3. It asks you (unless `--yes`).
 4. It writes a note that a send is under way, switches Trueplay off, gives each speaker its tuning, switches Trueplay on and waits until every speaker says it is on.
 5. It writes what the room holds now.
 
 ## The record
 
-sonostune keeps a record for each room in the `own-tunings` folder of your settings folder: the number of each tuning, its name, when it was kept, its filters, and the tuning that is on the speakers now. The file is private to you and is replaced whole, so a crash never leaves half a file. A record that still says a send is under way (a crash) shows in `tuning list` with the way out. A settings folder from before this version has no record, and works as it did. A record that is damaged or from a newer sonostune is named and left alone.
+sonostune keeps a record for each room in the `own-tunings` folder of your settings folder: the number of each tuning, its name, when it was kept, its filters, and the tuning that is on the speakers now. The file is private to you and is replaced whole, so a crash never leaves half a file. A record that still says a send is under way (a crash) shows in `tuning list` with the way out. A settings folder from before this version has no record, and works as it did. A record that is damaged or from a newer sonostune is named and left alone: `tuning send` refuses it, and `tuning remove` goes on without it, says that the record could not be read, and never writes to it. A removal or a send that is not confirmed leaves a note in the record, so `tuning list` shows it and gives the way out. With `--demo` the record lives in memory only, so `--json` says `record_saved: false`.
 
 It keeps the 100 most recent tunings. The one on the speakers is never dropped.
 

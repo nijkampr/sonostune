@@ -778,6 +778,10 @@ pub trait OwnTunings: Send + Sync {
     fn save_own(&self, room: &Player, record: &crate::domain::own_tuning_record::Record) -> R<()>;
     /// Every record there is, and a sentence for each file that could not be read.
     fn all_own(&self) -> R<(Vec<crate::domain::own_tuning_record::Record>, Vec<String>)>;
+    /// Whether what is saved is still there after the program ends. The demo keeps it in memory only.
+    fn lasts(&self) -> bool {
+        true
+    }
 }
 
 /// What a web server says about a link, from its answer's headers.
