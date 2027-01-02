@@ -266,6 +266,7 @@ impl Tuning {
                 if !finite || !inside(f.hz, HZ_RANGE) || !inside(f.db, DB_RANGE) || !inside(f.q, Q_RANGE) {
                     return Err(msg!("own-filter-range", channel = name, hz = f.hz.to_string(), db = f.db.to_string(), q = f.q.to_string()).into());
                 }
+                // a second guard: the ranges above already keep the filters stable, and this catches what they would miss
                 if !f.biquad().stable() {
                     return Err(msg!("own-unstable", channel = name, hz = f.hz.to_string()).into());
                 }

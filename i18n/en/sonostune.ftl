@@ -7860,6 +7860,15 @@ own-ask-send = Send "{ $name }"? [y/N]
 own-ask-remove = Take the tuning off? [y/N]
 own-cancelled = Cancelled. Nothing was changed.
 # { $room } is a room name.
-own-cli-sending = Sending to { $room }. This can take up to half a minute. Ctrl-C stops it and puts the speakers right.
+own-cli-sending = Sending to { $room }. This usually takes under a minute. If a speaker does not answer it can take several minutes. Ctrl-C stops it and puts the speakers right.
 # { $room } is a room name.
-own-cli-removing = Taking the tuning off { $room }. This can take up to half a minute.
+own-cli-removing = Taking the tuning off { $room }. This usually takes under a minute. If a speaker does not answer it can take several minutes.
+# { $command } is a command to type. Keep it exactly as it is.
+own-left-unsure-all = Every speaker took the order to remove the tuning, but the room did not say it has none now. We could not be sure it is gone. Run { $command } to try again.
+# { $command } is a command to type. Keep it exactly as it is.
+own-remove-unsure-all = Every speaker took the order to remove the tuning, but the room did not say it has none now. We could not be sure it is gone. Run { $command } to try again.
+# { $command } is a command to type. Keep it exactly as it is.
+own-left-unchanged-off = Nothing was written to the speakers, but Trueplay was switched off and we could not switch it on again. It may be off now. Run { $command } to switch it on.
+# { $command } is a command to type. Keep it exactly as it is.
+own-left-unchanged-unknown = Nothing was written to the speakers. The speaker did not say whether Trueplay was on before, so we left it alone. If it was on and is off now, run { $command }.
+own-cli-remove-stopping = Ctrl-C does not stop a removal halfway, because that would leave the speakers in a mess. It finishes first. Wait a moment.

@@ -105,7 +105,8 @@ pub struct Prepared {
     /// The tuning that was on before, ready to be sent again (its number, its ID, its messages).
     previous: Option<Previous>,
     rears: Rears,
-    was_on: bool,
+    /// Whether Trueplay was on before, and None when the speaker did not say.
+    was_on: Option<bool>,
 }
 
 /// A speaker's words made safe to show: no address, no unit id.
@@ -202,7 +203,7 @@ pub fn prepare(run: &Run, source: Source) -> R<Prepared> {
         _ => (Replaces::Other, None),
     };
     let rears = run.line.rears().map_err(|e| E::from(msg!("own-rears-unreadable", why = plain(&e.to_string()))))?;
-    let was_on = run.line.status(&units[0]) == Some(Tuned::On);
+    let was_on = run.line.status(&units[0]).map(|s| s == Tuned::On);
     Ok(Prepared { room, tuning, replaces, units, existing, record, id, plan, previous, rears, was_on })
 }
 
@@ -239,11 +240,11 @@ pub struct Removal {
     pub of: usize,
     /// Every speaker said, when asked, that it has no tuning it can use.
     pub gone: bool,
-    /// Trueplay could not be switched off first. It does not stop the removal.
-    pub switch_failed: bool,
     pub rears: RearsBack,
-    /// The speakers that did not confirm, by role.
+    /// The speakers that did not confirm, by role, as a person reads them.
     pub unconfirmed: Vec<String>,
+    /// The same speakers by the fixed word of their role, for `--json`.
+    pub unconfirmed_roles: Vec<String>,
 }
 
 impl Removal {
@@ -303,8 +304,9 @@ fn put_rears_back(run: &Run, before: &Rears) -> RearsBack {
 /// Switch Trueplay off and clear every speaker, each on its own so one that fails does not skip another. Then put the rear
 /// speakers' distance back. Never stops because of a stop signal.
 fn take_out(run: &Run, units: &[Unit], rears: &Rears) -> Removal {
-    let switch_failed = run.line.switch(false).is_err();
-    let mut unconfirmed = Vec::new();
+    // a switch that fails changes nothing here: the result is decided by the clears and by what the speakers say after
+    let _ = run.line.switch(false);
+    let (mut unconfirmed, mut unconfirmed_roles) = (Vec::new(), Vec::new());
     let mut cleared = 0;
     for unit in units {
         let mut done = false;
@@ -321,11 +323,12 @@ fn take_out(run: &Run, units: &[Unit], rears: &Rears) -> Removal {
             cleared += 1;
         } else {
             unconfirmed.push(unit_name(unit));
+            unconfirmed_roles.push(unit.role.key());
         }
     }
     let gone = wait_for(run, units, Tuned::Unavailable, false).is_ok();
     let rears = put_rears_back(run, rears);
-    Removal { cleared, of: units.len(), gone, switch_failed, rears, unconfirmed }
+    Removal { cleared, of: units.len(), gone, rears, unconfirmed, unconfirmed_roles }
 }
 
 /// What a finished send did.
@@ -335,6 +338,8 @@ pub struct Sent {
     pub name: String,
     pub id: String,
     pub speakers: Vec<String>,
+    /// The same speakers by the fixed word of their role, for `--json`.
+    pub roles: Vec<String>,
     pub channels: Vec<u32>,
     pub record_saved: bool,
     pub replaced: Replaces,
@@ -350,6 +355,17 @@ impl Sent {
     }
 }
 
+/// What is known about the Trueplay switch when a send stopped before anything was written.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Trueplay {
+    /// As it was, or not a question (something was written, and the clean-up says where the speakers are).
+    AsItWas,
+    /// It was on, was switched off for the send, and could not be switched on again.
+    MayBeOff,
+    /// The speaker did not say whether it was on, so it was left alone.
+    Unknown,
+}
+
 /// A send that did not finish: why, and where the speakers are now.
 #[derive(Clone, Debug)]
 pub struct SendFailed {
@@ -362,16 +378,25 @@ pub struct SendFailed {
     pub number: u32,
     /// A send again of the tuning from before was tried and failed.
     pub resend_failed: bool,
+    pub trueplay: Trueplay,
 }
 
 impl SendFailed {
     pub fn text(&self) -> String {
         let mut lines = vec![self.why.clone()];
         lines.push(match &self.left {
-            Left::Unchanged => msg!("own-left-unchanged"),
+            Left::Unchanged => match self.trueplay {
+                Trueplay::AsItWas => msg!("own-left-unchanged"),
+                Trueplay::MayBeOff => msg!("own-left-unchanged-off", command = "sonostune trueplay on"),
+                Trueplay::Unknown => msg!("own-left-unchanged-unknown", command = "sonostune trueplay on"),
+            },
             Left::Previous(n) => msg!("own-left-previous", number = i64::from(*n)),
             Left::Nothing => msg!("own-left-nothing"),
-            Left::Unsure => msg!("own-left-unsure", speakers = list_and(&self.removal.as_ref().map(|r| r.unconfirmed.clone()).unwrap_or_default()), command = "sonostune tuning remove"),
+            Left::Unsure => match self.removal.as_ref().map(|r| r.unconfirmed.clone()).filter(|u| !u.is_empty()) {
+                Some(speakers) => msg!("own-left-unsure", speakers = list_and(&speakers), command = "sonostune tuning remove"),
+                // every speaker took the clear, and the room did not say it has no tuning now
+                None => msg!("own-left-unsure-all", command = "sonostune tuning remove"),
+            },
         });
         if self.resend_failed {
             lines.push(msg!("own-resend-failed"));
@@ -467,6 +492,7 @@ impl Prepared {
             name: self.tuning.name.clone(),
             id: self.id.clone(),
             speakers: self.units.iter().map(unit_name).collect(),
+            roles: self.units.iter().map(|u| u.role.key()).collect(),
             channels: self.tuning.channels(),
             record_saved,
             replaced: self.replaces.clone(),
@@ -475,14 +501,20 @@ impl Prepared {
 
     /// Put the speakers right after a send that did not finish, and write down what they hold.
     fn clean_up(mut self, run: &Run, number: u32, why: String, touched: bool, before: Record) -> SendFailed {
-        let mut failed = SendFailed { why, left: Left::Unchanged, removal: None, rears: RearsBack::NotNeeded, record_saved: true, number, resend_failed: false };
+        let mut failed = SendFailed { why, left: Left::Unchanged, removal: None, rears: RearsBack::NotNeeded, record_saved: true, number, resend_failed: false, trueplay: Trueplay::AsItWas };
         // the record as it was; a new number stays in it, so the tuning can be sent again
         self.record.on = before.on.clone();
         self.record.pending = before.pending;
         if !touched {
-            // nothing was given to a speaker: only Trueplay may have been switched off
-            if self.was_on {
-                let _ = run.line.switch(true);
+            // nothing was given to a speaker: only Trueplay may have been switched off, and a note from an earlier crash still holds
+            match self.was_on {
+                Some(true) => {
+                    if run.line.switch(true).is_err() {
+                        failed.trueplay = Trueplay::MayBeOff;
+                    }
+                }
+                Some(false) => {}
+                None => failed.trueplay = Trueplay::Unknown,
             }
         } else {
             let mut put_back = None;
@@ -502,6 +534,9 @@ impl Prepared {
                     let removal = take_out(run, &self.units, &self.rears);
                     failed.left = if removal.confirmed() { Left::Nothing } else { Left::Unsure };
                     self.record.on = if removal.confirmed() { On::Nothing } else { On::Unknown };
+                    if removal.confirmed() {
+                        self.record.pending = None;
+                    }
                     failed.rears = removal.rears.clone();
                     failed.removal = Some(removal);
                 }
@@ -601,7 +636,13 @@ impl Removed {
 
     pub fn text(&self) -> String {
         let r = &self.removal;
-        let mut lines = vec![if r.confirmed() { msg!("own-removed") } else { msg!("own-remove-unsure", speakers = list_and(&r.unconfirmed), command = "sonostune tuning remove") }];
+        let mut lines = vec![if r.confirmed() {
+            msg!("own-removed")
+        } else if r.unconfirmed.is_empty() {
+            msg!("own-remove-unsure-all", command = "sonostune tuning remove")
+        } else {
+            msg!("own-remove-unsure", speakers = list_and(&r.unconfirmed), command = "sonostune tuning remove")
+        }];
         if r.confirmed() || r.cleared < r.of || !r.gone {
             // when the removal did not confirm, say how far it got
             if !r.confirmed() {
@@ -669,6 +710,7 @@ mod tests {
     use super::*;
     use crate::app::fakes::{FakeLine, MemOwn};
     use crate::domain::own_tuning_record::Doing;
+    use crate::domain::tuning::Role;
     use std::sync::atomic::AtomicBool;
     use std::sync::Arc;
 
@@ -711,6 +753,13 @@ mod tests {
 
     fn failed(e: &E) -> &SendFailed {
         e.downcast_ref::<SendFailed>().unwrap_or_else(|| panic!("not a SendFailed: {e}"))
+    }
+
+    /// The room answers with its speakers, one of them with another role.
+    fn set_role(rig: &Rig, at: usize, role: Role) {
+        let mut units = rig.line.units.clone();
+        units[at].role = role;
+        rig.line.layout_units.lock().unwrap().replace(units);
     }
 
     const ROLES: [&str; 4] = ["main", "sub", "left-rear", "right-rear"];
@@ -773,6 +822,19 @@ mod tests {
                 t.filters.insert(1, vec![crate::domain::own_tuning::Filter { kind: crate::domain::own_tuning::Kind::Peak, hz: 400.0, db: 6.0, q: 1.0 }]);
                 t
             }),
+            ("rate not 44100", Box::new(|r: &Rig| r.line.config.lock().unwrap().0 = 48000), tuning("T")),
+            ("not 16 biquads", Box::new(|r: &Rig| r.line.config.lock().unwrap().1 = 15), tuning("T")),
+            ("17 biquads", Box::new(|r: &Rig| r.line.config.lock().unwrap().1 = 17), tuning("T")),
+            ("too many channels", Box::new(|r: &Rig| r.line.channels.lock().unwrap()[1] = (1..=17).collect()), tuning("T")),
+            ("the first unit is not the main one", Box::new(|r: &Rig| {
+                r.line.layout_units.lock().unwrap().replace(r.line.units.iter().rev().cloned().collect());
+            }), tuning("T")),
+            ("an unknown part", Box::new(|r: &Rig| set_role(r, 2, Role::Other(1))), tuning("T")),
+            ("a left speaker of a pair", Box::new(|r: &Rig| set_role(r, 2, Role::Left)), tuning("T")),
+            ("a right speaker of a pair", Box::new(|r: &Rig| set_role(r, 3, Role::Right)), tuning("T")),
+            ("no units", Box::new(|r: &Rig| {
+                r.line.layout_units.lock().unwrap().replace(Vec::new());
+            }), tuning("T")),
             ("rears unreadable", Box::new(|r: &Rig| r.line.fail_always("rears")), tuning("T")),
             ("record damaged", Box::new(|r: &Rig| r.records.damaged.store(true, Ordering::SeqCst)), tuning("T")),
             ("record can't be written first", Box::new(|r: &Rig| *r.records.fail_after.lock().unwrap() = Some(0)), tuning("T")),
@@ -787,6 +849,23 @@ mod tests {
             assert!(rig.line.is_on(), "{what}: Trueplay was changed");
             assert!(rig.line.held().iter().all(|h| h == &Some(vec![1])), "{what}: a speaker was changed");
             assert!(rig.records.saves.lock().unwrap().is_empty(), "{what}: the record was written");
+        }
+    }
+
+    #[test]
+    fn a_speaker_we_cannot_work_with_is_refused_by_the_check_on_its_own_answer() {
+        // the wire code refuses some of these too, so the wording shows which check did it
+        type Spoil = Box<dyn Fn(&Rig)>;
+        let spoilers: Vec<(&str, Spoil)> = vec![
+            ("rate", Box::new(|r: &Rig| r.line.config.lock().unwrap().0 = 48000)),
+            ("biquads", Box::new(|r: &Rig| r.line.config.lock().unwrap().1 = 15)),
+            ("channels", Box::new(|r: &Rig| r.line.channels.lock().unwrap()[1] = (1..=17).collect())),
+        ];
+        for (what, spoil) in spoilers {
+            let rig = Rig::new();
+            spoil(&rig);
+            let err = rig.send(tuning("T")).err().unwrap();
+            assert!(err.to_string().contains("described its channels"), "{what}: {err}");
         }
     }
 
@@ -1146,5 +1225,142 @@ mod tests {
         let err = rig.send(tuning("T")).err().unwrap();
         let text = err.to_string();
         assert!(!text.contains("192.0.2") && !text.contains("RINCON"), "{text}");
+    }
+
+    #[test]
+    fn a_removal_the_room_does_not_confirm_is_not_called_done_though_every_clear_worked() {
+        // every speaker takes the clear, and the status never says "unavailable"
+        let rig = Rig::new();
+        rig.send(tuning("T")).unwrap();
+        rig.line.status_unknown.store(true, Ordering::SeqCst);
+        let removed = prepare_removal(&rig.run()).unwrap().go(&rig.run()).unwrap();
+        assert_eq!((removed.removal.cleared, removed.removal.of), (4, 4));
+        assert!(removed.removal.unconfirmed.is_empty());
+        assert!(!removed.removal.confirmed() && !removed.ok());
+        assert_eq!(rig.record().on, On::Unknown);
+        // the sentence is whole, with no empty list of speakers in it
+        let text = removed.text();
+        assert!(text.contains("did not say it has none") && text.contains("sonostune tuning remove"), "{text}");
+        assert!(!text.contains("from .") && !text.contains("from  "), "{text}");
+        // the same in a send that fails
+        let rig = Rig::new();
+        rig.line.status_unknown.store(true, Ordering::SeqCst);
+        rig.line.fail_always("apply sub");
+        let err = rig.send(tuning("T")).err().unwrap();
+        let f = failed(&err);
+        assert_eq!(f.left, Left::Unsure);
+        assert!(f.removal.as_ref().unwrap().unconfirmed.is_empty());
+        assert!(f.text().contains("did not say it has none") && !f.text().contains("from ."), "{}", f.text());
+        assert_eq!(rig.record().on, On::Unknown);
+    }
+
+    #[test]
+    fn an_earlier_note_that_a_send_did_not_finish_goes_when_the_speakers_are_known_again() {
+        use crate::domain::own_tuning_record::Pending;
+        let note = |rig: &Rig| {
+            let mut record = rig.records.get(rig.line.room()).unwrap_or_else(|| Record::new("Living Room"));
+            record.pending = Some(Pending { doing: Doing::Sending(1), at: NOW - 10 });
+            rig.records.save_own(rig.line.room(), &record).unwrap();
+        };
+        // a confirmed removal after a failed send
+        let rig = Rig::new();
+        note(&rig);
+        rig.line.fail_always("apply sub");
+        let err = rig.send(tuning("T")).err().unwrap();
+        assert_eq!(failed(&err).left, Left::Nothing);
+        assert_eq!(rig.record().pending, None, "the speakers are known to hold nothing");
+        // a removal that is not confirmed keeps the doubt
+        let rig = Rig::new();
+        note(&rig);
+        rig.line.fail_always("apply sub");
+        rig.line.fail_always("clear main");
+        let err = rig.send(tuning("T")).err().unwrap();
+        assert_eq!(failed(&err).left, Left::Unsure);
+        assert_eq!(rig.record().on, On::Unknown);
+        // nothing was written: the note is still true
+        let rig = Rig::new();
+        note(&rig);
+        rig.line.hold_something(true);
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        rig.line.on_call(move |call| {
+            if call == "switch off" {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        let run = Run { stop: &stop, ..rig.run() };
+        let err = prepare(&run, Source::New(tuning("T"))).unwrap().go(&run).err().unwrap();
+        assert_eq!(failed(&err).left, Left::Unchanged);
+        assert_eq!(rig.record().pending.map(|p| p.doing), Some(Doing::Sending(1)));
+    }
+
+    #[test]
+    fn the_note_goes_when_the_tuning_from_before_is_sent_again() {
+        let rig = Rig::new();
+        rig.send(tuning("First")).unwrap();
+        // (the tuning from before is only sent again when no note from an earlier crash is there, so the note cannot survive this)
+        rig.line.fail("apply sub", 1);
+        let err = rig.send(tuning("Second")).err().unwrap();
+        assert_eq!(failed(&err).left, Left::Previous(1));
+        assert_eq!(rig.record().pending, None);
+    }
+
+    fn stop_at_switch_off(rig: &Rig) -> Arc<AtomicBool> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        rig.line.on_call(move |call| {
+            if call == "switch off" {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        stop
+    }
+
+    #[test]
+    fn a_stop_before_the_first_write_says_when_trueplay_could_not_be_put_back_or_is_not_known() {
+        // it was on and the switch back fails
+        let rig = Rig::new();
+        rig.line.hold_something(true);
+        let stop = stop_at_switch_off(&rig);
+        let run = Run { stop: &stop, ..rig.run() };
+        let prepared = prepare(&run, Source::New(tuning("T"))).unwrap();
+        rig.line.fail_always("switch on");
+        let err = prepared.go(&run).err().unwrap();
+        let f = failed(&err);
+        assert_eq!((f.left.clone(), f.trueplay), (Left::Unchanged, Trueplay::MayBeOff));
+        assert!(f.text().contains("may be off") && f.text().contains("sonostune trueplay on"), "{}", f.text());
+        // the speaker does not say whether it was on: it is left alone, and that is said
+        let rig = Rig::new();
+        rig.line.hold_something(true);
+        rig.line.status_unknown.store(true, Ordering::SeqCst);
+        let stop = stop_at_switch_off(&rig);
+        let run = Run { stop: &stop, ..rig.run() };
+        let err = prepare(&run, Source::New(tuning("T"))).unwrap().go(&run).err().unwrap();
+        let f = failed(&err);
+        assert_eq!(f.trueplay, Trueplay::Unknown);
+        assert!(f.text().contains("did not say whether Trueplay was on") && f.text().contains("sonostune trueplay on"), "{}", f.text());
+        assert!(!rig.line.called().contains(&"switch on".to_string()));
+        // all fine: the plain sentence
+        let rig = Rig::new();
+        rig.line.hold_something(true);
+        let stop = stop_at_switch_off(&rig);
+        let run = Run { stop: &stop, ..rig.run() };
+        let err = prepare(&run, Source::New(tuning("T"))).unwrap().go(&run).err().unwrap();
+        assert_eq!(failed(&err).trueplay, Trueplay::AsItWas);
+        assert!(failed(&err).text().contains("They hold what they held"), "{}", failed(&err).text());
+    }
+
+    #[test]
+    fn the_roles_for_a_script_are_fixed_words_in_any_language() {
+        crate::i18n::tests::in_language("nl", || {
+            let rig = Rig::new();
+            let sent = rig.send(tuning("T")).unwrap();
+            assert_eq!(sent.roles, ["main", "sub", "left-rear", "right-rear"]);
+            assert_ne!(sent.speakers, sent.roles, "the text for a person is translated");
+            rig.line.fail_always("clear sub");
+            let removed = prepare_removal(&rig.run()).unwrap().go(&rig.run()).unwrap();
+            assert_eq!(removed.removal.unconfirmed_roles, ["sub"]);
+            assert_ne!(removed.removal.unconfirmed, removed.removal.unconfirmed_roles);
+        });
     }
 }

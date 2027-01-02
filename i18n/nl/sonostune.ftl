@@ -7934,6 +7934,15 @@ own-ask-send = "{ $name }" sturen? [y/N]
 own-ask-remove = De afstemming eraf halen? [y/N]
 own-cancelled = Geannuleerd. Er is niets veranderd.
 # { $room } is a room name.
-own-cli-sending = Sturen naar { $room }. Dit kan tot een halve minuut duren. Ctrl-C stopt het en brengt de speakers in orde.
+own-cli-sending = Sturen naar { $room }. Dit duurt meestal minder dan een minuut. Als een speaker niet antwoordt kan het enkele minuten duren. Ctrl-C stopt het en brengt de speakers in orde.
 # { $room } is a room name.
-own-cli-removing = De afstemming van { $room } afhalen. Dit kan tot een halve minuut duren.
+own-cli-removing = De afstemming van { $room } afhalen. Dit duurt meestal minder dan een minuut. Als een speaker niet antwoordt kan het enkele minuten duren.
+# { $command } is a command to type. Keep it exactly as it is.
+own-left-unsure-all = Elke speaker nam de opdracht aan om de afstemming te verwijderen, maar de kamer meldde niet dat er nu geen is. We weten niet zeker of hij weg is. Draai { $command } om het opnieuw te proberen.
+# { $command } is a command to type. Keep it exactly as it is.
+own-remove-unsure-all = Elke speaker nam de opdracht aan om de afstemming te verwijderen, maar de kamer meldde niet dat er nu geen is. We weten niet zeker of hij weg is. Draai { $command } om het opnieuw te proberen.
+# { $command } is a command to type. Keep it exactly as it is.
+own-left-unchanged-off = Er is niets naar de speakers geschreven, maar Trueplay is uitgezet en we konden het niet weer aanzetten. Het staat misschien uit. Draai { $command } om het aan te zetten.
+# { $command } is a command to type. Keep it exactly as it is.
+own-left-unchanged-unknown = Er is niets naar de speakers geschreven. De speaker meldde niet of Trueplay eerst aanstond, dus we hebben het met rust gelaten. Als het aanstond en nu uit is, draai dan { $command }.
+own-cli-remove-stopping = Ctrl-C stopt een verwijdering niet halverwege, want dan blijven de speakers in de war achter. Het wordt eerst afgemaakt. Wacht even.

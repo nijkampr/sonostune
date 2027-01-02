@@ -698,7 +698,7 @@ struct TuningSent {
     /// The number `tuning list` shows for it; `tuning send --number` sends it again.
     number: u32,
     name: String,
-    /// The speakers of the room that got it, by role.
+    /// The speakers of the room that got it, by the fixed word of their role: main, sub, left-rear, right-rear, left, right or other-N.
     speakers: Vec<String>,
     /// The channels it has filters for, for example "L", "R", "SUB".
     channels: Vec<String>,
@@ -718,7 +718,7 @@ pub fn tuning_sent(room: &str, r: &crate::app::own_tuning::Sent) -> String {
         room: text(room),
         number: r.number,
         name: text(&r.name),
-        speakers: r.speakers.iter().map(|s| text(s)).collect(),
+        speakers: r.roles.clone(),
         channels: r.channels.iter().map(|c| crate::domain::own_tuning::channel_text(*c)).collect(),
         record_saved: r.record_saved,
         replaced: match r.replaced {
@@ -757,8 +757,10 @@ struct TuningSendFailed {
     /// Where the speakers are now: "unchanged" (nothing was written), "previous" (the tuning from before was sent again, with `left_number`), "nothing" (removed from every speaker) or "unsure" (some speaker may still hold a tuning, see `unconfirmed`).
     left: &'static str,
     left_number: Option<u32>,
-    /// The roles of the speakers that did not confirm the removal.
+    /// The roles of the speakers that did not confirm the removal, by their fixed words.
     unconfirmed: Vec<String>,
+    /// When nothing was written: "as_it_was", "may_be_off" (Trueplay was on, and could not be switched on again) or "unknown" (the speaker did not say whether it was on, so it was left alone). Otherwise "as_it_was".
+    trueplay: &'static str,
     /// The distance of the rear speakers: "not_needed", "unchanged", "restored" or "lost". With "lost", `rears_by_hand` holds the settings to put back.
     rears: &'static str,
     rears_by_hand: Vec<String>,
@@ -782,7 +784,12 @@ pub fn tuning_send_failed(r: &crate::app::own_tuning::SendFailed) -> String {
             Left::Previous(n) => Some(n),
             _ => None,
         },
-        unconfirmed: r.removal.as_ref().map(|x| x.unconfirmed.iter().map(|s| text(s)).collect()).unwrap_or_default(),
+        unconfirmed: r.removal.as_ref().map(|x| x.unconfirmed_roles.clone()).unwrap_or_default(),
+        trueplay: match r.trueplay {
+            crate::app::own_tuning::Trueplay::AsItWas => "as_it_was",
+            crate::app::own_tuning::Trueplay::MayBeOff => "may_be_off",
+            crate::app::own_tuning::Trueplay::Unknown => "unknown",
+        },
         rears: rears_key(&r.rears),
         rears_by_hand: rears_by_hand(&r.rears),
         record_saved: r.record_saved,
@@ -812,7 +819,7 @@ pub fn tuning_removed(r: &crate::app::own_tuning::Removed) -> String {
         confirmed: r.removal.confirmed(),
         cleared: r.removal.cleared,
         of: r.removal.of,
-        unconfirmed: r.removal.unconfirmed.iter().map(|s| text(s)).collect(),
+        unconfirmed: r.removal.unconfirmed_roles.clone(),
         rears: rears_key(&r.removal.rears),
         rears_by_hand: rears_by_hand(&r.removal.rears),
         record_saved: r.record_saved,

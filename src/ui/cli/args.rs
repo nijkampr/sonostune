@@ -864,7 +864,7 @@ pub(super) enum TuningCmd {
         #[arg(long = "for", value_name = "TIME")]
         for_a_while: Option<String>,
     },
-    /// Send a room tuning of your own (a text file of filters, see docs/own-tuning.md) to the speakers of the room (experimental). It replaces the Trueplay tuning, which can't be read back. Asks first
+    /// Send a room tuning of your own (a text file of filters, described at https://github.com/nijkampr/sonostune/blob/main/docs/own-tuning.md) to the speakers of the room (experimental). It replaces the Trueplay tuning, which can't be read back. Asks first
     Send {
         /// The text file with the tuning
         #[arg(conflicts_with = "number", required_unless_present = "number")]

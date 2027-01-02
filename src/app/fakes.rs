@@ -4041,6 +4041,10 @@ pub struct FakeLine {
     pub clear_moves_rears: AtomicBool,
     /// The status reads as nothing known.
     pub status_unknown: AtomicBool,
+    /// The rate and the number of biquads every speaker says it takes.
+    pub config: Mutex<(u32, u32)>,
+    /// The layout the room answers with, instead of its four speakers.
+    pub layout_units: Mutex<Option<Vec<super::ports::Unit>>>,
     /// Every call, as a label like "apply sub", in order.
     pub calls: Mutex<Vec<String>>,
     /// Labels that fail, with how many times more.
@@ -4063,6 +4067,8 @@ impl FakeLine {
             rears: Mutex::new(super::ports::Rears { left: Some(Distance::Far), right: Some(Distance::Far) }),
             clear_moves_rears: AtomicBool::new(true),
             status_unknown: AtomicBool::new(false),
+            config: Mutex::new((44100, 16)),
+            layout_units: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
             failing: Mutex::new(Vec::new()),
             hook: Mutex::new(None),
@@ -4139,13 +4145,14 @@ impl super::ports::TuningLine for FakeLine {
 
     fn layout(&self) -> R<super::ports::Layout> {
         self.enter("layout".into())?;
-        Ok(super::ports::Layout { units: self.units.clone(), unfit: *self.unfit.lock().unwrap() })
+        Ok(super::ports::Layout { units: self.layout_units.lock().unwrap().clone().unwrap_or_else(|| self.units.clone()), unfit: *self.unfit.lock().unwrap() })
     }
 
     fn device_config(&self, unit: &super::ports::Unit) -> R<crate::domain::tuning_wire::DeviceConfig> {
         self.enter(self.label("config", unit))?;
-        let channels = self.channels.lock().unwrap()[self.index(unit)].iter().map(|c| crate::domain::tuning_wire::ChannelConfig { channel: *c, rate: 44100 }).collect();
-        Ok(crate::domain::tuning_wire::DeviceConfig { channels, biquads: 16 })
+        let (rate, biquads) = *self.config.lock().unwrap();
+        let channels = self.channels.lock().unwrap()[self.index(unit)].iter().map(|c| crate::domain::tuning_wire::ChannelConfig { channel: *c, rate }).collect();
+        Ok(crate::domain::tuning_wire::DeviceConfig { channels, biquads })
     }
 
     fn apply(&self, unit: &super::ports::Unit, message: &[u8]) -> R<()> {

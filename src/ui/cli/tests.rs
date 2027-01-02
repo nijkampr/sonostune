@@ -1953,6 +1953,28 @@ mod own_tuning {
     }
 
     #[test]
+    fn json_names_speakers_by_fixed_words_also_in_dutch() {
+        crate::i18n::tests::in_language("nl", || {
+            let (line, records) = (FakeLine::new(), MemOwn::default());
+            let done = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).unwrap();
+            let v: serde_json::Value = serde_json::from_str(&done.json).unwrap();
+            assert_eq!(v["speakers"], serde_json::json!(["main", "sub", "left-rear", "right-rear"]));
+            let line = FakeLine::new();
+            line.hold_something(true);
+            line.fail_always("clear sub");
+            let e = remove_with(&line, &records, true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+            let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+            assert_eq!(v["unconfirmed"], serde_json::json!(["sub"]));
+            let line = FakeLine::new();
+            line.fail_always("apply sub");
+            line.fail_always("clear sub");
+            let e = send_with(&line, &MemOwn::default(), source(), true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+            let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+            assert_eq!((v["unconfirmed"].clone(), v["left"].clone(), v["trueplay"].clone()), (serde_json::json!(["sub"]), "unsure".into(), "as_it_was".into()));
+        });
+    }
+
+    #[test]
     fn a_failed_send_is_json_with_where_the_speakers_are() {
         let (line, records) = (FakeLine::new(), MemOwn::default());
         line.fail_always("apply sub");

@@ -23,12 +23,15 @@ pub(super) fn read_tuning(path: &Path) -> R<Tuning> {
 
 /// Ctrl-C and stop signals only set the flag: a send stops at the next step and puts the speakers right, and the clean-up
 /// is never cut short. A press while that goes on only says so.
-fn stop_flag() -> R<Arc<AtomicBool>> {
+fn stop_flag(removing: bool) -> R<Arc<AtomicBool>> {
     let stop = Arc::new(AtomicBool::new(false));
     let (flag, presses) = (stop.clone(), std::sync::atomic::AtomicU8::new(0));
     ctrlc::set_handler(move || {
         flag.store(true, Ordering::SeqCst);
-        if presses.fetch_add(1, Ordering::SeqCst) == 0 {
+        if removing {
+            // a removal is never stopped: the flag is not looked at, and the person is told so
+            say_err(&msg!("own-cli-remove-stopping"));
+        } else if presses.fetch_add(1, Ordering::SeqCst) == 0 {
             say_err(&msg!("own-cli-stopping"));
         } else {
             say_err(&msg!("own-cli-still-going"));
@@ -70,7 +73,7 @@ pub(super) fn send_cmd(room: Option<&str>, file: Option<PathBuf>, number: Option
     let sp = speaker(room)?;
     let line = UpnpTuningLine::new(sp);
     let store = FileStore::open();
-    send_with(&line, &store, source, yes, json, &mut std::io::stdin().lock(), std::io::stdin().is_terminal(), &stop_flag)
+    send_with(&line, &store, source, yes, json, &mut std::io::stdin().lock(), std::io::stdin().is_terminal(), &|| stop_flag(false))
 }
 
 /// The steps of a send, with the line and the record as the caller gives them, so a test can run it all on fakes.
@@ -112,7 +115,7 @@ pub(super) fn remove_cmd(room: Option<&str>, yes: bool, json: bool) -> R<Done> {
     let sp = speaker(room)?;
     let line = UpnpTuningLine::new(sp);
     let store = FileStore::open();
-    remove_with(&line, &store, yes, json, &mut std::io::stdin().lock(), std::io::stdin().is_terminal(), &stop_flag)
+    remove_with(&line, &store, yes, json, &mut std::io::stdin().lock(), std::io::stdin().is_terminal(), &|| stop_flag(true))
 }
 
 pub(super) fn remove_with(line: &dyn TuningLine, records: &dyn OwnTunings, yes: bool, json: bool, input: &mut dyn std::io::BufRead, terminal: bool, stop: &dyn Fn() -> R<Arc<AtomicBool>>) -> R<Done> {
