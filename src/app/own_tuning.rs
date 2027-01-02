@@ -8,7 +8,9 @@
 //! 3. Any way out that is not a finish (a failed call, a stop, a panic) puts the speakers right: when the tuning that was on before
 //!    is one we sent, it is sent again; otherwise it is removed from every speaker of the set. Removing changes the distance of
 //!    the rear speakers, so they are read before and put back after. Whatever the outcome, it is said plainly, also when the
-//!    clean-up itself fails.
+//!    clean-up itself fails. A panic is caught here, the clean-up runs, and the person gets an ordinary failure that says where the
+//!    speakers are (not the panic itself, which would end the program before anything is said). When the clean-up panics too, the
+//!    failure says we do not know what the speakers hold, with the real result of putting the rear speakers back.
 //! 4. The record says what was found at the end. A record that still says "pending" is a crash: it never claims more than that.
 //!
 //! A stop (Ctrl-C) is only looked at while sending. The clean-up never stops halfway.
@@ -274,10 +276,27 @@ fn wait_for(run: &Run, units: &[Unit], want: Tuned, stoppable: bool) -> Result<V
     Err(last)
 }
 
+/// The rear distances that were read before, as settings to put back.
+fn rears_wanted(before: &Rears) -> Vec<(Setting, Distance)> {
+    let sides = [(Setting::LeftRearDistance, before.left), (Setting::RightRearDistance, before.right)];
+    sides.iter().filter_map(|(s, d)| d.map(|d| (*s, d))).collect()
+}
+
+/// After a bug: put the rear speakers back, and when that panics too, say they are lost, with the settings to set by hand.
+fn rears_after_bug(run: &Run, before: &Rears) -> RearsBack {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| put_rears_back(run, before))).unwrap_or_else(|_| {
+        let wanted = rears_wanted(before);
+        if wanted.is_empty() {
+            RearsBack::NotNeeded
+        } else {
+            RearsBack::Lost(wanted)
+        }
+    })
+}
+
 /// Put the distance of the rear speakers back as they were, and read them again to check.
 fn put_rears_back(run: &Run, before: &Rears) -> RearsBack {
-    let sides = [(Setting::LeftRearDistance, before.left), (Setting::RightRearDistance, before.right)];
-    let wanted: Vec<(Setting, Distance)> = sides.iter().filter_map(|(s, d)| d.map(|d| (*s, d))).collect();
+    let wanted = rears_wanted(before);
     if wanted.is_empty() {
         return RearsBack::NotNeeded;
     }
@@ -415,6 +434,8 @@ impl SendFailed {
             Left::Nothing => msg!("own-left-nothing"),
             Left::Unsure => match self.removal.as_ref().map(|r| r.unconfirmed.clone()).filter(|u| !u.is_empty()) {
                 Some(speakers) => msg!("own-left-unsure", speakers = list_and(&speakers), command = "sonostune tuning remove"),
+                // the clean-up itself went wrong inside sonostune: there is no removal to say how far it got
+                None if self.removal.is_none() => msg!("own-left-bug", command = "sonostune tuning remove"),
                 // every speaker took the clear, and the room did not say it has no tuning now
                 None => msg!("own-left-unsure-all", command = "sonostune tuning remove"),
             },
@@ -426,6 +447,8 @@ impl SendFailed {
         match (self.trueplay, &self.left) {
             (Trueplay::NowOn { known: true }, _) => lines.push(msg!("own-trueplay-now-on", command = "sonostune trueplay off")),
             (Trueplay::NowOn { known: false }, _) => lines.push(msg!("own-trueplay-now-on-unknown", command = "sonostune trueplay off")),
+            // the tuning is gone: there is nothing left to switch on, and the sentence above says to make a new one
+            (Trueplay::NowOff { .. }, Left::Nothing) => {}
             (Trueplay::NowOff { known: true }, _) => lines.push(msg!("own-trueplay-now-off", command = "sonostune trueplay on")),
             (Trueplay::NowOff { known: false }, _) => lines.push(msg!("own-trueplay-now-off-unknown", command = "sonostune trueplay on")),
             (Trueplay::Unknown, left) if *left != Left::Unchanged => lines.push(msg!("own-trueplay-unsure", on = "sonostune trueplay on", off = "sonostune trueplay off")),
@@ -480,39 +503,36 @@ impl Prepared {
             return Err(msg!("own-record-first", why = plain(&e.to_string())).into());
         }
         let touched = std::cell::Cell::new(false);
-        let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.write_all(run, &touched)));
-        match written {
-            Ok(Ok(())) => Ok(self.finish(run, number)),
-            Ok(Err(why)) => match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.clean_up(run, number, why, touched.get(), &before))) {
-                Ok(failed) => Err(Box::new(failed)),
-                Err(panic) => {
-                    // a bug in the clean-up itself: the rear speakers are still put back
-                    self.after_panic(run, number);
-                    std::panic::resume_unwind(panic)
-                }
-            },
-            Err(panic) => {
-                // a bug in the middle of a send: the speakers are still put right before it goes on
-                if std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.clean_up(run, number, msg!("own-bug"), touched.get(), &before))).is_err() {
-                    self.after_panic(run, number);
-                }
-                std::panic::resume_unwind(panic)
-            }
-        }
+        let switched = std::cell::Cell::new(false);
+        let written = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.write_all(run, &touched, &switched)));
+        let (why, bug) = match written {
+            Ok(Ok(())) => return Ok(self.finish(run, number)),
+            Ok(Err(why)) => (why, false),
+            // a bug in the middle of a send: the speakers are still put right, and the person is told, not the panic let through
+            Err(_) => (msg!("own-bug"), true),
+        };
+        let cleaned = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.clean_up(run, number, why.clone(), touched.get(), switched.get(), &before)));
+        Err(Box::new(match cleaned {
+            Ok(failed) => failed,
+            // a bug in the clean-up itself: the rear speakers are still put back, and we do not know what the speakers hold
+            Err(_) => self.after_panic(run, number, if bug { msg!("own-bug-twice") } else { why }),
+        }))
     }
 
     /// A bug stopped the clean-up halfway. The speakers may hold anything: the rear speakers are put back from what was read
-    /// before, and the record says the send did not finish and that we do not know.
-    fn after_panic(&mut self, run: &Run, number: u32) {
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| put_rears_back(run, &self.rears)));
+    /// before (and what came of that is said), and the record says the send did not finish and that we do not know.
+    fn after_panic(&mut self, run: &Run, number: u32, why: String) -> SendFailed {
+        let rears = rears_after_bug(run, &self.rears);
         self.record.on = On::Unknown;
         self.record.pending = Some(Pending { doing: Doing::Sending(number), at: run.now });
-        let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.records.save_own(&self.room, &self.record)));
+        let record_saved = matches!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| run.records.save_own(&self.room, &self.record))), Ok(Ok(())));
+        SendFailed { why, left: Left::Unsure, removal: None, rears, record_saved, record_lasts: run.records.lasts(), number, resend_failed: false, trueplay: Trueplay::Unknown }
     }
 
-    fn write_all(&self, run: &Run, touched: &std::cell::Cell<bool>) -> Result<(), String> {
+    fn write_all(&self, run: &Run, touched: &std::cell::Cell<bool>, switched: &std::cell::Cell<bool>) -> Result<(), String> {
         let check = || if run.stopped() { Err(stopped()) } else { Ok(()) };
         check()?;
+        switched.set(true);
         run.line.switch(false).map_err(|e| msg!("own-step-switch", why = plain(&e.to_string())))?;
         for (unit, message) in &self.plan {
             check()?;
@@ -551,7 +571,7 @@ impl Prepared {
     }
 
     /// Put the speakers right after a send that did not finish, and write down what they hold.
-    fn clean_up(&mut self, run: &Run, number: u32, why: String, touched: bool, before: &Record) -> SendFailed {
+    fn clean_up(&mut self, run: &Run, number: u32, why: String, touched: bool, switched: bool, before: &Record) -> SendFailed {
         let mut failed = SendFailed { why, left: Left::Unchanged, removal: None, rears: RearsBack::NotNeeded, record_saved: true, record_lasts: run.records.lasts(), number, resend_failed: false, trueplay: Trueplay::AsItWas };
         // the note written before the first write, kept when the speakers are not known to be clean
         let note = self.record.pending;
@@ -559,16 +579,17 @@ impl Prepared {
         self.record.on = before.on.clone();
         self.record.pending = before.pending;
         if !touched {
-            // nothing was given to a speaker: only Trueplay may have been switched off, and a note from an earlier crash still holds
+            // nothing was given to a speaker: only Trueplay may have been switched off, and a note from an earlier crash still holds.
+            // A send that stopped before the order to switch it off was given has not touched it: nothing to put back or to say
             match self.was_on {
-                Some(true) => {
+                Some(true) if switched => {
                     if run.line.switch(true).is_err() {
                         failed.trueplay = Trueplay::MayBeOff;
                     }
                 }
-                Some(false) => {}
                 // the send may have switched it off before it stopped, and we did not put it back
-                None => failed.trueplay = Trueplay::Unknown,
+                None if switched => failed.trueplay = Trueplay::Unknown,
+                _ => {}
             }
         } else {
             let mut put_back = None;
@@ -686,6 +707,8 @@ pub struct Removed {
     pub record_unread: Option<String>,
     /// What the record said was on the speakers before.
     pub was: On,
+    /// A bug in sonostune stopped the removal halfway: what the speakers hold is not known, and `removal` only says what came of the rear speakers.
+    pub bug: bool,
 }
 
 impl Removed {
@@ -695,7 +718,9 @@ impl Removed {
 
     pub fn text(&self) -> String {
         let r = &self.removal;
-        let mut lines = vec![if r.confirmed() {
+        let mut lines = vec![if self.bug {
+            msg!("own-remove-bug", command = "sonostune tuning remove")
+        } else if r.confirmed() {
             msg!("own-removed")
         } else if r.unconfirmed.is_empty() {
             msg!("own-remove-unsure-all", command = "sonostune tuning remove")
@@ -703,8 +728,8 @@ impl Removed {
             msg!("own-remove-unsure", speakers = list_and(&r.unconfirmed), command = "sonostune tuning remove")
         }];
         if r.confirmed() || r.cleared < r.of || !r.gone {
-            // when the removal did not confirm, say how far it got
-            if !r.confirmed() {
+            // when the removal did not confirm, say how far it got (a bug in the middle does not know)
+            if !r.confirmed() && !self.bug {
                 lines.push(msg!("own-remove-count", done = (r.cleared as i64), of = (r.of as i64)));
             }
         }
@@ -769,15 +794,17 @@ impl PreparedRemoval {
                 // the note stays while the speakers are not known to hold nothing
                 self.record.pending = if removal.confirmed() { None } else { note };
                 let record_saved = self.save(run);
-                Ok(Removed { removal, record_saved, record_lasts: run.records.lasts(), record_unread: self.record_unread.clone(), was })
+                Ok(Removed { removal, record_saved, record_lasts: run.records.lasts(), record_unread: self.record_unread.clone(), was, bug: false })
             }
-            Err(panic) => {
-                // a bug in the middle: the rear speakers are still put back from what was read before, and the record says we do not know
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| put_rears_back(run, &self.rears)));
+            Err(_) => {
+                // a bug in the middle: the rear speakers are still put back from what was read before, and the record says we do not know.
+                // The person is told, not the panic let through: how many were cleared is not known, so none are counted
+                let rears = rears_after_bug(run, &self.rears);
                 self.record.on = On::Unknown;
                 self.record.pending = note;
-                let _ = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.save(run)));
-                std::panic::resume_unwind(panic)
+                let record_saved = matches!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| self.save(run))), Ok(true));
+                let removal = Removal { cleared: 0, of: self.units.len(), gone: false, rears, unconfirmed: Vec::new(), unconfirmed_roles: Vec::new(), switched_off: false };
+                Ok(Removed { removal, record_saved, record_lasts: run.records.lasts(), record_unread: self.record_unread.clone(), was, bug: true })
             }
         }
     }
@@ -1148,8 +1175,9 @@ mod tests {
     }
 
     #[test]
-    fn a_bug_in_the_middle_of_a_send_still_puts_the_speakers_right() {
+    fn a_bug_in_the_middle_of_a_send_puts_the_speakers_right_and_is_told_as_a_failure() {
         let rig = Rig::new();
+        rig.line.hold_something(true);
         rig.line.on_call(|call| {
             if call == "apply left-rear" {
                 panic!("a made-up bug");
@@ -1157,13 +1185,17 @@ mod tests {
         });
         let prepared = prepare(&rig.run(), Source::New(tuning("T"))).unwrap();
         let run = rig.run();
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run)));
-        assert!(outcome.is_err());
-        // the hook only panicked once: the clean-up's own calls go on
+        // the panic does not come out: the person gets an ordinary failure that says where the speakers are
+        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run))).expect("no panic comes out").err().unwrap();
+        let f = failed(&err);
+        assert_eq!((f.left.clone(), f.rears.clone(), f.trueplay), (Left::Nothing, RearsBack::Restored, Trueplay::NowOff { known: true }));
+        assert!(f.why.contains("went wrong inside sonostune") && f.record_saved && f.removal.is_some());
         assert!(rig.line.held().iter().all(|h| h.is_none()));
         assert_eq!(rig.line.rears_now().left, Some(Distance::Far));
         assert_eq!(rig.record().on, On::Nothing);
         assert_eq!(rig.record().pending, None);
+        // and the text says where they are, with no Trueplay advice for a tuning that is gone
+        assert!(f.text().contains("taken off every speaker") && !f.text().contains("sonostune trueplay on"), "{}", f.text());
     }
 
     #[test]
@@ -1450,41 +1482,82 @@ mod tests {
         rig.record().pending.map(|p| (p.doing, p.at))
     }
 
-    #[test]
-    fn a_bug_in_the_middle_of_a_removal_still_puts_the_rears_back_and_the_record_says_we_do_not_know() {
-        let rig = Rig::new();
-        rig.send(tuning("T")).unwrap();
-        // the first clear moves the rears, and the second one panics
-        rig.line.on_call(|call| {
-            if call == "clear left-rear" {
+    fn panic_at(rig: &Rig, labels: &[&str]) {
+        let labels: Vec<String> = labels.iter().map(|l| l.replace("set_rear left", &format!("set_rear {}", Setting::LeftRearDistance.name())).replace("set_rear right", &format!("set_rear {}", Setting::RightRearDistance.name()))).collect();
+        rig.line.on_call(move |call| {
+            if labels.iter().any(|l| l == call) {
                 panic!("a made-up bug");
             }
         });
+    }
+
+    fn removal_with_a_bug(rig: &Rig) -> Removed {
         let prepared = prepare_removal(&rig.run()).unwrap();
         let run = rig.run();
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run)));
-        assert!(outcome.is_err(), "the panic goes on");
-        assert_eq!(rig.line.rears_now(), FAR);
-        // the record write is guarded: without it the record still says our tuning is on
-        assert_eq!(rig.record().on, On::Unknown);
-        assert_eq!(pending_of(&rig), Some((Doing::Removing, NOW)));
+        std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run))).expect("no panic comes out").expect("a failure that is told, not an error")
     }
 
     #[test]
-    fn a_bug_in_the_clean_up_of_a_failed_send_still_puts_the_rears_back_and_the_record_says_we_do_not_know() {
+    fn a_bug_in_the_middle_of_a_removal_puts_the_rears_back_and_is_told_as_a_failure() {
+        let rig = Rig::new();
+        rig.send(tuning("T")).unwrap();
+        // the first clear moves the rears, and the second one panics
+        panic_at(&rig, &["clear left-rear"]);
+        let removed = removal_with_a_bug(&rig);
+        assert_eq!(rig.line.rears_now(), FAR);
+        assert!(removed.bug && !removed.ok() && !removed.removal.confirmed());
+        assert_eq!(removed.removal.rears, RearsBack::Restored);
+        let text = removed.text();
+        assert!(text.contains("went wrong inside sonostune") && text.contains("sonostune tuning remove") && text.contains("put back as it was"), "{text}");
+        assert!(!text.contains("of 4"), "no count is made up: {text}");
+        // the record write is guarded: without it the record still says our tuning is on
+        assert_eq!(rig.record().on, On::Unknown);
+        assert_eq!(pending_of(&rig), Some((Doing::Removing, NOW)));
+        assert!(removed.record_saved);
+    }
+
+    #[test]
+    fn a_bug_in_a_removal_says_which_rears_are_lost_with_what_the_put_back_really_gave() {
+        // the put-back works for the right side only: the real result is said, with the setting for the left
+        let rig = Rig::new();
+        rig.send(tuning("T")).unwrap();
+        panic_at(&rig, &["clear left-rear"]);
+        rig.line.fail_always(&format!("set_rear {}", Setting::LeftRearDistance.name()));
+        let removed = removal_with_a_bug(&rig);
+        assert_eq!(removed.removal.rears, RearsBack::Lost(vec![(Setting::LeftRearDistance, Distance::Far)]));
+        assert!(removed.text().contains(&format!("sonostune {} far", Setting::LeftRearDistance.name())), "{}", removed.text());
+        assert_eq!(rig.line.rears_now().right, Some(Distance::Far));
+        // the put-back itself panics: nothing is known, so both settings are named
+        let rig = Rig::new();
+        rig.send(tuning("T")).unwrap();
+        panic_at(&rig, &["clear left-rear", "set_rear left", "set_rear right"]);
+        let removed = removal_with_a_bug(&rig);
+        assert_eq!(removed.removal.rears, RearsBack::Lost(vec![(Setting::LeftRearDistance, Distance::Far), (Setting::RightRearDistance, Distance::Far)]));
+        // a room without rear speakers has nothing to set
+        let rig = Rig::new();
+        rig.line.set_rears(None, None);
+        rig.send(tuning("T")).unwrap();
+        panic_at(&rig, &["clear left-rear"]);
+        assert_eq!(removal_with_a_bug(&rig).removal.rears, RearsBack::NotNeeded);
+    }
+
+    #[test]
+    fn a_bug_in_the_clean_up_of_a_failed_send_puts_the_rears_back_and_says_we_do_not_know() {
         let rig = Rig::new();
         // one of ours is on, so the record says so until the bug
         rig.send(tuning("First")).unwrap();
         rig.line.fail_always("apply sub");
-        rig.line.on_call(|call| {
-            if call == "clear sub" {
-                panic!("a made-up bug in the clean-up");
-            }
-        });
+        panic_at(&rig, &["clear sub"]);
         let prepared = prepare(&rig.run(), Source::New(tuning("T"))).unwrap();
         let run = rig.run();
-        let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run)));
-        assert!(outcome.is_err());
+        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run))).expect("no panic comes out").err().unwrap();
+        let f = failed(&err);
+        assert_eq!((f.left.clone(), f.trueplay, f.rears.clone()), (Left::Unsure, Trueplay::Unknown, RearsBack::Restored));
+        assert!(f.removal.is_none() && f.record_saved && !f.resend_failed);
+        // what went wrong first is still said, and then that we do not know
+        assert!(f.why.contains("did not take the tuning"), "{}", f.why);
+        let text = f.text();
+        assert!(text.contains("while it put the speakers right") && text.contains("do not know") && text.contains("sonostune tuning remove") && text.contains("could not tell what Trueplay"), "{text}");
         // main was cleared first and moved the rears
         assert_eq!(rig.line.rears_now(), FAR);
         assert_eq!(rig.record().on, On::Unknown);
@@ -1492,21 +1565,60 @@ mod tests {
     }
 
     #[test]
-    fn a_bug_in_the_write_and_again_in_its_clean_up_does_the_same() {
+    fn a_bug_in_the_write_and_again_in_its_clean_up_says_we_do_not_know() {
         // the write panics, and the clean-up that follows panics too
         let rig = Rig::new();
         rig.send(tuning("First")).unwrap();
-        rig.line.on_call(|call| {
-            if call == "apply left-rear" || call == "clear sub" {
+        // the write panics at the third speaker; sending the old tuning again fails at the fourth, so the clean-up clears the
+        // speakers, and is made to panic when it gets to the sub
+        let first = std::sync::atomic::AtomicBool::new(true);
+        rig.line.fail_always("apply right-rear");
+        rig.line.on_call(move |call| {
+            if call == "apply left-rear" && first.swap(false, Ordering::SeqCst) {
+                panic!("a made-up bug");
+            }
+            if call == "clear sub" {
                 panic!("a made-up bug");
             }
         });
         let prepared = prepare(&rig.run(), Source::New(tuning("T"))).unwrap();
         let run = rig.run();
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run))).is_err());
+        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run))).expect("no panic comes out").err().unwrap();
+        let f = failed(&err);
+        assert_eq!((f.left.clone(), f.trueplay, f.rears.clone()), (Left::Unsure, Trueplay::Unknown, RearsBack::Restored));
+        assert!(f.why.contains("and again while it put the speakers right"), "{}", f.why);
         assert_eq!(rig.line.rears_now(), FAR);
         assert_eq!(rig.record().on, On::Unknown);
         assert_eq!(pending_of(&rig), Some((Doing::Sending(2), NOW)));
+    }
+
+    #[test]
+    fn a_send_that_panics_twice_says_what_became_of_each_rear_speaker_and_of_the_record() {
+        // the put-back works for one side only, and the record can no longer be written
+        let rig = Rig::new();
+        rig.send(tuning("First")).unwrap();
+        rig.line.fail_always("apply sub");
+        panic_at(&rig, &["clear sub"]);
+        rig.line.fail_always(&format!("set_rear {}", Setting::RightRearDistance.name()));
+        let prepared = prepare(&rig.run(), Source::New(tuning("T"))).unwrap();
+        // the record takes the note that a send is under way and the write of what the clean-up found, and no more
+        let after = rig.records.saves.lock().unwrap().len() + 1;
+        *rig.records.fail_after.lock().unwrap() = Some(after);
+        let run = rig.run();
+        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run))).unwrap().err().unwrap();
+        let f = failed(&err);
+        assert_eq!(f.rears, RearsBack::Lost(vec![(Setting::RightRearDistance, Distance::Far)]));
+        assert!(!f.record_saved && f.text().contains("could not write down") && f.text().contains(&format!("sonostune {} far", Setting::RightRearDistance.name())), "{}", f.text());
+        assert_eq!(rig.line.rears_now().left, Some(Distance::Far));
+        // the put-back itself panics: both settings are named
+        let rig = Rig::new();
+        rig.send(tuning("First")).unwrap();
+        rig.line.fail_always("apply sub");
+        panic_at(&rig, &["clear sub", "set_rear left", "set_rear right"]);
+        let prepared = prepare(&rig.run(), Source::New(tuning("T"))).unwrap();
+        let run = rig.run();
+        let err = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run))).unwrap().err().unwrap();
+        assert_eq!(failed(&err).rears, RearsBack::Lost(vec![(Setting::LeftRearDistance, Distance::Far), (Setting::RightRearDistance, Distance::Far)]));
     }
 
     #[test]
@@ -1587,6 +1699,17 @@ mod tests {
         let f = failed(&err);
         assert_eq!((f.left.clone(), f.trueplay), (Left::Nothing, Trueplay::NowOff { known: true }));
         assert!(!rig.line.is_on());
+        // the tuning is gone, so there is nothing to switch on: the text says what to do instead, and the field stays true
+        assert!(!f.text().contains("off now") && !f.text().contains("sonostune trueplay on") && f.text().contains("run Trueplay in the Sonos app"), "{}", f.text());
+        assert!(crate::ui::json::tuning_send_failed(f).contains("\"trueplay\":\"off_now\""));
+        // the speakers may still hold the tuning: then switching Trueplay on again is advice that can work
+        let rig = Rig::new();
+        rig.line.hold_something(true);
+        rig.line.fail_always("apply sub");
+        rig.line.fail_always("clear sub");
+        let err = rig.send(tuning("T")).err().unwrap();
+        let f = failed(&err);
+        assert_eq!((f.left.clone(), f.trueplay), (Left::Unsure, Trueplay::NowOff { known: true }));
         assert!(f.text().contains("off now, and it was on before") && f.text().contains("sonostune trueplay on"), "{}", f.text());
         // it was off, and it stays off: nothing to say
         let rig = Rig::new();
@@ -1620,6 +1743,50 @@ mod tests {
         let f = failed(&err);
         assert_eq!(f.trueplay, Trueplay::NowOff { known: false });
         assert!(f.text().contains("did not say whether it was on before") && f.text().contains("sonostune trueplay on"), "{}", f.text());
+    }
+
+    #[test]
+    fn a_clean_up_whose_switch_off_fails_does_not_claim_where_trueplay_is() {
+        // the first "switch off" is the send's own and works; the second is the clean-up's and fails
+        let rig = Rig::new();
+        rig.line.hold_something(true);
+        rig.line.fail_always("apply sub");
+        rig.line.fail_nth("switch off", 2);
+        let err = rig.send(tuning("T")).err().unwrap();
+        let f = failed(&err);
+        assert_eq!(f.removal.as_ref().map(|r| r.switched_off), Some(false));
+        assert_eq!((f.left.clone(), f.trueplay), (Left::Nothing, Trueplay::Unknown));
+        assert!(f.text().contains("could not tell what Trueplay is set to") && f.text().contains("sonostune trueplay on") && f.text().contains("sonostune trueplay off"), "{}", f.text());
+        assert!(crate::ui::json::tuning_send_failed(f).contains("\"trueplay\":\"unknown\""));
+        // the same clean-up with a switch that works says where Trueplay is
+        let rig = Rig::new();
+        rig.line.hold_something(true);
+        rig.line.fail_always("apply sub");
+        let err = rig.send(tuning("T")).err().unwrap();
+        assert_eq!(failed(&err).trueplay, Trueplay::NowOff { known: true });
+    }
+
+    #[test]
+    fn a_stop_at_the_very_first_check_has_not_touched_trueplay_and_says_nothing_about_it() {
+        // the speaker does not say whether Trueplay is on, and the send is stopped before it gave any order
+        let rig = Rig::new();
+        rig.line.hold_something(true);
+        rig.line.status_unknown.store(true, Ordering::SeqCst);
+        rig.stop.store(true, Ordering::SeqCst);
+        let err = rig.send(tuning("T")).err().unwrap();
+        let f = failed(&err);
+        assert_eq!((f.left.clone(), f.trueplay), (Left::Unchanged, Trueplay::AsItWas));
+        assert!(!f.text().contains("Trueplay") && f.text().contains("They hold what they held"), "{}", f.text());
+        assert_eq!(rig.writes(), Vec::<String>::new());
+        assert!(rig.line.is_on());
+        // it was on, and the send never switched it: it is not switched on again either
+        let rig = Rig::new();
+        rig.line.hold_something(true);
+        rig.stop.store(true, Ordering::SeqCst);
+        let err = rig.send(tuning("T")).err().unwrap();
+        assert_eq!(failed(&err).trueplay, Trueplay::AsItWas);
+        assert_eq!(rig.writes(), Vec::<String>::new());
+        // a stop after the order to switch it off was given is a different thing (see the test above)
     }
 
     #[test]
@@ -1696,16 +1863,12 @@ mod tests {
         let rig = Rig::new();
         rig.line.hold_something(true);
         rig.records.damaged.store(true, Ordering::SeqCst);
-        rig.line.on_call(|call| {
-            if call == "clear left-rear" {
-                panic!("a made-up bug");
-            }
-        });
-        let prepared = prepare_removal(&rig.run()).unwrap();
-        let run = rig.run();
-        assert!(std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| prepared.go(&run))).is_err());
+        panic_at(&rig, &["clear left-rear"]);
+        let removed = removal_with_a_bug(&rig);
         assert_eq!(rig.line.rears_now(), FAR);
+        assert!(removed.bug && !removed.record_saved);
         assert!(rig.records.saves.lock().unwrap().is_empty());
+        assert!(removed.text().contains("could not read the record") && !removed.text().contains("could not write down"), "{}", removed.text());
     }
 
     #[test]

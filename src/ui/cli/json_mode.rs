@@ -58,23 +58,39 @@ pub(super) fn not_for_json(cmd: &Cmd) -> Option<&'static str> {
     }
 }
 
-/// A bug must not leave a script with a Rust backtrace: it gets the error object like any other failure.
+/// A bug must not leave a script with a Rust backtrace, and must not skip the clean-up of a command that puts things back. The
+/// hook runs before the stack unwinds, so it only keeps quiet: what has to be put back is put back while the panic unwinds, and
+/// `caught` turns the panic that comes out into the one error object.
 pub(super) fn json_panic_hook() {
-    std::panic::set_hook(Box::new(|_| {
-        say_line(&json::error(
-            Code::Bug,
-            &msg!("cli-bug"),
-            &msg!("cli-bug-advice", url = "https://github.com/nijkampr/sonostune/issues"),
-        ));
-        std::process::exit(1);
-    }));
+    std::panic::set_hook(Box::new(|_| {}));
+}
+
+fn bug_line() -> String {
+    json::error(Code::Bug, &msg!("cli-bug"), &msg!("cli-bug-advice", url = "https://github.com/nijkampr/sonostune/issues"))
+}
+
+/// Run the work of a `--json` command. A panic that comes out of it, after everything on the way out was put back, is the bug error
+/// object. A panic that a use case caught itself and went on from never gets here: the command answers once, as it decided.
+fn caught<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(work)).unwrap_or_else(|_| Err(bug_line()))
+}
+
+/// The one line of a `--json` command, or the error as JSON and a non-zero exit.
+fn end_with(out: Result<String, String>) {
+    match out {
+        Ok(line) => say_line(&line),
+        Err(line) => {
+            say_line(&line);
+            std::process::exit(1);
+        }
+    }
 }
 
 /// `events --json`: a line of JSON for each change; a failure is the error object, as for every other command.
 pub(super) fn events_json(room: Option<&str>, initial: bool) {
     json_panic_hook();
-    if let Err(e) = events_cmd(room, true, initial) {
-        say_line(&json::error_of(&*e, &e.to_string()));
+    if let Err(line) = caught(|| events_cmd(room, true, initial).map_err(|e| json::error_of(&*e, &e.to_string()))) {
+        say_line(&line);
         std::process::exit(1);
     }
 }
@@ -82,7 +98,7 @@ pub(super) fn events_json(room: Option<&str>, initial: bool) {
 /// `--json`: print one line of JSON, or the error as JSON and a non-zero exit. Nothing else goes to the screen.
 pub(super) fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
     json_panic_hook();
-    let out = match cmd {
+    end_with(caught(|| match cmd {
         None => Err(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --json status"))),
         Some(cmd) => match not_for_json(&cmd) {
             Some(name) if prints_once(&cmd) => Err(json::not_for_json_once(name)),
@@ -93,14 +109,7 @@ pub(super) fn main_json(cmd: Option<Cmd>, room: Option<&str>) {
                 None => json::error_of(&*e, &with_guard(&*e, e.to_string())),
             }),
         },
-    };
-    match out {
-        Ok(line) => say_line(&line),
-        Err(line) => {
-            say_line(&line);
-            std::process::exit(1);
-        }
-    }
+    }));
 }
 
 /// A failure to reach a speaker with, when the switch for no network is on, the reason why nothing reached it.
@@ -376,4 +385,108 @@ pub(super) fn json_answer(cmd: Cmd, room: Option<&str>) -> R<String> {
         #[cfg(feature = "spectrum")]
         Cmd::More(MoreCmd::Spectrum { .. }) => return Err(msg!("cli-json-not-that").into()),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// What a run of `--json` does when a panic comes up halfway, in a process of its own (the panic hook is global). The test
+    /// binary starts itself with `SONOSTUNE_JSON_CHILD` set to a scenario, and only then does the child test do anything.
+    const CHILD: &str = "SONOSTUNE_JSON_CHILD";
+
+    struct PutBack;
+    impl Drop for PutBack {
+        fn drop(&mut self) {
+            eprintln!("PUT-BACK-RAN");
+        }
+    }
+
+    #[test]
+    fn child_of_the_panic_tests() {
+        let Ok(scenario) = std::env::var(CHILD) else { return };
+        json_panic_hook();
+        end_with(caught(|| {
+            let _back = PutBack;
+            match scenario.as_str() {
+                "panic" => panic!("a made-up bug"),
+                // a use case that catches the panic itself and answers
+                "caught" => {
+                    let _ = std::panic::catch_unwind(|| panic!("a made-up bug that is handled"));
+                    Ok(json::ok("done"))
+                }
+                // a worker that dies, and the command still answers
+                "worker" => {
+                    let _ = std::thread::spawn(|| panic!("a made-up bug in a worker")).join();
+                    Ok(json::ok("done"))
+                }
+                // a worker that dies, and the answer depends on it
+                "worker-needed" => {
+                    std::thread::spawn(|| panic!("a made-up bug in a worker")).join().expect("the worker answered");
+                    Ok(json::ok("done"))
+                }
+                other => panic!("no scenario {other}"),
+            }
+        }));
+    }
+
+    struct Ran {
+        code: Option<i32>,
+        json_lines: Vec<String>,
+        stderr: String,
+        stdout: String,
+    }
+
+    fn run_child(scenario: &str) -> Ran {
+        let out = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "ui::cli::json_mode::tests::child_of_the_panic_tests", "--nocapture", "--test-threads=1"])
+            .env(CHILD, scenario)
+            .env("SONOSTUNE_LANGUAGE", "en")
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&out.stdout).to_string();
+        // the test harness writes its own words in front of the line on the same row
+        let json_lines = stdout.lines().filter_map(|l| l.find('{').map(|at| l[at..].to_string())).collect();
+        Ran { code: out.status.code(), json_lines, stderr: String::from_utf8_lossy(&out.stderr).to_string(), stdout }
+    }
+
+    #[test]
+    fn a_panic_halfway_puts_things_back_and_ends_with_one_bug_object() {
+        let ran = run_child("panic");
+        assert!(ran.stderr.contains("PUT-BACK-RAN"), "the clean-up did not run: {}", ran.stderr);
+        assert_eq!(ran.code, Some(1), "{}", ran.stdout);
+        assert_eq!(ran.json_lines.len(), 1, "{}", ran.stdout);
+        let v: serde_json::Value = serde_json::from_str(&ran.json_lines[0]).unwrap();
+        assert_eq!(v["error"]["code"].as_str(), Some("bug"), "{}", ran.json_lines[0]);
+        // no Rust message or backtrace for a script
+        assert!(!ran.stderr.contains("a made-up bug") && !ran.stderr.contains("panicked at"), "{}", ran.stderr);
+    }
+
+    #[test]
+    fn a_panic_a_use_case_caught_itself_gives_one_answer_and_no_bug_object() {
+        let ran = run_child("caught");
+        assert!(ran.stderr.contains("PUT-BACK-RAN"));
+        assert_eq!(ran.code, Some(0), "{}", ran.stdout);
+        assert_eq!(ran.json_lines.len(), 1, "{}", ran.stdout);
+        assert!(!ran.json_lines[0].contains("\"bug\""), "{}", ran.json_lines[0]);
+        assert!(!ran.stderr.contains("panicked at"), "{}", ran.stderr);
+    }
+
+    #[test]
+    fn a_panic_in_a_worker_thread_ends_the_command_and_a_needed_answer_is_an_error() {
+        // the command does not depend on the worker: it answers once, and the process is not ended from the worker
+        let ran = run_child("worker");
+        assert_eq!((ran.code, ran.json_lines.len()), (Some(0), 1), "{}", ran.stdout);
+        assert!(!ran.json_lines[0].contains("\"bug\""));
+        // the answer depends on it: the bug object, after the clean-up
+        let ran = run_child("worker-needed");
+        assert_eq!((ran.code, ran.json_lines.len()), (Some(1), 1), "{}", ran.stdout);
+        assert!(ran.json_lines[0].contains("\"bug\"") && ran.stderr.contains("PUT-BACK-RAN"), "{} {}", ran.json_lines[0], ran.stderr);
+    }
+
+    #[test]
+    fn work_that_does_not_panic_is_handed_on_as_it_is() {
+        assert_eq!(caught(|| Ok::<_, String>(1)), Ok(1));
+        assert_eq!(caught(|| Err::<i32, _>("x".to_string())), Err("x".to_string()));
+    }
 }

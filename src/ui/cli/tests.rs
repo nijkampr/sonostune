@@ -1978,7 +1978,8 @@ mod own_tuning {
         let e = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
         let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
         assert_eq!(v["trueplay"], "off_now");
-        assert!(v["message"].as_str().unwrap().contains("sonostune trueplay on"), "{}", v["message"]);
+        // the tuning is gone: no advice to switch it on
+        assert!(!v["message"].as_str().unwrap().contains("sonostune trueplay on"), "{}", v["message"]);
         let (line, records) = (FakeLine::new(), MemOwn::default());
         line.hold_something(true);
         records.damaged.store(true, Ordering::SeqCst);
@@ -2053,6 +2054,43 @@ mod own_tuning {
             remove_with(&line, &MemOwn::default(), true, false, &mut "".as_bytes(), false, &stop).err().unwrap()
         };
         assert_eq!(code_of(&*e), Code::PartlyDone);
+    }
+
+    #[test]
+    fn a_bug_in_a_send_or_a_removal_is_an_answer_with_the_facts_not_a_panic() {
+        // the clean-up of a failed send goes wrong too
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.fail_always("apply sub");
+        line.on_call(|call| {
+            if call == "clear sub" {
+                panic!("a made-up bug");
+            }
+        });
+        let e = send_with(&line, &records, source(), true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+        assert_eq!((v["ok"].clone(), v["left"].clone(), v["trueplay"].clone(), v["rears"].clone(), v["record_saved"].clone()), (false.into(), "unsure".into(), "unknown".into(), "restored".into(), true.into()), "{v}");
+        assert!(v["message"].as_str().unwrap().contains("sonostune tuning remove"), "{}", v["message"]);
+        // a removal: the same facts as one that is not confirmed, and a failure for a person too
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.hold_something(true);
+        line.on_call(|call| {
+            if call == "clear left-rear" {
+                panic!("a made-up bug");
+            }
+        });
+        let e = remove_with(&line, &records, true, true, &mut "".as_bytes(), false, &stop).err().unwrap();
+        let v: serde_json::Value = serde_json::from_str(&e.downcast_ref::<json::Structured>().unwrap().0).unwrap();
+        assert_eq!((v["ok"].clone(), v["confirmed"].clone(), v["rears"].clone(), v["record_saved"].clone()), (false.into(), false.into(), "restored".into(), true.into()), "{v}");
+        assert!(v["message"].as_str().unwrap().contains("went wrong inside sonostune"), "{}", v["message"]);
+        let (line, records) = (FakeLine::new(), MemOwn::default());
+        line.on_call(|call| {
+            if call == "clear left-rear" {
+                panic!("a made-up bug");
+            }
+        });
+        let e = remove_with(&line, &records, true, false, &mut "".as_bytes(), false, &stop).err().unwrap();
+        assert_eq!(code_of(&*e), Code::PartlyDone);
+        assert!(e.to_string().contains("sonostune tuning remove"), "{e}");
     }
 
     #[test]

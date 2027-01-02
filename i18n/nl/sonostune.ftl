@@ -7880,6 +7880,7 @@ own-rears-restored = De afstand van de achterspeakers is teruggezet zoals hij wa
 # { $commands } is a list of commands to type. Keep them exactly as they are.
 own-rears-lost = We konden de afstand van de achterspeakers niet terugzetten. Zet hem opnieuw met { $commands }.
 own-bug = Er ging iets mis in sonostune. De speakers worden eerst in orde gebracht.
+own-bug-twice = Er ging iets mis in sonostune, en nog een keer toen het de speakers in orde bracht.
 own-stopped = Gestopt voordat het klaar was.
 # { $why } is the reason.
 own-step-switch = Trueplay kon niet worden omgezet: { $why }.
@@ -7940,7 +7941,11 @@ own-cli-removing = De afstemming van { $room } afhalen. Dit duurt meestal minder
 # { $command } is a command to type. Keep it exactly as it is.
 own-left-unsure-all = Elke speaker nam de opdracht aan om de afstemming te verwijderen, maar de kamer meldde niet dat er nu geen is. We weten niet zeker of hij weg is. Draai { $command } om het opnieuw te proberen.
 # { $command } is a command to type. Keep it exactly as it is.
+own-left-bug = Er ging iets mis in sonostune toen het de speakers in orde bracht, dus we weten niet wat er nu op de speakers staat. Draai { $command } om de afstemming van elke speaker te halen.
+# { $command } is a command to type. Keep it exactly as it is.
 own-remove-unsure-all = Elke speaker nam de opdracht aan om de afstemming te verwijderen, maar de kamer meldde niet dat er nu geen is. We weten niet zeker of hij weg is. Draai { $command } om het opnieuw te proberen.
+# { $command } is a command to type. Keep it exactly as it is.
+own-remove-bug = Er ging iets mis in sonostune tijdens het verwijderen, dus we weten niet wat er nu op de speakers staat. Draai { $command } nog een keer om het af te maken.
 # { $command } is a command to type. Keep it exactly as it is.
 own-left-unchanged-off = Er is niets naar de speakers geschreven, maar Trueplay is uitgezet en we konden het niet weer aanzetten. Het staat misschien uit. Draai { $command } om het aan te zetten.
 # { $command } is a command to type. Keep it exactly as it is.

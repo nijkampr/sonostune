@@ -4051,6 +4051,8 @@ pub struct FakeLine {
     pub calls: Mutex<Vec<String>>,
     /// Labels that fail, with how many times more.
     failing: Mutex<Vec<(String, usize)>>,
+    /// Labels whose nth call (counting from 1) fails, and only that one.
+    failing_nth: Mutex<Vec<(String, usize)>>,
     /// Seen at the start of every call, with its label.
     hook: Mutex<Option<Hook>>,
 }
@@ -4074,8 +4076,14 @@ impl FakeLine {
             layout_units: Mutex::new(None),
             calls: Mutex::new(Vec::new()),
             failing: Mutex::new(Vec::new()),
+            failing_nth: Mutex::new(Vec::new()),
             hook: Mutex::new(None),
         }
+    }
+
+    /// Only the nth call (counting from 1) with this label fails: the first "switch off" can work and the second not.
+    pub fn fail_nth(&self, label: &str, nth: usize) {
+        self.failing_nth.lock().unwrap().push((label.into(), nth));
     }
 
     /// The call with this label fails `times` more times (a label is like "apply sub", "clear main", "switch on", "rears").
@@ -4119,10 +4127,17 @@ impl FakeLine {
     }
 
     fn enter(&self, label: String) -> R<usize> {
-        self.calls.lock().unwrap().push(label.clone());
+        let count = {
+            let mut calls = self.calls.lock().unwrap();
+            calls.push(label.clone());
+            calls.iter().filter(|c| **c == label).count()
+        };
         let hook = self.hook.lock().unwrap().clone();
         if let Some(h) = hook {
             h(&label);
+        }
+        if self.failing_nth.lock().unwrap().iter().any(|(l, n)| *l == label && *n == count) {
+            return Err(format!("the fake says no to call {count} of {label}").into());
         }
         let mut failing = self.failing.lock().unwrap();
         if let Some(f) = failing.iter_mut().find(|(l, n)| *l == label && *n > 0) {

@@ -7806,6 +7806,7 @@ own-rears-restored = The distance of the rear speakers is put back as it was.
 # { $commands } is a list of commands to type. Keep them exactly as they are.
 own-rears-lost = We could not put the distance of the rear speakers back. Set it again with { $commands }.
 own-bug = Something went wrong inside sonostune. The speakers are put right first.
+own-bug-twice = Something went wrong inside sonostune, and again while it put the speakers right.
 own-stopped = Stopped before it was done.
 # { $why } is the reason.
 own-step-switch = Trueplay could not be switched: { $why }.
@@ -7866,7 +7867,11 @@ own-cli-removing = Taking the tuning off { $room }. This usually takes under a m
 # { $command } is a command to type. Keep it exactly as it is.
 own-left-unsure-all = Every speaker took the order to remove the tuning, but the room did not say it has none now. We could not be sure it is gone. Run { $command } to try again.
 # { $command } is a command to type. Keep it exactly as it is.
+own-left-bug = Something went wrong inside sonostune while it put the speakers right, so we do not know what they hold now. Run { $command } to take the tuning off every speaker.
+# { $command } is a command to type. Keep it exactly as it is.
 own-remove-unsure-all = Every speaker took the order to remove the tuning, but the room did not say it has none now. We could not be sure it is gone. Run { $command } to try again.
+# { $command } is a command to type. Keep it exactly as it is.
+own-remove-bug = Something went wrong inside sonostune during the removal, so we do not know what the speakers hold now. Run { $command } again to finish it.
 # { $command } is a command to type. Keep it exactly as it is.
 own-left-unchanged-off = Nothing was written to the speakers, but Trueplay was switched off and we could not switch it on again. It may be off now. Run { $command } to switch it on.
 # { $command } is a command to type. Keep it exactly as it is.
