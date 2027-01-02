@@ -721,6 +721,14 @@ fn our_own_tuning_is_refused_without_yes_and_the_list_asks_no_speaker() {
     assert_eq!(v["error"]["code"], "not_for_json");
     let v = failed(&home.run(&["--json", "tuning", "remove"]), 1);
     assert_eq!(v["error"]["code"], "not_for_json");
+    // the advice is the one thing that is missing, in the demo too
+    for args in [&["--json", "tuning", "remove"][..], &["--json", "restore", "a.txt"], &["--demo", "--json", "tuning", "remove"], &["--demo", "--json", "tuning", "send", "some.txt"]] {
+        let out = home.run(args);
+        assert_eq!(out.status.code(), Some(1), "{args:?}");
+        let v: serde_json::Value = serde_json::from_slice(&out.stdout).unwrap();
+        assert_eq!(v["error"]["code"], "not_for_json", "{args:?}");
+        assert!(v["error"]["what_to_do"].as_str().unwrap().contains("--yes"), "{args:?}: {v}");
+    }
     // nothing sent yet, and a settings folder without a record works
     let v = one_line(&home.run(&["--json", "tuning", "list"]));
     assert_eq!((v["rooms"].clone(), v["warnings"].clone()), (serde_json::json!([]), serde_json::json!([])));

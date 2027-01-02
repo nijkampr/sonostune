@@ -299,7 +299,7 @@ pub(super) fn run(cmd: Cmd, json: bool, w: &World) -> R<()> {
                     send_with(&line, store, source, yes, json, &mut std::io::stdin().lock(), std::io::stdin().is_terminal(), &|| Ok(Arc::new(AtomicBool::new(false))))?
                 }
                 TuningCmd::Remove { yes } => remove_with(&line, store, yes, json, &mut std::io::stdin().lock(), std::io::stdin().is_terminal(), &|| Ok(Arc::new(AtomicBool::new(false))))?,
-                _ => list_cmd(None, store)?,
+                _ => list_cmd(None, store, &[])?,
             };
             if json {
                 say_line(&mark_json(&done.json));
@@ -362,6 +362,8 @@ pub(super) fn main(cmd: Option<Cmd>, json: bool, room_given: bool) {
     let result = match cmd {
         // the same answer as outside the demo, with its advice
         None if json => Err(Box::<dyn std::error::Error + Send + Sync>::from(json::Structured(json::error(Code::Usage, &msg!("cli-json-needs-command"), &msg!("cli-json-needs-command-advice", command = "sonostune --demo --json status"))))),
+        // in the demo too, a send or a removal only needs --yes
+        Some(cmd @ Cmd::More(MoreCmd::Tuning { .. })) if json && needs_only_yes(&cmd) => Err(Box::<dyn std::error::Error + Send + Sync>::from(json::Structured(json::not_for_json_without_yes(not_for_json(&cmd).unwrap_or_default())))),
         // the same answer as outside the demo: a command with no JSON answer is refused on principle
         Some(cmd) if json && not_for_json(&cmd).is_some() => Err(Coded::boxed(Code::NotForJson, msg!("demo-not-here", command = "sonostune --demo status"))),
         None | Some(Cmd::More(MoreCmd::Window)) => return open_window_demo(),

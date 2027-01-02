@@ -519,6 +519,11 @@ pub fn not_for_json_once(command: &str) -> String {
     error(Code::NotForJson, &msg!("json-refused", command = command), &msg!("json-refused-once-advice", command = command))
 }
 
+/// `--json` on a command that would ask a question, and answers once with `--yes`: the same error code, and that advice.
+pub fn not_for_json_without_yes(command: &str) -> String {
+    error(Code::NotForJson, &msg!("json-refused-without-yes", command = command), &msg!("json-refused-without-yes-advice", command = command))
+}
+
 #[derive(Serialize)]
 struct Done {
     ok: bool,

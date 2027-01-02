@@ -2929,6 +2929,12 @@ json-refused-advice = { $command } blijft draaien of stelt vragen, dus voer het 
 # { $command } is the name of a command. Keep it exactly as it is.
 json-refused-once-advice = { $command } toont zijn antwoord als tekst en heeft geen JSON-vorm, dus voer het uit zonder --json.
 
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-without-yes = { $command } stelt een vraag, en --json vraagt nooit iets.
+
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-without-yes-advice = Zet --yes erbij om zonder de vraag door te gaan. Voer { $command } eerst zonder --json uit als je de waarschuwing wilt lezen.
+
 # Said in --json output when the speaker does not report a setting.
 json-speaker-no-say = De speaker zegt het niet.
 

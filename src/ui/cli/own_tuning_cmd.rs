@@ -152,8 +152,13 @@ fn finish_removal(removed: &Removed, json: bool) -> R<Done> {
     }
 }
 
-/// `tuning list`: asks no speaker.
-pub(super) fn list_cmd(room: Option<&str>, store: &dyn OwnTunings) -> R<Done> {
-    let listed = own::list(store, room)?;
+/// `tuning list`: asks no speaker. `--room` may also be the address or the id of a speaker, as for every command: the rooms we
+/// kept (`house`) say which room that is.
+pub(super) fn list_cmd(room: Option<&str>, store: &dyn OwnTunings, house: &[Player]) -> R<Done> {
+    let wanted = room.map(|w| match find_room(house, w) {
+        Found::One(p) => p.room.as_str(),
+        _ => w,
+    });
+    let listed = own::list(store, wanted)?;
     Ok(Done { text: listed.text(crate::adapters::clock::local_offset()), json: json::tuning_list(&listed) })
 }

@@ -2929,6 +2929,12 @@ json-refused-advice = xx: { $command } keeps running or asks questions, so run i
 # { $command } is the name of a command. Keep it exactly as it is.
 json-refused-once-advice = xx: { $command } prints its answer as text and has no JSON form, so run it without --json.
 
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-without-yes = xx: { $command } asks a question, and --json never asks.
+
+# { $command } is the name of a command. Keep it exactly as it is.
+json-refused-without-yes-advice = xx: Add --yes to go ahead without the question. Run { $command } without --json first if you want to read what it warns about.
+
 # Said in --json output when the speaker does not report a setting.
 json-speaker-no-say = xx: The speaker doesn't say.
 
